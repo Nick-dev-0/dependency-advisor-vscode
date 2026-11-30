@@ -323,9 +323,8 @@ export function activate(context: vscode.ExtensionContext): void {
                         outputChannel.appendLine(`Declared version: ${dependency.version ?? '(not declared)'}`);
                         outputChannel.appendLine(`Selected version: ${versionSelection.version ?? '(not resolved)'}`);
                         outputChannel.appendLine(`Version source: ${versionSelection.source}`);
-                        outputChannel.appendLine(
-                            `Scope: ${effectiveDependency?.scope ?? dependency.scope ?? 'compile (Maven default)'}`
-                        );
+                        outputChannel.appendLine(`Resolved version: ${analysis.resolvedDependency?.version ?? '(not available)'}`);
+                        outputChannel.appendLine(`Scope: ${effectiveDependency?.scope ?? dependency.scope ?? 'compile (Maven default)'}`);
                     }
 
                     outputChannel.appendLine('');
