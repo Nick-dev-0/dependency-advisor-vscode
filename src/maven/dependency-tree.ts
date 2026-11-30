@@ -2,7 +2,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { MavenDependencyTreeNode } from '../models/maven';
+import type { MavenDependency, MavenDependencyTreeNode } from '../models/maven';
 import type { MavenEnvironment } from './maven-environment';
 import { parseMavenDependencyTree } from './dependency-tree-parser';
 import { runMavenCommand } from './maven-runner';
@@ -50,4 +50,16 @@ export async function generateMavenDependencyTree(environment: MavenEnvironment,
     } finally {
         await rm(temporaryDirectory, { recursive: true, force: true });
     }
+}
+
+export function findResolvedDirectDependency(dependency: MavenDependency, dependencyTree: MavenDependencyTreeNode): MavenDependencyTreeNode | undefined {
+    const dependencyType = dependency.type ?? 'jar';
+    const dependencyClassifier = dependency.classifier ?? '';
+
+    return dependencyTree.children?.find((resolvedDependency) =>
+        resolvedDependency.groupId === dependency.groupId
+        && resolvedDependency.artifactId === dependency.artifactId
+        && (resolvedDependency.type ?? 'jar') === dependencyType
+        && (resolvedDependency.classifier ?? '') === dependencyClassifier
+    );
 }

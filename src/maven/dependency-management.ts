@@ -1,4 +1,5 @@
-import type {MavenDependency, MavenManagedDependency, MavenDependencyVersionSelection, MavenDependencyAnalysis} from '../models/maven';
+import type {MavenDependency, MavenManagedDependency, MavenDependencyVersionSelection, MavenDependencyAnalysis, MavenDependencyTreeNode} from '../models/maven';
+import { findResolvedDirectDependency } from './dependency-tree';
 
 export function findManagedDependency(dependency: MavenDependency, managedDependencies: MavenManagedDependency[]) : MavenManagedDependency | undefined {
     const dependencyType = dependency.type ?? 'jar';
@@ -35,10 +36,18 @@ export function selectDependencyVersion(dependency: MavenDependency, managedDepe
     };
 }
 
-export function analyzeMavenDependencies(dependencies: MavenDependency[],managedDependencies: MavenManagedDependency[]): MavenDependencyAnalysis[] {
-    return dependencies.map((dependency) => ({
-        declaredDependency: dependency,
-        versionSelection: selectDependencyVersion(dependency, managedDependencies)
-    }));
+export function analyzeMavenDependencies(dependencies: MavenDependency[], managedDependencies: MavenManagedDependency[], dependencyTree?: MavenDependencyTreeNode): MavenDependencyAnalysis[] {
+    return dependencies.map((dependency) => {
+        const analysis: MavenDependencyAnalysis = {
+            declaredDependency: dependency,
+            versionSelection: selectDependencyVersion(dependency, managedDependencies)
+        };
+
+        if (dependencyTree) {
+            analysis.resolvedDependency = findResolvedDirectDependency(dependency, dependencyTree);
+        }
+
+        return analysis;
+    });
 }
 

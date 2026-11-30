@@ -70,6 +70,7 @@ export function activate(context: vscode.ExtensionContext): void {
                     const mavenEnvironment = await findMavenEnvironment(projectDirectory, workspaceFolder.uri.fsPath);
 
                     let effectiveMavenProject: ReturnType<typeof parseMavenPom> | undefined;
+                    let dependencyTree: MavenDependencyTreeNode | undefined;
 
                     if (mavenEnvironment) {
                         outputChannel.appendLine('Maven environment:');
@@ -205,7 +206,7 @@ export function activate(context: vscode.ExtensionContext): void {
                                     projectDirectory
                                 );
 
-                                const dependencyTree = dependencyTreeResult.tree;
+                                dependencyTree = dependencyTreeResult.tree;
                                 const directDependencies = dependencyTree.children ?? [];
                                 const totalDependencyEntries = countDependencyTreeEntries(dependencyTree);
                                 const transitiveDependencyEntries = totalDependencyEntries - directDependencies.length;
@@ -287,10 +288,7 @@ export function activate(context: vscode.ExtensionContext): void {
                     const managedDependencies = effectiveMavenProject?.managedDependencies
                         ?? mavenProject.managedDependencies;
 
-                    const analyzedDependencies = analyzeMavenDependencies(
-                        dependenciesForAnalysis,
-                        managedDependencies
-                    );
+                    const analyzedDependencies = analyzeMavenDependencies(dependenciesForAnalysis, managedDependencies, dependencyTree);
 
                     outputChannel.appendLine('');
                     outputChannel.appendLine(`Project artifactId: ${mavenProject.artifactId}`);
