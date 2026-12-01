@@ -320,7 +320,8 @@ suite('Maven Dependency Management', () => {
                 version: '2.3.0',
                 source: 'managed'
             },
-            resolvedDependency
+            resolvedDependency,
+            transitiveDependencies: []
         });
     });
 
@@ -401,5 +402,96 @@ suite('Maven Dependency Management', () => {
         assert.equal(analyzedDependencies[0].versionSelection.version, '2.3.0');
         assert.equal(analyzedDependencies[0].versionSelection.source, 'managed');
         assert.equal(analyzedDependencies[0].resolvedDependency, undefined);
+        assert.equal(analyzedDependencies[0].transitiveDependencies, undefined);
+    });
+
+        test('enriches multiple direct dependencies with their respective transitive dependency paths', () => {
+        const dependencies: MavenDependency[] = [
+            {
+                groupId: 'com.example',
+                artifactId: 'first-library'
+            },
+            {
+                groupId: 'com.example',
+                artifactId: 'second-library'
+            }
+        ];
+
+        const firstDeepestDependency: MavenDependencyTreeNode = {
+            groupId: 'com.example',
+            artifactId: 'shared-library',
+            version: '2.0.0',
+            type: 'jar',
+            scope: 'compile'
+        };
+
+        const firstIntermediateDependency: MavenDependencyTreeNode = {
+            groupId: 'com.example',
+            artifactId: 'first-intermediate',
+            version: '1.0.0',
+            type: 'jar',
+            scope: 'compile',
+            children: [firstDeepestDependency]
+        };
+
+        const secondTransitiveDependency: MavenDependencyTreeNode = {
+            groupId: 'com.example',
+            artifactId: 'shared-library',
+            version: '2.0.0',
+            type: 'jar',
+            scope: 'compile'
+        };
+
+        const firstResolvedDependency: MavenDependencyTreeNode = {
+            groupId: 'com.example',
+            artifactId: 'first-library',
+            version: '1.0.0',
+            type: 'jar',
+            scope: 'compile',
+            children: [firstIntermediateDependency]
+        };
+
+        const secondResolvedDependency: MavenDependencyTreeNode = {
+            groupId: 'com.example',
+            artifactId: 'second-library',
+            version: '1.0.0',
+            type: 'jar',
+            scope: 'compile',
+            children: [secondTransitiveDependency]
+        };
+
+        const dependencyTree: MavenDependencyTreeNode = {
+            groupId: 'com.example',
+            artifactId: 'demo-app',
+            version: '1.0.0',
+            children: [
+                firstResolvedDependency,
+                secondResolvedDependency
+            ]
+        };
+
+        const analyzedDependencies = analyzeMavenDependencies(dependencies, [], dependencyTree);
+
+        assert.equal(analyzedDependencies.length, 2);
+
+        assert.strictEqual(analyzedDependencies[0].resolvedDependency, firstResolvedDependency);
+        assert.strictEqual(analyzedDependencies[1].resolvedDependency, secondResolvedDependency);
+
+        assert.deepStrictEqual(
+            analyzedDependencies.map((analysis) =>
+                analysis.transitiveDependencies?.map((transitiveAnalysis) =>
+                    transitiveAnalysis.dependencyPath.map((dependency) => dependency.artifactId)
+                )
+            ),
+            [
+                [
+                    ['first-library', 'first-intermediate'],
+                    ['first-library', 'first-intermediate', 'shared-library']
+                ],
+                [
+                    ['second-library', 'shared-library']
+                ]
+            ]
+        );
     });
 });
