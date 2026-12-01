@@ -12,8 +12,14 @@ function countDependencyTreeEntries(node: MavenDependencyTreeNode): number {
     return (node.children ?? []).reduce((total, child) => total + 1 + countDependencyTreeEntries(child), 0);
 }
 
+function isPomEditor(editor: vscode.TextEditor | undefined): boolean {
+    return editor !== undefined
+        && editor.document.uri.scheme === 'file'
+        && path.basename(editor.document.uri.fsPath).toLowerCase() === 'pom.xml';
+}
+
 async function requestMavenAnalysisApproval(): Promise<boolean> {
-    const message = 'Dependency Advisor wants to execute Maven to analyze dependencies in this workspace. This includes checking the Maven version, generating Effective POMs, and resolving dependency trees for discovered Maven projects. Maven may execute project-configured plugins and download plugins, parent POMs, imported BOMs, and dependencies from configured repositories. Only continue if you trust the projects in this workspace.';
+    const message = 'Dependency Advisor can inspect Maven dependencies in this workspace. This runs Maven, which may execute project configured plugins and download artifacts. Only continue if you trust this workspace.';
 
     const approval = await vscode.window.showWarningMessage(message, 'Run Maven Analysis', 'Skip');
 
@@ -26,8 +32,24 @@ export function activate(context: vscode.ExtensionContext): void {
     const outputChannel = vscode.window.createOutputChannel('Dependency Advisor');
     context.subscriptions.push(outputChannel);
 
+    let hasTriggeredAutomaticInspection = false;
+
+    const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {
+        if (hasTriggeredAutomaticInspection || !isPomEditor(editor)) {
+            return;
+        }
+
+        hasTriggeredAutomaticInspection = true;
+
+        void vscode.commands.executeCommand('dependency-advisor.inspectCurrentProject').then(undefined, (error: unknown) => {
+            vscode.window.showErrorMessage(`Dependency Advisor could not start the inspection: ${error instanceof Error ? error.message : String(error)}`);
+        });
+    };
+
     const inspectProjectCommand = vscode.commands.registerCommand(
         'dependency-advisor.inspectCurrentProject', async () => {
+            hasTriggeredAutomaticInspection = true;
+
             const workspaceFolders = vscode.workspace.workspaceFolders;
 
             if (!workspaceFolders || workspaceFolders.length === 0) {
@@ -224,10 +246,7 @@ export function activate(context: vscode.ExtensionContext): void {
                                 }
                             }
                         } else {
-                            outputChannel.appendLine('Maven analysis: skipped by user.');
-                            outputChannel.appendLine('Maven version check: skipped by user.');
-                            outputChannel.appendLine('Effective POM: skipped by user.');
-                            outputChannel.appendLine('Dependency tree: skipped by user.');
+                            outputChannel.appendLine('Maven analysis: skipped or dismissed; using original POM information.');
                         }
                     } else {
                         outputChannel.appendLine('Maven environment: not found.');
@@ -318,6 +337,10 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     context.subscriptions.push(inspectProjectCommand);
+
+    context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(triggerAutomaticInspection));
+
+    triggerAutomaticInspection(vscode.window.activeTextEditor);
 }
 
 export function deactivate(): void {}
