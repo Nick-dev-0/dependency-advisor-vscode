@@ -1,5 +1,5 @@
 import type {MavenDependency, MavenManagedDependency, MavenDependencyVersionSelection, MavenDependencyAnalysis, MavenDependencyTreeNode} from '../models/maven';
-import { findResolvedDirectDependency } from './dependency-tree';
+import { collectTransitiveDependencyPaths, findResolvedDirectDependency } from './dependency-tree';
 
 export function findManagedDependency(dependency: MavenDependency, managedDependencies: MavenManagedDependency[]) : MavenManagedDependency | undefined {
     const dependencyType = dependency.type ?? 'jar';
@@ -44,7 +44,12 @@ export function analyzeMavenDependencies(dependencies: MavenDependency[], manage
         };
 
         if (dependencyTree) {
-            analysis.resolvedDependency = findResolvedDirectDependency(dependency, dependencyTree);
+            const resolvedDependency = findResolvedDirectDependency(dependency, dependencyTree);
+
+            if (resolvedDependency) {
+                analysis.resolvedDependency = resolvedDependency;
+                analysis.transitiveDependencies = collectTransitiveDependencyPaths(resolvedDependency);
+            }
         }
 
         return analysis;

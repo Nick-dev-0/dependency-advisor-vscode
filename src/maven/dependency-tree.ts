@@ -2,7 +2,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { MavenDependency, MavenDependencyTreeNode } from '../models/maven';
+import type { MavenDependency, MavenDependencyTreeNode, MavenTransitiveDependencyAnalysis} from '../models/maven';
 import type { MavenEnvironment } from './maven-environment';
 import { parseMavenDependencyTree } from './dependency-tree-parser';
 import { runMavenCommand } from './maven-runner';
@@ -62,4 +62,22 @@ export function findResolvedDirectDependency(dependency: MavenDependency, depend
         && (resolvedDependency.type ?? 'jar') === dependencyType
         && (resolvedDependency.classifier ?? '') === dependencyClassifier
     );
+}
+
+export function collectTransitiveDependencyPaths(dependency: MavenDependencyTreeNode): MavenTransitiveDependencyAnalysis[] {
+    const transitiveDependencies: MavenTransitiveDependencyAnalysis[] = [];
+
+    function visitChildren(parent: MavenDependencyTreeNode, dependencyPath: MavenDependencyTreeNode[]): void {
+        for (const child of parent.children ?? []) {
+            const childPath = [...dependencyPath, child];
+
+            transitiveDependencies.push({dependencyPath: childPath});
+
+            visitChildren(child, childPath);
+        }
+    }
+
+    visitChildren(dependency, [dependency]);
+
+    return transitiveDependencies;
 }

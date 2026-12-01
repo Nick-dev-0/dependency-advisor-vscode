@@ -310,7 +310,7 @@ export function activate(context: vscode.ExtensionContext): void {
                         );
                     }
 
-                    for (let index = 0; index < analyzedDependencies.length; index++) {
+                                        for (let index = 0; index < analyzedDependencies.length; index++) {
                         const analysis = analyzedDependencies[index];
                         const dependency = mavenProject.dependencies[index];
                         const versionSelection = analysis.versionSelection;
@@ -325,6 +325,27 @@ export function activate(context: vscode.ExtensionContext): void {
                         outputChannel.appendLine(`Version source: ${versionSelection.source}`);
                         outputChannel.appendLine(`Resolved version: ${analysis.resolvedDependency?.version ?? '(not available)'}`);
                         outputChannel.appendLine(`Scope: ${effectiveDependency?.scope ?? dependency.scope ?? 'compile (Maven default)'}`);
+
+                        if (analysis.transitiveDependencies === undefined) {
+                            outputChannel.appendLine('Transitive dependency analysis: unavailable');
+                        } else {
+                            outputChannel.appendLine(`Transitive dependency occurrences: ${analysis.transitiveDependencies.length}`);
+
+                            for (const transitiveAnalysis of analysis.transitiveDependencies) {
+                                const dependencyPath = transitiveAnalysis.dependencyPath;
+
+                                if (dependencyPath.length === 0) {
+                                    continue;
+                                }
+
+                                const transitiveDependency = dependencyPath[dependencyPath.length - 1];
+
+                                const formattedPath = dependencyPath.map((pathDependency) => `${pathDependency.groupId}:${pathDependency.artifactId}:${pathDependency.version ?? '(no version)'}`).join(' -> ');
+
+                                outputChannel.appendLine(`  ${transitiveDependency.groupId}:${transitiveDependency.artifactId}:${transitiveDependency.version ?? '(no version)'}`);
+                                outputChannel.appendLine(`    Dependency path: ${formattedPath}`);
+                            }
+                        }
                     }
 
                     outputChannel.appendLine('');
