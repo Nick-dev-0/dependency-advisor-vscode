@@ -9,10 +9,21 @@ import { generateEffectivePom } from './maven/effective-pom';
 import { generateMavenDependencyTree } from './maven/dependency-tree';
 
 function countDependencyTreeEntries(node: MavenDependencyTreeNode): number {
-    return (node.children ?? []).reduce(
-        (total, child) => total + 1 + countDependencyTreeEntries(child),
-        0
-    );
+    return (node.children ?? []).reduce((total, child) => total + 1 + countDependencyTreeEntries(child), 0);
+}
+
+function isPomEditor(editor: vscode.TextEditor | undefined): boolean {
+    return editor !== undefined
+        && editor.document.uri.scheme === 'file'
+        && path.basename(editor.document.uri.fsPath).toLowerCase() === 'pom.xml';
+}
+
+async function requestMavenAnalysisApproval(): Promise<boolean> {
+    const message = 'Dependency Advisor can inspect Maven dependencies in this workspace. This runs Maven, which may execute project configured plugins and download artifacts. Only continue if you trust this workspace.';
+
+    const approval = await vscode.window.showWarningMessage(message, 'Run Maven Analysis', 'Skip');
+
+    return approval === 'Run Maven Analysis';
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -21,14 +32,28 @@ export function activate(context: vscode.ExtensionContext): void {
     const outputChannel = vscode.window.createOutputChannel('Dependency Advisor');
     context.subscriptions.push(outputChannel);
 
+    let hasTriggeredAutomaticInspection = false;
+
+    const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {
+        if (hasTriggeredAutomaticInspection || !isPomEditor(editor)) {
+            return;
+        }
+
+        hasTriggeredAutomaticInspection = true;
+
+        void vscode.commands.executeCommand('dependency-advisor.inspectCurrentProject').then(undefined, (error: unknown) => {
+            vscode.window.showErrorMessage(`Dependency Advisor could not start the inspection: ${error instanceof Error ? error.message : String(error)}`);
+        });
+    };
+
     const inspectProjectCommand = vscode.commands.registerCommand(
         'dependency-advisor.inspectCurrentProject', async () => {
+            hasTriggeredAutomaticInspection = true;
+
             const workspaceFolders = vscode.workspace.workspaceFolders;
 
             if (!workspaceFolders || workspaceFolders.length === 0) {
-                vscode.window.showInformationMessage(
-                    'No workspace folder is currently open. Open a project folder and try again.'
-                );
+                vscode.window.showInformationMessage('No workspace folder is currently open. Open a project folder and try again.');
                 return;
             }
 
@@ -50,7 +75,8 @@ export function activate(context: vscode.ExtensionContext): void {
             } else {
                 outputChannel.appendLine(`Found ${pomFiles.length} pom.xml file(s).`);
 
-                const mavenVersionChecks = new Map<string, Promise<{ stdout: string; stderr: string } | undefined>>();
+                const mavenVersionChecks = new Map<string, Promise<{ stdout: string; stderr: string }>>();
+                let mavenAnalysisApproval: Promise<boolean> | undefined;
 
                 for (const pomFile of pomFiles) {
                     outputChannel.appendLine(`POM: ${pomFile.fsPath}`);
@@ -77,31 +103,25 @@ export function activate(context: vscode.ExtensionContext): void {
                         outputChannel.appendLine(`Source: ${mavenEnvironment.source}`);
                         outputChannel.appendLine(`Executable: ${mavenEnvironment.executable}`);
 
-                        let versionCheck = mavenVersionChecks.get(mavenEnvironment.executable);
-
-                        if (!versionCheck) {
-                            versionCheck = (async () => {
-                                const approval = await vscode.window.showWarningMessage(
-                                    `Dependency Advisor wants to execute Maven to check its version.\n\nExecutable: ${mavenEnvironment.executable}\n\nA Maven Wrapper may download its Maven distribution if it is not already installed. Only continue if you trust this project.`,
-                                    { modal: true },
-                                    'Run Maven',
-                                    'Skip'
-                                );
-
-                                if (approval !== 'Run Maven') {
-                                    return undefined;
-                                }
-
-                                return runMavenVersion(mavenEnvironment, { cwd: projectDirectory });
-                            })();
-
-                            mavenVersionChecks.set(mavenEnvironment.executable, versionCheck);
+                        if (!mavenAnalysisApproval) {
+                            mavenAnalysisApproval = requestMavenAnalysisApproval();
                         }
 
-                        try {
-                            const result = await versionCheck;
+                        const shouldRunMaven = await mavenAnalysisApproval;
 
-                            if (result) {
+                        if (shouldRunMaven) {
+                            outputChannel.appendLine('Maven analysis: authorized by user.');
+
+                            let versionCheck = mavenVersionChecks.get(mavenEnvironment.executable);
+
+                            if (!versionCheck) {
+                                versionCheck = runMavenVersion(mavenEnvironment, { cwd: projectDirectory });
+                                mavenVersionChecks.set(mavenEnvironment.executable, versionCheck);
+                            }
+
+                            try {
+                                const result = await versionCheck;
+
                                 outputChannel.appendLine('Maven execution: successful');
 
                                 if (result.stdout.trim()) {
@@ -112,44 +132,31 @@ export function activate(context: vscode.ExtensionContext): void {
                                     outputChannel.appendLine('Maven diagnostics:');
                                     outputChannel.appendLine(result.stderr.trimEnd());
                                 }
-                            } else {
-                                outputChannel.appendLine('Maven version check: skipped by user.');
+                            } catch (error: unknown) {
+                                outputChannel.appendLine('Maven version check: failed.');
+
+                                if (error instanceof MavenExecutionError) {
+                                    outputChannel.appendLine(`Error: ${error.message}`);
+                                    outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
+
+                                    if (error.timedOut) {
+                                        outputChannel.appendLine('Reason: Maven execution timed out.');
+                                    }
+
+                                    if (error.stdout.trim()) {
+                                        outputChannel.appendLine('Output before failure:');
+                                        outputChannel.appendLine(error.stdout.trimEnd());
+                                    }
+
+                                    if (error.stderr.trim()) {
+                                        outputChannel.appendLine('Diagnostic output:');
+                                        outputChannel.appendLine(error.stderr.trimEnd());
+                                    }
+                                } else {
+                                    outputChannel.appendLine(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
+                                }
                             }
-                        } catch (error: unknown) {
-                            outputChannel.appendLine('Maven version check: failed.');
 
-                            if (error instanceof MavenExecutionError) {
-                                outputChannel.appendLine(`Error: ${error.message}`);
-                                outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
-
-                                if (error.timedOut) {
-                                    outputChannel.appendLine('Reason: Maven execution timed out.');
-                                }
-
-                                if (error.stdout.trim()) {
-                                    outputChannel.appendLine('Output before failure:');
-                                    outputChannel.appendLine(error.stdout.trimEnd());
-                                }
-
-                                if (error.stderr.trim()) {
-                                    outputChannel.appendLine('Diagnostic output:');
-                                    outputChannel.appendLine(error.stderr.trimEnd());
-                                }
-                            } else {
-                                outputChannel.appendLine(
-                                    `Unexpected error: ${error instanceof Error ? error.message : String(error)}`
-                                );
-                            }
-                        }
-
-                        const effectivePomApproval = await vscode.window.showWarningMessage(
-                            `Dependency Advisor wants to generate the Effective POM for:\n\n${pomFile.fsPath}\n\nThis may download the Maven Help Plugin and resolve parent POMs or imported BOMs from configured repositories. Only continue if you trust this project.`,
-                            { modal: true },
-                            'Generate Effective POM',
-                            'Skip'
-                        );
-
-                        if (effectivePomApproval === 'Generate Effective POM') {
                             try {
                                 const effectivePomResult = await generateEffectivePom(mavenEnvironment, projectDirectory);
                                 effectiveMavenProject = parseMavenPom(effectivePomResult.pomText);
@@ -168,9 +175,7 @@ export function activate(context: vscode.ExtensionContext): void {
                                 }
                             } catch (error: unknown) {
                                 outputChannel.appendLine('Effective POM generation: failed.');
-                                outputChannel.appendLine(
-                                    `Error: ${error instanceof Error ? error.message : String(error)}`
-                                );
+                                outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
 
                                 if (error instanceof MavenExecutionError) {
                                     outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
@@ -188,23 +193,9 @@ export function activate(context: vscode.ExtensionContext): void {
                                     }
                                 }
                             }
-                        } else {
-                            outputChannel.appendLine('Effective POM: skipped by user.');
-                        }
 
-                        const dependencyTreeApproval = await vscode.window.showWarningMessage(
-                            `Dependency Advisor wants to generate the resolved Maven dependency tree for:\n\n${pomFile.fsPath}\n\nThis may download the Maven Dependency Plugin and resolve project dependencies using configured repositories. Only continue if you trust this project.`,
-                            { modal: true },
-                            'Generate Dependency Tree',
-                            'Skip'
-                        );
-
-                        if (dependencyTreeApproval === 'Generate Dependency Tree') {
                             try {
-                                const dependencyTreeResult = await generateMavenDependencyTree(
-                                    mavenEnvironment,
-                                    projectDirectory
-                                );
+                                const dependencyTreeResult = await generateMavenDependencyTree(mavenEnvironment, projectDirectory);
 
                                 dependencyTree = dependencyTreeResult.tree;
                                 const directDependencies = dependencyTree.children ?? [];
@@ -212,9 +203,7 @@ export function activate(context: vscode.ExtensionContext): void {
                                 const transitiveDependencyEntries = totalDependencyEntries - directDependencies.length;
 
                                 outputChannel.appendLine('Dependency tree: generated successfully.');
-                                outputChannel.appendLine(
-                                    `Resolved project: ${dependencyTree.groupId}:${dependencyTree.artifactId}:${dependencyTree.version ?? '(no version)'}`
-                                );
+                                outputChannel.appendLine(`Resolved project: ${dependencyTree.groupId}:${dependencyTree.artifactId}:${dependencyTree.version ?? '(no version)'}`);
                                 outputChannel.appendLine(`Direct dependency entries: ${directDependencies.length}`);
                                 outputChannel.appendLine(`Transitive dependency entries: ${transitiveDependencyEntries}`);
                                 outputChannel.appendLine(`Total dependency entries: ${totalDependencyEntries}`);
@@ -257,7 +246,7 @@ export function activate(context: vscode.ExtensionContext): void {
                                 }
                             }
                         } else {
-                            outputChannel.appendLine('Dependency tree: skipped by user.');
+                            outputChannel.appendLine('Maven analysis: skipped or dismissed; using original POM information.');
                         }
                     } else {
                         outputChannel.appendLine('Maven environment: not found.');
@@ -270,10 +259,7 @@ export function activate(context: vscode.ExtensionContext): void {
                             return dependency;
                         }
 
-                        const effectiveDependency = findManagedDependency(
-                            dependency,
-                            effectiveMavenProject.dependencies
-                        );
+                        const effectiveDependency = findManagedDependency(dependency, effectiveMavenProject.dependencies);
 
                         if (effectiveDependency?.version !== undefined) {
                             return {
@@ -285,8 +271,7 @@ export function activate(context: vscode.ExtensionContext): void {
                         return dependency;
                     });
 
-                    const managedDependencies = effectiveMavenProject?.managedDependencies
-                        ?? mavenProject.managedDependencies;
+                    const managedDependencies = effectiveMavenProject?.managedDependencies ?? mavenProject.managedDependencies;
 
                     const analyzedDependencies = analyzeMavenDependencies(dependenciesForAnalysis, managedDependencies, dependencyTree);
 
@@ -294,23 +279,17 @@ export function activate(context: vscode.ExtensionContext): void {
                     outputChannel.appendLine(`Project artifactId: ${mavenProject.artifactId}`);
                     outputChannel.appendLine(`Project groupId: ${mavenProject.groupId ?? '(not declared in this POM)'}`);
                     outputChannel.appendLine(`Project version: ${mavenProject.version ?? '(not declared in this POM)'}`);
-                    outputChannel.appendLine(
-                        `Dependency analysis source: ${effectiveMavenProject ? 'Effective POM' : 'Original POM (fallback)'}`
-                    );
+                    outputChannel.appendLine(`Dependency analysis source: ${effectiveMavenProject ? 'Effective POM' : 'Original POM (fallback)'}`);
 
                     if (effectiveMavenProject) {
-                        outputChannel.appendLine(
-                            `Effective managed dependencies: ${effectiveMavenProject.managedDependencies.length}`
-                        );
+                        outputChannel.appendLine(`Effective managed dependencies: ${effectiveMavenProject.managedDependencies.length}`);
                     }
 
                     if (mavenProject.parent) {
-                        outputChannel.appendLine(
-                            `Parent: ${mavenProject.parent.groupId}:${mavenProject.parent.artifactId}:${mavenProject.parent.version}`
-                        );
+                        outputChannel.appendLine(`Parent: ${mavenProject.parent.groupId}:${mavenProject.parent.artifactId}:${mavenProject.parent.version}`);
                     }
 
-                                        for (let index = 0; index < analyzedDependencies.length; index++) {
+                    for (let index = 0; index < analyzedDependencies.length; index++) {
                         const analysis = analyzedDependencies[index];
                         const dependency = mavenProject.dependencies[index];
                         const versionSelection = analysis.versionSelection;
@@ -339,7 +318,6 @@ export function activate(context: vscode.ExtensionContext): void {
                                 }
 
                                 const transitiveDependency = dependencyPath[dependencyPath.length - 1];
-
                                 const formattedPath = dependencyPath.map((pathDependency) => `${pathDependency.groupId}:${pathDependency.artifactId}:${pathDependency.version ?? '(no version)'}`).join(' -> ');
 
                                 outputChannel.appendLine(`  ${transitiveDependency.groupId}:${transitiveDependency.artifactId}:${transitiveDependency.version ?? '(no version)'}`);
@@ -354,13 +332,15 @@ export function activate(context: vscode.ExtensionContext): void {
 
             outputChannel.show(true);
 
-            vscode.window.showInformationMessage(
-                `Dependency Advisor found ${workspaceFolders.length} workspace folder(s).`
-            );
+            vscode.window.showInformationMessage(`Dependency Advisor found ${workspaceFolders.length} workspace folder(s).`);
         }
     );
 
     context.subscriptions.push(inspectProjectCommand);
+
+    context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(triggerAutomaticInspection));
+
+    triggerAutomaticInspection(vscode.window.activeTextEditor);
 }
 
 export function deactivate(): void {}
