@@ -41,4 +41,15 @@ export interface MavenDependencyVersionSelection {
 export interface MavenDependencyAnalysis {
     declaredDependency: MavenDependency;
     versionSelection: MavenDependencyVersionSelection;
+    resolvedDependency?: MavenDependencyTreeNode;
+    transitiveDependencies?: MavenTransitiveDependencyAnalysis[];
+}
+
+export interface MavenDependencyTreeNode extends MavenDependency {
+    optional?: string;
+    children?: MavenDependencyTreeNode[];
+}
+
+export interface MavenTransitiveDependencyAnalysis {
+    dependencyPath: MavenDependencyTreeNode[];
 }
