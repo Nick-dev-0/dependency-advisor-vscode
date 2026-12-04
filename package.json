@@ -16,13 +16,17 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
-    "commands": [
-        {
-            "command": "dependency-advisor.inspectCurrentProject",
-            "title": "Dependency Advisor: Inspect Current Project"
-        }
-    ]
-},
+      "commands": [
+          {
+              "command": "dependency-advisor.inspectCurrentProject",
+              "title": "Dependency Advisor: Inspect Current Project"
+          },
+          {
+              "command": "dependency-advisor.searchMavenCentral",
+              "title": "Dependency Advisor: Search Maven Central"
+          }
+      ]
+  },
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
