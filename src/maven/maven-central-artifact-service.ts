@@ -1,4 +1,5 @@
 import type { MavenCentralArtifact, MavenCentralArtifactSearchResult } from '../models/maven-central-artifact';
+import type { MavenCentralArtifactVersionRelease, MavenCentralArtifactVersionSearchResult } from '../models/maven-central-artifact-version';
 import { MavenCentralSearchClient } from './maven-central-client';
 
 export interface MavenCentralArtifactSearchOptions {
@@ -42,6 +43,48 @@ export class MavenCentralArtifactService {
             totalResults: searchResponse.response.numFound,
             start: searchResponse.response.start,
             artifacts
+        };
+    }
+
+    async searchArtifactVersions(groupId: string, artifactId: string, options: MavenCentralArtifactSearchOptions = {}): Promise<MavenCentralArtifactVersionSearchResult> {
+        if (!groupId.trim()) {
+            throw new Error('Maven Central group ID cannot be empty.');
+        }
+
+        if (!artifactId.trim()) {
+            throw new Error('Maven Central artifact ID cannot be empty.');
+        }
+
+        const query = `g:${groupId.trim()} AND a:${artifactId.trim()}`;
+
+        const searchResponse = await this.searchClient.search(query, { ...options, core: 'gav' });
+
+        const versions = searchResponse.response.docs.map((document): MavenCentralArtifactVersionRelease => {
+            if (!document.v) {
+                throw new Error('Maven Central version search returned a document without a version.');
+            }
+
+            const version: MavenCentralArtifactVersionRelease = {
+                groupId: document.g,
+                artifactId: document.a,
+                version: document.v
+            };
+
+            if (document.p !== undefined) {
+                version.packaging = document.p;
+            }
+
+            if (document.timestamp !== undefined) {
+                version.timestamp = document.timestamp;
+            }
+
+            return version;
+        });
+
+        return {
+            totalResults: searchResponse.response.numFound,
+            start: searchResponse.response.start,
+            versions
         };
     }
 }
