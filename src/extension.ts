@@ -2,12 +2,16 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import type { MavenDependencyTreeNode } from './models/maven';
 import { parseMavenPom } from './maven/parser';
-import { analyzeMavenDependencies, findManagedDependency } from './maven/dependency-management';
+import { findManagedDependency } from './maven/dependency-management';
+import { createMavenProjectContext } from './maven/maven-project-context';
 import { findMavenEnvironment } from './maven/maven-environment';
 import { MavenExecutionError, runMavenVersion } from './maven/maven-runner';
 import { generateEffectivePom } from './maven/effective-pom';
 import { generateMavenDependencyTree } from './maven/dependency-tree';
 import { registerMavenCentralSearchCommand } from './commands/maven-central-search-command';
+import type { MavenProjectContext } from './models/maven-project-context';
+import { MavenProjectContextStore } from './maven/maven-project-context-store';
+
 
 function countDependencyTreeEntries(node: MavenDependencyTreeNode): number {
     return (node.children ?? []).reduce((total, child) => total + 1 + countDependencyTreeEntries(child), 0);
@@ -30,7 +34,8 @@ async function requestMavenAnalysisApproval(): Promise<boolean> {
 export function activate(context: vscode.ExtensionContext): void {
     console.log('Dependency Advisor is now active.');
 
-    registerMavenCentralSearchCommand(context);
+    const projectContextStore = new MavenProjectContextStore();
+    registerMavenCentralSearchCommand(context, projectContextStore);
 
     const outputChannel = vscode.window.createOutputChannel('Dependency Advisor');
     context.subscriptions.push(outputChannel);
@@ -53,9 +58,11 @@ export function activate(context: vscode.ExtensionContext): void {
         'dependency-advisor.inspectCurrentProject', async () => {
             hasTriggeredAutomaticInspection = true;
 
+            const inspectedProjectContexts = new Map<string, MavenProjectContext>();
             const workspaceFolders = vscode.workspace.workspaceFolders;
 
             if (!workspaceFolders || workspaceFolders.length === 0) {
+                projectContextStore.replace(inspectedProjectContexts);
                 vscode.window.showInformationMessage('No workspace folder is currently open. Open a project folder and try again.');
                 return;
             }
@@ -257,32 +264,14 @@ export function activate(context: vscode.ExtensionContext): void {
                         outputChannel.appendLine('Dependency tree: unavailable because Maven was not found.');
                     }
 
-                    const dependenciesForAnalysis = mavenProject.dependencies.map((dependency) => {
-                        if (!effectiveMavenProject || dependency.version === undefined) {
-                            return dependency;
-                        }
-
-                        const effectiveDependency = findManagedDependency(dependency, effectiveMavenProject.dependencies);
-
-                        if (effectiveDependency?.version !== undefined) {
-                            return {
-                                ...dependency,
-                                version: effectiveDependency.version
-                            };
-                        }
-
-                        return dependency;
-                    });
-
-                    const managedDependencies = effectiveMavenProject?.managedDependencies ?? mavenProject.managedDependencies;
-
-                    const analyzedDependencies = analyzeMavenDependencies(dependenciesForAnalysis, managedDependencies, dependencyTree);
+                    const projectContext = createMavenProjectContext(mavenProject, effectiveMavenProject, dependencyTree);
+                    inspectedProjectContexts.set(pomFile.fsPath, projectContext);
 
                     outputChannel.appendLine('');
                     outputChannel.appendLine(`Project artifactId: ${mavenProject.artifactId}`);
                     outputChannel.appendLine(`Project groupId: ${mavenProject.groupId ?? '(not declared in this POM)'}`);
                     outputChannel.appendLine(`Project version: ${mavenProject.version ?? '(not declared in this POM)'}`);
-                    outputChannel.appendLine(`Dependency analysis source: ${effectiveMavenProject ? 'Effective POM' : 'Original POM (fallback)'}`);
+                    outputChannel.appendLine(`Dependency analysis source: ${projectContext.dependencyAnalysisSource === 'effective-pom' ? 'Effective POM' : 'Original POM (fallback)'}`);
 
                     if (effectiveMavenProject) {
                         outputChannel.appendLine(`Effective managed dependencies: ${effectiveMavenProject.managedDependencies.length}`);
@@ -292,8 +281,8 @@ export function activate(context: vscode.ExtensionContext): void {
                         outputChannel.appendLine(`Parent: ${mavenProject.parent.groupId}:${mavenProject.parent.artifactId}:${mavenProject.parent.version}`);
                     }
 
-                    for (let index = 0; index < analyzedDependencies.length; index++) {
-                        const analysis = analyzedDependencies[index];
+                    for (let index = 0; index < projectContext.analyzedDependencies.length; index++) {
+                        const analysis = projectContext.analyzedDependencies[index];
                         const dependency = mavenProject.dependencies[index];
                         const versionSelection = analysis.versionSelection;
 
@@ -326,12 +315,14 @@ export function activate(context: vscode.ExtensionContext): void {
                                 outputChannel.appendLine(`  ${transitiveDependency.groupId}:${transitiveDependency.artifactId}:${transitiveDependency.version ?? '(no version)'}`);
                                 outputChannel.appendLine(`    Dependency path: ${formattedPath}`);
                             }
-                        }
+                        }                        
                     }
 
                     outputChannel.appendLine('');
                 }
             }
+
+            projectContextStore.replace(inspectedProjectContexts);
 
             outputChannel.show(true);
 
