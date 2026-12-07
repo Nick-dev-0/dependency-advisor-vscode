@@ -1,8 +1,10 @@
+
 import * as vscode from 'vscode';
 import type { MavenCentralArtifact, MavenCentralArtifactSearchResult } from '../models/maven-central-artifact';
+import type { MavenCentralArtifactVersionRelease } from '../models/maven-central-artifact-version';
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
-import {createArtifactDetails, createArtifactQuickPickItem, createLoadMoreQuickPickItem, createMavenCoordinates, getMavenCentralSearchValidationMessage} from './maven-central-search-helpers';
-import type {ArtifactQuickPickItem, LoadMoreQuickPickItem, MavenCentralSearchValidationMessage} from './maven-central-search-helpers';
+import { createArtifactDetails, createArtifactQuickPickItem, createArtifactVersionQuickPickItem, createLoadMoreQuickPickItem, createLoadMoreVersionsQuickPickItem, createMavenCoordinates, createVersionCoordinates, createVersionReleaseDetails, getMavenCentralSearchValidationMessage } from './maven-central-search-helpers';
+import type { ArtifactQuickPickItem, ArtifactVersionQuickPickItem, LoadMoreQuickPickItem, LoadMoreVersionsQuickPickItem, MavenCentralSearchValidationMessage } from './maven-central-search-helpers';
 
 const ARTIFACTS_PER_PAGE = 20;
 const SEARCH_INPUT_PROMPT = 'Enter an artifact name or Maven Central query.';
@@ -19,16 +21,134 @@ interface MavenCentralSearchSession {
 }
 
 type MavenCentralSearchQuickPickItem = ArtifactQuickPickItem | LoadMoreQuickPickItem | QuickPickSeparatorItem;
+type MavenCentralVersionQuickPickItem = ArtifactVersionQuickPickItem | LoadMoreVersionsQuickPickItem | QuickPickSeparatorItem;
 
 function toVscodeInputBoxValidationMessage(validationMessage: MavenCentralSearchValidationMessage): vscode.InputBoxValidationMessage {
     const severity = validationMessage.severity === 'info'
-        ? vscode.InputBoxValidationSeverity.Info : validationMessage.severity === 'error'
-            ? vscode.InputBoxValidationSeverity.Error : vscode.InputBoxValidationSeverity.Warning;
+        ? vscode.InputBoxValidationSeverity.Info
+        : validationMessage.severity === 'error'
+            ? vscode.InputBoxValidationSeverity.Error
+            : vscode.InputBoxValidationSeverity.Warning;
 
     return {
         message: validationMessage.message,
         severity
     };
+}
+
+async function copyMavenCoordinates(coordinates: string): Promise<void> {
+    try {
+        await vscode.env.clipboard.writeText(coordinates);
+        await vscode.window.showInformationMessage('Maven coordinates copied to clipboard.');
+    } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        await vscode.window.showErrorMessage(`Could not copy Maven coordinates: ${message}`);
+    }
+}
+
+async function showArtifactVersions(artifactService: MavenCentralArtifactService, artifact: MavenCentralArtifact): Promise<void> {
+    const artifactName = `${artifact.groupId}:${artifact.artifactId}`;
+
+    let versionResult;
+
+    try {
+        versionResult = await vscode.window.withProgress(
+            {
+                location: vscode.ProgressLocation.Notification,
+                title: `Loading published versions of ${artifactName}. This may take up to one minute.`,
+                cancellable: false
+            },
+            () => artifactService.searchArtifactVersions(artifact.groupId, artifact.artifactId, { rows: ARTIFACTS_PER_PAGE, start: 0 })
+        );
+    } catch (error: unknown) {
+        await vscode.window.showWarningMessage(getMavenCentralSearchValidationMessage(error).message);
+        return;
+    }
+
+    if (versionResult.versions.length === 0) {
+        await vscode.window.showInformationMessage(`No published versions were found for ${artifactName}.`);
+        return;
+    }
+
+    const loadedVersions = [...versionResult.versions];
+
+    let totalResults = versionResult.totalResults;
+    let nextStart = versionResult.start + versionResult.versions.length;
+    let selectedVersion: MavenCentralArtifactVersionRelease | undefined;
+
+    while (selectedVersion === undefined) {
+        const quickPickItems: MavenCentralVersionQuickPickItem[] = loadedVersions.map(createArtifactVersionQuickPickItem);
+
+        if (nextStart < totalResults) {
+            quickPickItems.push({
+                type: 'separator',
+                kind: vscode.QuickPickItemKind.Separator,
+                label: 'More versions'
+            });
+
+            quickPickItems.push(createLoadMoreVersionsQuickPickItem(totalResults - nextStart));
+        }
+
+        const selectedItem = await vscode.window.showQuickPick(quickPickItems, {
+            title: `Published Versions: ${artifactName}`,
+            placeHolder: `Select a version (${loadedVersions.length} of ${totalResults} loaded)`,
+            matchOnDescription: true,
+            matchOnDetail: true
+        });
+
+        if (!selectedItem) {
+            return;
+        }
+
+        if (selectedItem.type === 'separator') {
+            continue;
+        }
+
+        if (selectedItem.type === 'loadMoreVersions') {
+            try {
+                const nextPage = await vscode.window.withProgress(
+                    {
+                        location: vscode.ProgressLocation.Notification,
+                        title: `Loading more versions of ${artifactName}. This may take up to one minute.`,
+                        cancellable: false
+                    },
+                    () => artifactService.searchArtifactVersions(artifact.groupId, artifact.artifactId, { rows: ARTIFACTS_PER_PAGE, start: nextStart })
+                );
+
+                if (nextPage.versions.length === 0) {
+                    totalResults = nextStart;
+                    await vscode.window.showInformationMessage('Maven Central returned no additional versions.');
+                    continue;
+                }
+
+                loadedVersions.push(...nextPage.versions);
+                totalResults = nextPage.totalResults;
+                nextStart = nextPage.start + nextPage.versions.length;
+            } catch (error: unknown) {
+                await vscode.window.showWarningMessage(getMavenCentralSearchValidationMessage(error).message);
+            }
+
+            continue;
+        }
+
+        selectedVersion = selectedItem.versionRelease;
+    }
+
+    const coordinates = createVersionCoordinates(selectedVersion);
+
+    const action = await vscode.window.showInformationMessage(
+        `Maven Central release: ${selectedVersion.groupId}:${selectedVersion.artifactId}:${selectedVersion.version}`,
+        {
+            modal: true,
+            detail: createVersionReleaseDetails(selectedVersion, coordinates)
+        },
+        'Copy Maven coordinates'
+    );
+
+    if (action === 'Copy Maven coordinates') {
+        await copyMavenCoordinates(coordinates);
+    }
 }
 
 function promptForMavenCentralSearch(artifactService: MavenCentralArtifactService): Promise<MavenCentralSearchSession | undefined> {
@@ -169,7 +289,7 @@ export function registerMavenCentralSearchCommand(context: vscode.ExtensionConte
                     const nextPage = await vscode.window.withProgress(
                         {
                             location: vscode.ProgressLocation.Notification,
-                            title: 'Loading more Maven Central results',
+                            title: 'Loading more Maven Central results. This may take up to one minute.',
                             cancellable: false
                         },
                         () => artifactService.searchArtifacts(trimmedQuery, { rows: ARTIFACTS_PER_PAGE, start: nextStart })
@@ -202,18 +322,14 @@ export function registerMavenCentralSearchCommand(context: vscode.ExtensionConte
                 modal: true,
                 detail: createArtifactDetails(selectedArtifact, coordinates)
             },
+            'View published versions',
             'Copy Maven coordinates'
         );
 
-        if (action === 'Copy Maven coordinates') {
-            try {
-                await vscode.env.clipboard.writeText(coordinates);
-                await vscode.window.showInformationMessage('Maven coordinates copied to clipboard.');
-            } catch (error: unknown) {
-                const message = error instanceof Error ? error.message : String(error);
-
-                await vscode.window.showErrorMessage(`Could not copy Maven coordinates: ${message}`);
-            }
+        if (action === 'View published versions') {
+            await showArtifactVersions(artifactService, selectedArtifact);
+        } else if (action === 'Copy Maven coordinates') {
+            await copyMavenCoordinates(coordinates);
         }
     });
 

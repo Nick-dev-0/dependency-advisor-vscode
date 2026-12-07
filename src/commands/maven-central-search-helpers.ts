@@ -1,6 +1,7 @@
 import type * as vscode from 'vscode';
 import type { MavenCentralArtifact } from '../models/maven-central-artifact';
 import { MavenCentralSearchError } from '../maven/maven-central-client';
+import type { MavenCentralArtifactVersionRelease } from '../models/maven-central-artifact-version';
 
 export interface ArtifactQuickPickItem extends vscode.QuickPickItem {
     type: 'artifact';
@@ -9,6 +10,15 @@ export interface ArtifactQuickPickItem extends vscode.QuickPickItem {
 
 export interface LoadMoreQuickPickItem extends vscode.QuickPickItem {
     type: 'loadMore';
+}
+
+export interface ArtifactVersionQuickPickItem extends vscode.QuickPickItem {
+    type: 'version';
+    versionRelease: MavenCentralArtifactVersionRelease;
+}
+
+export interface LoadMoreVersionsQuickPickItem extends vscode.QuickPickItem {
+    type: 'loadMoreVersions';
 }
 
 export type MavenCentralSearchValidationSeverity = 'info' | 'warning' | 'error';
@@ -39,6 +49,58 @@ export function createLoadMoreQuickPickItem(remainingResults: number): LoadMoreQ
         label: 'Load next page',
         description: `${remainingResults} more matching artifacts available`
     };
+}
+
+function formatPublicationDate(timestamp?: number): string | undefined {
+    if (timestamp === undefined) {
+        return undefined;
+    }
+
+    const date = new Date(timestamp);
+
+    if (Number.isNaN(date.getTime())) {
+        return undefined;
+    }
+
+    return date.toISOString().slice(0, 10);
+}
+
+export function createArtifactVersionQuickPickItem(versionRelease: MavenCentralArtifactVersionRelease): ArtifactVersionQuickPickItem {
+    const publicationDate = formatPublicationDate(versionRelease.timestamp);
+
+    return {
+        type: 'version',
+        label: versionRelease.version,
+        description: versionRelease.packaging ? `Packaging: ${versionRelease.packaging}` : undefined,
+        detail: publicationDate ? `Published: ${publicationDate}` : undefined,
+        versionRelease
+    };
+}
+
+export function createLoadMoreVersionsQuickPickItem(remainingResults: number): LoadMoreVersionsQuickPickItem {
+    return {
+        type: 'loadMoreVersions',
+        label: 'Load more versions',
+        description: `${remainingResults} more published versions available`
+    };
+}
+
+export function createVersionCoordinates(versionRelease: MavenCentralArtifactVersionRelease): string {
+    return `${versionRelease.groupId}:${versionRelease.artifactId}:${versionRelease.version}`;
+}
+
+export function createVersionReleaseDetails(versionRelease: MavenCentralArtifactVersionRelease, coordinates: string): string {
+    const publicationDate = formatPublicationDate(versionRelease.timestamp);
+
+    return [
+        `Group ID: ${versionRelease.groupId}`,
+        `Artifact ID: ${versionRelease.artifactId}`,
+        `Version: ${versionRelease.version}`,
+        `Packaging: ${versionRelease.packaging ?? 'Not available'}`,
+        `Published: ${publicationDate ?? 'Not available'}`,
+        '',
+        `Maven coordinates: ${coordinates}`
+    ].join('\n');
 }
 
 export function createMavenCoordinates(artifact: MavenCentralArtifact): string {
