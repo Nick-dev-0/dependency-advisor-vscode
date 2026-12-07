@@ -146,7 +146,7 @@ suite('MavenCentralSearchHelpers', () => {
     });
 
     test('getMavenCentralSearchValidationMessage handles request timeouts', () => {
-        const error = new MavenCentralSearchError('Maven Central search request timed out after 60000ms.');
+        const error = new MavenCentralSearchError('Maven Central search request timed out after 240000ms.');
 
         const result = getMavenCentralSearchValidationMessage(error);
 
