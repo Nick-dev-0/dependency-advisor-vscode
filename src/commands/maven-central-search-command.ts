@@ -5,6 +5,7 @@ import type { MavenCentralArtifactVersionRelease } from '../models/maven-central
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
 import { createArtifactDetails, createArtifactQuickPickItem, createArtifactVersionQuickPickItem, createLoadMoreQuickPickItem, createLoadMoreVersionsQuickPickItem, createMavenCoordinates, createVersionCoordinates, createVersionReleaseDetails, getMavenCentralSearchValidationMessage } from './maven-central-search-helpers';
 import type { ArtifactQuickPickItem, ArtifactVersionQuickPickItem, LoadMoreQuickPickItem, LoadMoreVersionsQuickPickItem, MavenCentralSearchValidationMessage } from './maven-central-search-helpers';
+import { MavenProjectContextStore } from '../maven/maven-project-context-store';
 
 const ARTIFACTS_PER_PAGE = 20;
 const SEARCH_INPUT_PROMPT = 'Enter an artifact name or Maven Central query.';
@@ -45,6 +46,29 @@ async function copyMavenCoordinates(coordinates: string): Promise<void> {
 
         await vscode.window.showErrorMessage(`Could not copy Maven coordinates: ${message}`);
     }
+}
+
+function createArtifactProjectContextDetails(artifact: MavenCentralArtifact, projectContextStore: MavenProjectContextStore): string {
+    const projectContexts = projectContextStore.getAll();
+
+    if (projectContexts.size === 0) {
+        return 'Project context: no inspected Maven projects are currently available.';
+    }
+
+    const matches = [...projectContexts.entries()].flatMap(([pomPath, projectContext]) => {
+        const analysis = projectContext.analyzedDependencies.find((dependencyAnalysis) =>
+            dependencyAnalysis.declaredDependency.groupId === artifact.groupId
+            && dependencyAnalysis.declaredDependency.artifactId === artifact.artifactId
+        );
+
+        return analysis ? [{ pomPath, analysis }] : [];
+    });
+
+    if (matches.length === 0) {
+        return 'Project context: this artifact is not declared as a direct dependency in the inspected Maven projects.';
+    }
+
+    return `Project context: this artifact is already declared as a direct dependency in ${matches.length} inspected Maven project(s).\n${matches.map(({ pomPath, analysis }) => `${pomPath}\n  Selected version: ${analysis.versionSelection.version ?? '(not resolved)'}\n  Version source: ${analysis.versionSelection.source}`).join('\n')}`;
 }
 
 async function showArtifactVersions(artifactService: MavenCentralArtifactService, artifact: MavenCentralArtifact): Promise<void> {
@@ -237,8 +261,7 @@ function promptForMavenCentralSearch(artifactService: MavenCentralArtifactServic
     });
 }
 
-export function registerMavenCentralSearchCommand(context: vscode.ExtensionContext): void {
-    const artifactService = new MavenCentralArtifactService();
+export function registerMavenCentralSearchCommand(context: vscode.ExtensionContext, projectContextStore: MavenProjectContextStore): void {    const artifactService = new MavenCentralArtifactService();
 
     const command = vscode.commands.registerCommand('dependency-advisor.searchMavenCentral', async () => {
         const searchSession = await promptForMavenCentralSearch(artifactService);
@@ -320,7 +343,7 @@ export function registerMavenCentralSearchCommand(context: vscode.ExtensionConte
             `Maven Central artifact: ${selectedArtifact.groupId}:${selectedArtifact.artifactId}`,
             {
                 modal: true,
-                detail: createArtifactDetails(selectedArtifact, coordinates)
+                detail: `${createArtifactDetails(selectedArtifact, coordinates)}\n\n${createArtifactProjectContextDetails(selectedArtifact, projectContextStore)}`
             },
             'View published versions',
             'Copy Maven coordinates'
