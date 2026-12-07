@@ -10,7 +10,7 @@ import { findArtifactInProjectContext } from '../maven/maven-project-context-loo
 
 const ARTIFACTS_PER_PAGE = 20;
 const SEARCH_INPUT_PROMPT = 'Enter an artifact name or Maven Central query.';
-const SEARCH_IN_PROGRESS_PROMPT = 'Searching Maven Central. This request may take up to one minute. Please wait...';
+const SEARCH_IN_PROGRESS_PROMPT = 'Searching Maven Central. This request may take a few minutes. Please wait...';
 
 interface QuickPickSeparatorItem extends vscode.QuickPickItem {
     type: 'separator';
@@ -65,8 +65,13 @@ function createArtifactProjectContextDetails(artifact: MavenCentralArtifact, pro
 
         if (presence.status === 'transitive') {
             const paths = presence.paths.map(({ dependencyPath }) =>
-                `    ${dependencyPath.map((dependency) => `${dependency.groupId}:${dependency.artifactId}:${dependency.version ?? '(no version)'}`).join(' -> ')}`
-            ).join('\n');
+                dependencyPath.map((dependency, index) => {
+                    const coordinates = `${dependency.groupId}:${dependency.artifactId}:${dependency.version ?? '(no version)'}`;
+                    const arrow = index < dependencyPath.length - 1 ? ' ->' : '';
+
+                    return `${'  '.repeat(index + 1)}${coordinates}${arrow}`;
+                }).join('\n')
+            ).join('\n\n');
 
             return `${pomPath}\n  Status: Transitive dependency\n  Occurrences: ${presence.paths.length}\n  Dependency paths:\n${paths}`;
         }
@@ -90,7 +95,7 @@ async function showArtifactVersions(artifactService: MavenCentralArtifactService
         versionResult = await vscode.window.withProgress(
             {
                 location: vscode.ProgressLocation.Notification,
-                title: `Loading published versions of ${artifactName}. This may take up to one minute.`,
+                title: `Loading published versions of ${artifactName}. This request may take a few minutes.`,
                 cancellable: false
             },
             () => artifactService.searchArtifactVersions(artifact.groupId, artifact.artifactId, { rows: ARTIFACTS_PER_PAGE, start: 0 })
@@ -144,7 +149,7 @@ async function showArtifactVersions(artifactService: MavenCentralArtifactService
                 const nextPage = await vscode.window.withProgress(
                     {
                         location: vscode.ProgressLocation.Notification,
-                        title: `Loading more versions of ${artifactName}. This may take up to one minute.`,
+                        title: `Loading more versions of ${artifactName}. This request may take a few minutes.`,
                         cancellable: false
                     },
                     () => artifactService.searchArtifactVersions(artifact.groupId, artifact.artifactId, { rows: ARTIFACTS_PER_PAGE, start: nextStart })
@@ -323,7 +328,7 @@ export function registerMavenCentralSearchCommand(context: vscode.ExtensionConte
                     const nextPage = await vscode.window.withProgress(
                         {
                             location: vscode.ProgressLocation.Notification,
-                            title: 'Loading more Maven Central results. This may take up to one minute.',
+                            title: 'Loading more Maven Central results. This request may take a few minutes.',
                             cancellable: false
                         },
                         () => artifactService.searchArtifacts(trimmedQuery, { rows: ARTIFACTS_PER_PAGE, start: nextStart })
