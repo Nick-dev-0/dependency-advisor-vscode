@@ -3,10 +3,10 @@ import * as vscode from 'vscode';
 import type { MavenCentralArtifact, MavenCentralArtifactSearchResult } from '../models/maven-central-artifact';
 import type { MavenCentralArtifactVersionRelease } from '../models/maven-central-artifact-version';
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
-import { createArtifactDetails, createArtifactQuickPickItem, createArtifactVersionQuickPickItem, createLoadMoreQuickPickItem, createLoadMoreVersionsQuickPickItem, createMavenCoordinates, createVersionCoordinates, createVersionReleaseDetails, getMavenCentralSearchValidationMessage } from './maven-central-search-helpers';
-import type { ArtifactQuickPickItem, ArtifactVersionQuickPickItem, LoadMoreQuickPickItem, LoadMoreVersionsQuickPickItem, MavenCentralSearchValidationMessage } from './maven-central-search-helpers';
 import { MavenProjectContextStore } from '../maven/maven-project-context-store';
 import { findArtifactInProjectContext } from '../maven/maven-project-context-lookup';
+import { createArtifactDetails, createArtifactQuickPickItem, createArtifactVersionQuickPickItem, createLoadMoreQuickPickItem, createLoadMoreVersionsQuickPickItem, createMavenCoordinates, createVersionCoordinates, createVersionReleaseDetails, getMavenCentralSearchValidationMessage } from './maven-central-search-helpers';
+import type { ArtifactQuickPickItem, ArtifactVersionQuickPickItem, LoadMoreQuickPickItem, LoadMoreVersionsQuickPickItem, MavenCentralSearchValidationMessage } from './maven-central-search-helpers';
 
 const ARTIFACTS_PER_PAGE = 20;
 const SEARCH_INPUT_PROMPT = 'Enter an artifact name or Maven Central query.';
@@ -276,10 +276,22 @@ function promptForMavenCentralSearch(artifactService: MavenCentralArtifactServic
     });
 }
 
-export function registerMavenCentralSearchCommand(context: vscode.ExtensionContext, projectContextStore: MavenProjectContextStore): void {
+export function registerMavenCentralSearchCommand(context: vscode.ExtensionContext, projectContextStore: MavenProjectContextStore, ensureProjectContext: () => Promise<boolean>): void {
     const artifactService = new MavenCentralArtifactService();
-    
+
     const command = vscode.commands.registerCommand('dependency-advisor.searchMavenCentral', async () => {
+        try {
+            const inspectionCompleted = await ensureProjectContext();
+
+            if (!inspectionCompleted) {
+                return;
+            }
+        } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : String(error);
+
+            await vscode.window.showWarningMessage(`Maven project inspection could not be completed. Search will continue without project context: ${message}`);
+        }
+
         const searchSession = await promptForMavenCentralSearch(artifactService);
 
         if (!searchSession) {
