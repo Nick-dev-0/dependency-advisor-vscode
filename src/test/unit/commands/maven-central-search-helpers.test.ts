@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import type { MavenCentralArtifact } from '../../../models/maven-central-artifact';
 import { MavenCentralSearchError } from '../../../maven/maven-central-client';
-import {createArtifactDetails, createArtifactQuickPickItem, createLoadMoreQuickPickItem, createMavenCoordinates, getMavenCentralSearchValidationMessage} from '../../../commands/maven-central-search-helpers';
+import {createArtifactDetails, createArtifactQuickPickItem, createArtifactVersionQuickPickItem, createLoadMoreQuickPickItem, createLoadMoreVersionsQuickPickItem, createMavenCoordinates, createVersionCoordinates, createVersionReleaseDetails, getMavenCentralSearchValidationMessage} from '../../../commands/maven-central-search-helpers';
+import type { MavenCentralArtifactVersionRelease } from '../../../models/maven-central-artifact-version';
 
 const sampleArtifact: MavenCentralArtifact = {
     groupId: 'com.google.inject',
@@ -11,6 +12,14 @@ const sampleArtifact: MavenCentralArtifact = {
     packaging: 'jar',
     timestamp: 1730000000000,
     versionCount: 24
+};
+
+const sampleVersionRelease: MavenCentralArtifactVersionRelease = {
+    groupId: 'com.google.inject',
+    artifactId: 'guice',
+    version: '6.0.0-rc2',
+    packaging: 'jar',
+    timestamp: 1730000000000
 };
 
 suite('MavenCentralSearchHelpers', () => {
@@ -171,4 +180,90 @@ suite('MavenCentralSearchHelpers', () => {
         assert.equal(result.message, 'Maven Central search could not be completed: An unexpected API problem occurred.');
         assert.equal(result.severity, 'warning');
     });
+
+    suite('MavenCentralArtifactVersionHelpers', () => {
+    test('createArtifactVersionQuickPickItem includes version release information', () => {
+        const result = createArtifactVersionQuickPickItem(sampleVersionRelease);
+
+        assert.equal(result.type, 'version');
+        assert.equal(result.label, '6.0.0-rc2');
+        assert.equal(result.description, 'Packaging: jar');
+        assert.equal(result.detail, 'Published: 2024-10-27');
+        assert.deepEqual(result.versionRelease, sampleVersionRelease);
+    });
+
+    test('createArtifactVersionQuickPickItem handles missing optional information', () => {
+        const versionRelease: MavenCentralArtifactVersionRelease = {
+            groupId: 'com.example',
+            artifactId: 'example-library',
+            version: '1.0.0'
+        };
+
+        const result = createArtifactVersionQuickPickItem(versionRelease);
+
+        assert.equal(result.label, '1.0.0');
+        assert.equal(result.description, undefined);
+        assert.equal(result.detail, undefined);
+    });
+
+    test('createArtifactVersionQuickPickItem handles an invalid publication timestamp', () => {
+        const versionRelease: MavenCentralArtifactVersionRelease = {
+            ...sampleVersionRelease,
+            timestamp: NaN
+        };
+
+        const result = createArtifactVersionQuickPickItem(versionRelease);
+
+        assert.equal(result.label, '6.0.0-rc2');
+        assert.equal(result.detail, undefined);
+    });
+
+    test('createLoadMoreVersionsQuickPickItem creates the pagination option', () => {
+        const result = createLoadMoreVersionsQuickPickItem(44);
+
+        assert.equal(result.type, 'loadMoreVersions');
+        assert.equal(result.label, 'Load more versions');
+        assert.equal(result.description, '44 more published versions available');
+    });
+
+    test('createVersionCoordinates uses the exact selected release', () => {
+        const result = createVersionCoordinates(sampleVersionRelease);
+
+        assert.equal(result, 'com.google.inject:guice:6.0.0-rc2');
+    });
+
+    test('createVersionReleaseDetails includes all available release information', () => {
+        const result = createVersionReleaseDetails(sampleVersionRelease, 'com.google.inject:guice:6.0.0-rc2');
+
+        assert.equal(result, [
+            'Group ID: com.google.inject',
+            'Artifact ID: guice',
+            'Version: 6.0.0-rc2',
+            'Packaging: jar',
+            'Published: 2024-10-27',
+            '',
+            'Maven coordinates: com.google.inject:guice:6.0.0-rc2'
+        ].join('\n'));
+    });
+
+    test('createVersionReleaseDetails handles missing optional information', () => {
+        const versionRelease: MavenCentralArtifactVersionRelease = {
+            groupId: 'com.example',
+            artifactId: 'example-library',
+            version: '1.0.0'
+        };
+
+        const result = createVersionReleaseDetails(versionRelease, 'com.example:example-library:1.0.0');
+
+        assert.equal(result, [
+            'Group ID: com.example',
+            'Artifact ID: example-library',
+            'Version: 1.0.0',
+            'Packaging: Not available',
+            'Published: Not available',
+            '',
+            'Maven coordinates: com.example:example-library:1.0.0'
+        ].join('\n'));
+    });
+});
 });
