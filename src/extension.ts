@@ -324,7 +324,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
             projectContextStore.replace(inspectedProjectContexts);
 
-            outputChannel.show(true);
+            const showInspectionOutput = vscode.workspace.getConfiguration('dependencyAdvisor').get<boolean>('showInspectionOutput', false);
+
+            if (showInspectionOutput) {
+                outputChannel.show(true);
+            }
 
             vscode.window.showInformationMessage(`Dependency Advisor found ${workspaceFolders.length} workspace folder(s).`);
         }

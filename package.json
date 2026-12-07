@@ -15,18 +15,28 @@
     "onLanguage:xml"
   ],
   "main": "./out/extension.js",
-  "contributes": {
-      "commands": [
-          {
-              "command": "dependency-advisor.inspectCurrentProject",
-              "title": "Dependency Advisor: Inspect Current Project"
-          },
-          {
-              "command": "dependency-advisor.searchMavenCentral",
-              "title": "Dependency Advisor: Search Maven Central"
-          }
-      ]
-  },
+"contributes": {
+    "commands": [
+        {
+            "command": "dependency-advisor.inspectCurrentProject",
+            "title": "Dependency Advisor: Inspect Current Project"
+        },
+        {
+            "command": "dependency-advisor.searchMavenCentral",
+            "title": "Dependency Advisor: Search Maven Central"
+        }
+    ],
+    "configuration": {
+        "title": "Dependency Advisor",
+        "properties": {
+            "dependencyAdvisor.showInspectionOutput": {
+                "type": "boolean",
+                "default": false,
+                "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven projects."
+            }
+        }
+    }
+},
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
