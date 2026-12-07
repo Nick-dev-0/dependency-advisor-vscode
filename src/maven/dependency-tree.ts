@@ -81,3 +81,16 @@ export function collectTransitiveDependencyPaths(dependency: MavenDependencyTree
 
     return transitiveDependencies;
 }
+
+export function findTransitiveDependencyPaths(dependency: Pick<MavenDependency, 'groupId' | 'artifactId'>, dependencyTree: MavenDependencyTreeNode): MavenTransitiveDependencyAnalysis[] {
+    const directDependencies = dependencyTree.children ?? [];
+
+    return directDependencies.flatMap((directDependency) =>
+        collectTransitiveDependencyPaths(directDependency).filter(({ dependencyPath }) => {
+            const transitiveDependency = dependencyPath[dependencyPath.length - 1];
+
+            return transitiveDependency.groupId === dependency.groupId
+                && transitiveDependency.artifactId === dependency.artifactId;
+        })
+    );
+}
