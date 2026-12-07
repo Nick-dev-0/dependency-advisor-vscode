@@ -7,6 +7,7 @@ import { findMavenEnvironment } from './maven/maven-environment';
 import { MavenExecutionError, runMavenVersion } from './maven/maven-runner';
 import { generateEffectivePom } from './maven/effective-pom';
 import { generateMavenDependencyTree } from './maven/dependency-tree';
+import { registerMavenCentralSearchCommand } from './commands/maven-central-search-command';
 
 function countDependencyTreeEntries(node: MavenDependencyTreeNode): number {
     return (node.children ?? []).reduce((total, child) => total + 1 + countDependencyTreeEntries(child), 0);
@@ -28,6 +29,8 @@ async function requestMavenAnalysisApproval(): Promise<boolean> {
 
 export function activate(context: vscode.ExtensionContext): void {
     console.log('Dependency Advisor is now active.');
+
+    registerMavenCentralSearchCommand(context);
 
     const outputChannel = vscode.window.createOutputChannel('Dependency Advisor');
     context.subscriptions.push(outputChannel);

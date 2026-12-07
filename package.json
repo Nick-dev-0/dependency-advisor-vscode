@@ -1,11 +1,12 @@
 {
-  "name": "dependency-advisor",
-  "displayName": "Dependency Advisor",
-  "description": "Project aware dependency discovery and verification",
-  "version": "0.0.1",
-  "engines": {
-    "vscode": "^1.145.0"
-  },
+    "name": "dependency-advisor",
+    "displayName": "Dependency Advisor",
+    "description": "Project aware dependency discovery and verification",
+    "version": "0.0.1",
+    "license": "SEE LICENSE IN LICENSE.md",
+    "engines": {
+        "vscode": "^1.145.0"
+    },
   "categories": [
     "Other"
   ],
@@ -15,13 +16,17 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
-    "commands": [
-        {
-            "command": "dependency-advisor.inspectCurrentProject",
-            "title": "Dependency Advisor: Inspect Current Project"
-        }
-    ]
-},
+      "commands": [
+          {
+              "command": "dependency-advisor.inspectCurrentProject",
+              "title": "Dependency Advisor: Inspect Current Project"
+          },
+          {
+              "command": "dependency-advisor.searchMavenCentral",
+              "title": "Dependency Advisor: Search Maven Central"
+          }
+      ]
+  },
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
