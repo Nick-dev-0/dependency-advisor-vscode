@@ -1,14 +1,16 @@
-
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { registerMavenCentralSearchCommand } from './commands/maven-central-search-command';
 import { inspectMavenWorkspace } from './maven/maven-project-inspector';
 import { MavenProjectContextStore } from './maven/maven-project-context-store';
 
+function isPomUri(uri: vscode.Uri): boolean {
+    return uri.scheme === 'file'
+        && path.basename(uri.fsPath).toLowerCase() === 'pom.xml';
+}
+
 function isPomEditor(editor: vscode.TextEditor | undefined): boolean {
-    return editor !== undefined
-        && editor.document.uri.scheme === 'file'
-        && path.basename(editor.document.uri.fsPath).toLowerCase() === 'pom.xml';
+    return editor !== undefined && isPomUri(editor.document.uri);
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -22,34 +24,74 @@ export function activate(context: vscode.ExtensionContext): void {
     let inspectionPromise: Promise<boolean> | undefined;
     let hasCompletedInspection = false;
     let hasTriggeredAutomaticInspection = false;
+    let inspectionRevision = 0;
 
-    const runProjectInspection = async (force: boolean, showCompletionMessage: boolean): Promise<boolean> => {
-    if (inspectionPromise) {
-        return await inspectionPromise;
-    }
+    const invalidateProjectContext = (): void => {
+        inspectionRevision++;
+        hasCompletedInspection = false;
+        projectContextStore.clear();
+    };
 
-    if (!force && hasCompletedInspection) {
-        return true;
-    }
+    const pomWatcher = vscode.workspace.createFileSystemWatcher('**/pom.xml');
 
-    hasCompletedInspection = false;
-
-    const currentInspection = inspectMavenWorkspace(
-        outputChannel,
-        projectContextStore,
-        { showCompletionMessage }
+    context.subscriptions.push(
+        pomWatcher,
+        pomWatcher.onDidChange(() => invalidateProjectContext()),
+        pomWatcher.onDidCreate(() => invalidateProjectContext()),
+        pomWatcher.onDidDelete(() => invalidateProjectContext()),
+        vscode.workspace.onDidSaveTextDocument((document) => {
+            if (isPomUri(document.uri) && vscode.workspace.getWorkspaceFolder(document.uri)) {
+                invalidateProjectContext();
+            }
+        }),
+        vscode.workspace.onDidChangeWorkspaceFolders(() => invalidateProjectContext())
     );
 
-    inspectionPromise = currentInspection;
+    const runProjectInspection = async (force: boolean, showCompletionMessage: boolean): Promise<boolean> => {
+        if (inspectionPromise) {
+            return await inspectionPromise;
+        }
 
-    try {
-        const inspectionCompleted = await currentInspection;
-        hasCompletedInspection = inspectionCompleted;
-        return inspectionCompleted;
-    } finally {
-        inspectionPromise = undefined;
-    }
-};
+        if (!force && hasCompletedInspection) {
+            return true;
+        }
+
+        hasCompletedInspection = false;
+
+        const revisionAtStart = inspectionRevision;
+
+        const currentInspection = (async (): Promise<boolean> => {
+            try {
+                const inspectionCompleted = await inspectMavenWorkspace(
+                    outputChannel,
+                    projectContextStore,
+                    { showCompletionMessage }
+                );
+
+                if (!inspectionCompleted) {
+                    return false;
+                }
+
+                if (revisionAtStart !== inspectionRevision) {
+                    projectContextStore.clear();
+                    hasCompletedInspection = false;
+
+                    vscode.window.showWarningMessage('A POM file or workspace change occurred during Maven inspection. The inspection results were discarded. Run the command again to refresh project context.');
+
+                    return false;
+                }
+
+                hasCompletedInspection = true;
+                return true;
+            } finally {
+                inspectionPromise = undefined;
+            }
+        })();
+
+        inspectionPromise = currentInspection;
+
+        return await currentInspection;
+    };
 
     registerMavenCentralSearchCommand(
         context,

@@ -48,4 +48,18 @@ suite('Maven project context store', () => {
 
         assert.strictEqual(store.getAll().size, 0);
     });
+
+    test('clears all stored project contexts', () => {
+        const store = new MavenProjectContextStore();
+        const projectContext = createProjectContext('demo');
+
+        store.replace(new Map([
+            ['C:\\projects\\demo\\pom.xml', projectContext]
+        ]));
+
+        store.clear();
+
+        assert.strictEqual(store.getAll().size, 0);
+    });
 });
+
