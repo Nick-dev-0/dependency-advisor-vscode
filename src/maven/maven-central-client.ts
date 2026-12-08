@@ -3,8 +3,7 @@ import type { MavenCentralSearchDocument, MavenCentralSearchResponse } from '../
 const MAVEN_CENTRAL_SEARCH_ENDPOINT = 'https://search.maven.org/solrsearch/select';
 const DEFAULT_SEARCH_ROWS = 20;
 const MAX_SEARCH_ROWS = 100;
-const DEFAULT_SEARCH_TIMEOUT_MS = 60_000;
-
+const DEFAULT_SEARCH_TIMEOUT_MS = 240_000;
 export interface MavenCentralSearchOptions {
     rows?: number;
     start?: number;
