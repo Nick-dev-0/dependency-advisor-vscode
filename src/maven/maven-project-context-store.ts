@@ -10,4 +10,8 @@ export class MavenProjectContextStore {
     public getAll(): ReadonlyMap<string, MavenProjectContext> {
         return new Map(this.projectContexts);
     }
+
+    public clear(): void {
+        this.projectContexts.clear();
+    }
 }
