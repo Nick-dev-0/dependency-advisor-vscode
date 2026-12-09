@@ -10,6 +10,7 @@ import { findMavenEnvironment } from './maven-environment';
 import { MavenExecutionError, runMavenVersion } from './maven-runner';
 import { generateEffectivePom } from './effective-pom';
 import { generateMavenDependencyTree } from './dependency-tree';
+import { generateMavenDependencyClasspath } from './dependency-classpath';
 import { MavenProjectContextStore } from './maven-project-context-store';
 
 export interface MavenProjectInspectionOptions {
@@ -316,6 +317,58 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
 
                             if (error.timedOut) {
                                 outputChannel.appendLine('Reason: Dependency tree generation timed out.');
+                            }
+
+                            if (error.stdout.trim()) {
+                                outputChannel.appendLine('Output before failure:');
+                                outputChannel.appendLine(error.stdout.trimEnd());
+                            }
+
+                            if (error.stderr.trim()) {
+                                outputChannel.appendLine('Diagnostic output:');
+                                outputChannel.appendLine(error.stderr.trimEnd());
+                            }
+                        }
+                    }
+
+                    try {
+                        const dependencyClasspathResult = await generateMavenDependencyClasspath(mavenEnvironment, projectDirectory);
+
+                        outputChannel.appendLine('Dependency classpath: generated successfully.');
+                        outputChannel.appendLine(`Resolved classpath entries: ${dependencyClasspathResult.artifactPaths.length}`);
+
+                        if (dependencyClasspathResult.artifactPaths.length > 0) {
+                            outputChannel.appendLine('Example dependency artifact paths:');
+
+                            for (const artifactPath of dependencyClasspathResult.artifactPaths.slice(0, 5)) {
+                                outputChannel.appendLine(artifactPath);
+                            }
+
+                            if (dependencyClasspathResult.artifactPaths.length > 5) {
+                                outputChannel.appendLine(`...and ${dependencyClasspathResult.artifactPaths.length - 5} additional path(s).`);
+                            }
+                        } else {
+                            outputChannel.appendLine('No dependency artifact paths were returned.');
+                        }
+
+                        if (dependencyClasspathResult.stdout.trim()) {
+                            outputChannel.appendLine('Dependency classpath Maven output:');
+                            outputChannel.appendLine(dependencyClasspathResult.stdout.trimEnd());
+                        }
+
+                        if (dependencyClasspathResult.stderr.trim()) {
+                            outputChannel.appendLine('Dependency classpath diagnostics:');
+                            outputChannel.appendLine(dependencyClasspathResult.stderr.trimEnd());
+                        }
+                    } catch (error: unknown) {
+                        outputChannel.appendLine('Dependency classpath generation: failed.');
+                        outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
+
+                        if (error instanceof MavenExecutionError) {
+                            outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
+
+                            if (error.timedOut) {
+                                outputChannel.appendLine('Reason: Dependency classpath generation timed out.');
                             }
 
                             if (error.stdout.trim()) {
