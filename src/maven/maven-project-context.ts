@@ -1,24 +1,108 @@
-import type { MavenDependencyAnalysis, MavenDependencyTreeNode, MavenProject } from '../models/maven';
+import type { MavenDependencyAnalysis, MavenDependencyTreeNode, MavenJavaCompatibility, MavenJavaCompilerSettings, MavenProject } from '../models/maven';
 import type { MavenJavaCompatibilityAnalysis, MavenProjectContext } from '../models/maven-project-context';
 import { analyzeMavenDependencies, findManagedDependency } from './dependency-management';
 
+type MavenJavaCompilerSettingName = keyof MavenJavaCompilerSettings;
+
+function collectJavaSettingValues(settings: MavenJavaCompatibility, settingName: MavenJavaCompilerSettingName): string[] {
+    const pluginValue = settings.compilerPlugin?.[settingName];
+
+    const values = [
+        settings.properties?.[settingName],
+        pluginValue,
+        pluginValue === undefined ? settings.compilerPluginManagement?.[settingName] : undefined
+    ];
+
+    return values.filter((value): value is string => value !== undefined);
+}
+
+function getUniqueSettingValue(values: string[]): string | undefined {
+    const uniqueValues = [...new Set(values)];
+
+    return uniqueValues.length === 1 ? uniqueValues[0] : undefined;
+}
+
+function hasConflictingValues(values: string[]): boolean {
+    return new Set(values).size > 1;
+}
+
+function normalizeJavaVersionForComparison(version: string): string {
+    return version.replace(/^1\.(\d+)$/, '$1');
+}
+
 function analyzeMavenJavaCompatibility(originalProject: MavenProject, effectiveProject?: MavenProject): MavenJavaCompatibilityAnalysis {
-    if (effectiveProject?.javaCompatibility) {
+    const settings = effectiveProject?.javaCompatibility ?? originalProject.javaCompatibility;
+    const source = effectiveProject?.javaCompatibility ? 'effective-pom' : originalProject.javaCompatibility ? 'original-pom' : 'unavailable';
+
+    if (!settings) {
         return {
-            settings: effectiveProject.javaCompatibility,
-            source: 'effective-pom'
+            source: 'unavailable',
+            status: 'unavailable'
         };
     }
 
-    if (originalProject.javaCompatibility) {
+    const releaseValues = collectJavaSettingValues(settings, 'release');
+    const sourceValues = collectJavaSettingValues(settings, 'source');
+    const targetValues = collectJavaSettingValues(settings, 'target');
+
+    const allValues = [...releaseValues, ...sourceValues, ...targetValues];
+
+    if (allValues.length === 0) {
         return {
-            settings: originalProject.javaCompatibility,
-            source: 'original-pom'
+            source: 'unavailable',
+            status: 'unavailable'
         };
+    }
+
+    const configuredRelease = getUniqueSettingValue(releaseValues);
+    const configuredSource = getUniqueSettingValue(sourceValues);
+    const configuredTarget = getUniqueSettingValue(targetValues);
+
+    const hasConflictingDeclarations = [
+        releaseValues,
+        sourceValues,
+        targetValues
+    ].some(hasConflictingValues);
+
+    const hasReleaseWithSourceOrTarget = releaseValues.length > 0
+        && (sourceValues.length > 0 || targetValues.length > 0);
+
+    const sourceAndTargetDisagree = configuredSource !== undefined
+        && configuredTarget !== undefined
+        && normalizeJavaVersionForComparison(configuredSource) !== normalizeJavaVersionForComparison(configuredTarget);
+
+    const hasConflictingConfiguration = hasConflictingDeclarations
+        || hasReleaseWithSourceOrTarget
+        || sourceAndTargetDisagree;
+
+    const hasUnresolvedValues = allValues.some((value) => /\$\{[^}]+\}/.test(value));
+
+    const hasNonManagedSettings = settings.properties !== undefined || settings.compilerPlugin !== undefined;
+    const hasOnlyManagedSettings = !hasNonManagedSettings && settings.compilerPluginManagement !== undefined;
+
+    let status: MavenJavaCompatibilityAnalysis['status'];
+
+    if (hasConflictingConfiguration) {
+        status = 'conflicting-configuration';
+    } else if (hasUnresolvedValues) {
+        status = 'unresolved-configuration';
+    } else if (hasOnlyManagedSettings) {
+        status = 'plugin-management-only';
+    } else if (configuredRelease !== undefined) {
+        status = 'release-configured';
+    } else if (configuredSource !== undefined && configuredTarget !== undefined) {
+        status = 'source-and-target-configured';
+    } else {
+        status = 'partial-configuration';
     }
 
     return {
-        source: 'unavailable'
+        settings,
+        source,
+        status,
+        ...(configuredRelease === undefined ? {} : { configuredRelease }),
+        ...(configuredSource === undefined ? {} : { configuredSource }),
+        ...(configuredTarget === undefined ? {} : { configuredTarget })
     };
 }
 

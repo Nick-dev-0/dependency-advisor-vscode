@@ -15,7 +15,7 @@ function createProjectContext(artifactId: string): MavenProjectContext {
         },
         analyzedDependencies: [],
         dependencyAnalysisSource: 'original-pom',
-        javaCompatibilityAnalysis: { source: 'unavailable' }
+        javaCompatibilityAnalysis: { source: 'unavailable', status: 'unavailable' }
     };
 }
 

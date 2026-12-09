@@ -24,7 +24,7 @@ function createContext(options: { originalDependencies?: MavenDependency[]; effe
         ...(options.dependencyTree === undefined ? {} : { dependencyTree: options.dependencyTree }),
         analyzedDependencies: [],
         dependencyAnalysisSource: effectiveProject ? 'effective-pom' : 'original-pom',
-        javaCompatibilityAnalysis: { source: 'unavailable' }
+        javaCompatibilityAnalysis: { source: 'unavailable', status: 'unavailable' }
     };
 }
 
