@@ -48,4 +48,64 @@ suite('Maven project context', () => {
         assert.strictEqual(context.analyzedDependencies[0].versionSelection.version, '2.0.0');
         assert.strictEqual(context.analyzedDependencies[0].versionSelection.source, 'declared');
     });
+
+    test('uses Java compatibility settings from the Effective POM when available', () => {
+        const originalProject = createProject();
+        originalProject.javaCompatibility = {
+            properties: {
+                release: '17'
+            }
+        };
+
+        const effectiveProject = createProject();
+        effectiveProject.javaCompatibility = {
+            compilerPlugin: {
+                release: '21'
+            }
+        };
+
+        const context = createMavenProjectContext(originalProject, effectiveProject);
+
+        assert.deepStrictEqual(context.javaCompatibilityAnalysis, {
+            settings: {
+                compilerPlugin: {
+                    release: '21'
+                }
+            },
+            source: 'effective-pom'
+        });
+    });
+
+    test('falls back to original POM Java compatibility settings when the Effective POM has none', () => {
+        const originalProject = createProject();
+        originalProject.javaCompatibility = {
+            properties: {
+                release: '17'
+            }
+        };
+
+        const effectiveProject = createProject();
+
+        const context = createMavenProjectContext(originalProject, effectiveProject);
+
+        assert.deepStrictEqual(context.javaCompatibilityAnalysis, {
+            settings: {
+                properties: {
+                    release: '17'
+                }
+            },
+            source: 'original-pom'
+        });
+    });
+
+    test('reports Java compatibility as unavailable when neither POM contains compiler settings', () => {
+        const originalProject = createProject();
+        const effectiveProject = createProject();
+
+        const context = createMavenProjectContext(originalProject, effectiveProject);
+
+        assert.deepStrictEqual(context.javaCompatibilityAnalysis, {
+            source: 'unavailable'
+        });
+    });
 });

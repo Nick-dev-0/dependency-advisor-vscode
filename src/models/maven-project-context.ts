@@ -1,4 +1,9 @@
-import type { MavenDependencyAnalysis, MavenDependencyTreeNode, MavenProject } from './maven';
+import type { MavenDependencyAnalysis, MavenDependencyTreeNode, MavenJavaCompatibility, MavenProject } from './maven';
+
+export interface MavenJavaCompatibilityAnalysis {
+    settings?: MavenJavaCompatibility;
+    source: 'effective-pom' | 'original-pom' | 'unavailable';
+}
 
 export interface MavenProjectContext {
     originalProject: MavenProject;
@@ -6,4 +11,5 @@ export interface MavenProjectContext {
     dependencyTree?: MavenDependencyTreeNode;
     analyzedDependencies: MavenDependencyAnalysis[];
     dependencyAnalysisSource: 'effective-pom' | 'original-pom';
+    javaCompatibilityAnalysis: MavenJavaCompatibilityAnalysis;
 }

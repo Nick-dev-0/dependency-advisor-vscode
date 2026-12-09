@@ -23,7 +23,8 @@ function createContext(options: { originalDependencies?: MavenDependency[]; effe
         ...(effectiveProject === undefined ? {} : { effectiveProject }),
         ...(options.dependencyTree === undefined ? {} : { dependencyTree: options.dependencyTree }),
         analyzedDependencies: [],
-        dependencyAnalysisSource: effectiveProject ? 'effective-pom' : 'original-pom'
+        dependencyAnalysisSource: effectiveProject ? 'effective-pom' : 'original-pom',
+        javaCompatibilityAnalysis: { source: 'unavailable' }
     };
 }
 

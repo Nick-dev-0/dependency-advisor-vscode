@@ -1,6 +1,26 @@
 import type { MavenDependencyAnalysis, MavenDependencyTreeNode, MavenProject } from '../models/maven';
-import type { MavenProjectContext } from '../models/maven-project-context';
+import type { MavenJavaCompatibilityAnalysis, MavenProjectContext } from '../models/maven-project-context';
 import { analyzeMavenDependencies, findManagedDependency } from './dependency-management';
+
+function analyzeMavenJavaCompatibility(originalProject: MavenProject, effectiveProject?: MavenProject): MavenJavaCompatibilityAnalysis {
+    if (effectiveProject?.javaCompatibility) {
+        return {
+            settings: effectiveProject.javaCompatibility,
+            source: 'effective-pom'
+        };
+    }
+
+    if (originalProject.javaCompatibility) {
+        return {
+            settings: originalProject.javaCompatibility,
+            source: 'original-pom'
+        };
+    }
+
+    return {
+        source: 'unavailable'
+    };
+}
 
 export function createMavenProjectContext(originalProject: MavenProject, effectiveProject?: MavenProject, dependencyTree?: MavenDependencyTreeNode): MavenProjectContext {
     const dependenciesForAnalysis = originalProject.dependencies.map((dependency) => {
@@ -28,6 +48,7 @@ export function createMavenProjectContext(originalProject: MavenProject, effecti
         effectiveProject,
         dependencyTree,
         analyzedDependencies,
-        dependencyAnalysisSource: effectiveProject ? 'effective-pom' : 'original-pom'
+        dependencyAnalysisSource: effectiveProject ? 'effective-pom' : 'original-pom',
+        javaCompatibilityAnalysis: analyzeMavenJavaCompatibility(originalProject, effectiveProject)
     };
 }
