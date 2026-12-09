@@ -2,7 +2,7 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import type { MavenDependencyTreeNode } from '../models/maven';
-import type { MavenProjectContext } from '../models/maven-project-context';
+import type { MavenJavaCompatibilityAnalysis, MavenProjectContext } from '../models/maven-project-context';
 import { parseMavenPom } from './parser';
 import { findManagedDependency } from './dependency-management';
 import { createMavenProjectContext } from './maven-project-context';
@@ -24,6 +24,74 @@ interface MavenAnalysisApprovalQuickPickItem extends vscode.QuickPickItem {
 
 function countDependencyTreeEntries(node: MavenDependencyTreeNode): number {
     return (node.children ?? []).reduce((total, child) => total + 1 + countDependencyTreeEntries(child), 0);
+}
+
+function formatJavaCompilerSettings(settings: { release?: string; source?: string; target?: string }): string {
+    const configuredSettings = [
+        settings.release === undefined ? undefined : `release=${settings.release}`,
+        settings.source === undefined ? undefined : `source=${settings.source}`,
+        settings.target === undefined ? undefined : `target=${settings.target}`
+    ];
+
+    return configuredSettings.filter((setting): setting is string => setting !== undefined).join(', ');
+}
+
+function logJavaCompatibilityAnalysis(outputChannel: vscode.OutputChannel, analysis: MavenJavaCompatibilityAnalysis): void {
+    const sourceLabels: Record<MavenJavaCompatibilityAnalysis['source'], string> = {
+        'effective-pom': 'Effective POM',
+        'original-pom': 'Original POM',
+        unavailable: 'Unavailable'
+    };
+
+    const statusLabels: Record<MavenJavaCompatibilityAnalysis['status'], string> = {
+        'release-configured': 'Java release configured',
+        'source-and-target-configured': 'Java source and target configured',
+        'partial-configuration': 'Partial compiler configuration',
+        'plugin-management-only': 'Plugin management settings only',
+        'conflicting-configuration': 'Conflicting compiler configuration',
+        'unresolved-configuration': 'Unresolved Maven property reference',
+        unavailable: 'No Java compiler settings detected'
+    };
+
+    outputChannel.appendLine('Java compatibility analysis:');
+    outputChannel.appendLine(`Configuration source: ${sourceLabels[analysis.source]}`);
+    outputChannel.appendLine(`Status: ${statusLabels[analysis.status]}`);
+
+    if (analysis.configuredRelease !== undefined) {
+        outputChannel.appendLine(`Java release setting: ${analysis.configuredRelease}`);
+    }
+
+    if (analysis.configuredSource !== undefined) {
+        outputChannel.appendLine(`Java source setting: ${analysis.configuredSource}`);
+    }
+
+    if (analysis.configuredTarget !== undefined) {
+        outputChannel.appendLine(`Java target setting: ${analysis.configuredTarget}`);
+    }
+
+    if (analysis.settings?.properties) {
+        outputChannel.appendLine(`Maven properties: ${formatJavaCompilerSettings(analysis.settings.properties)}`);
+    }
+
+    if (analysis.settings?.compilerPlugin) {
+        outputChannel.appendLine(`Compiler Plugin: ${formatJavaCompilerSettings(analysis.settings.compilerPlugin)}`);
+    }
+
+    if (analysis.settings?.compilerPluginManagement) {
+        outputChannel.appendLine(`Compiler Plugin Management: ${formatJavaCompilerSettings(analysis.settings.compilerPluginManagement)}`);
+    }
+
+    if (analysis.status === 'plugin-management-only') {
+        outputChannel.appendLine('Note: Plugin management settings do not by themselves confirm that this configuration is active.');
+    }
+
+    if (analysis.status === 'conflicting-configuration') {
+        outputChannel.appendLine('Note: Review the configuration locations above for conflicting compiler settings.');
+    }
+
+    if (analysis.status === 'unresolved-configuration') {
+        outputChannel.appendLine('Note: One or more settings still contain unresolved Maven property references.');
+    }
 }
 
 async function requestMavenAnalysisApproval(): Promise<MavenAnalysisApprovalChoice> {
@@ -278,6 +346,8 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
             outputChannel.appendLine(`Project groupId: ${mavenProject.groupId ?? '(not declared in this POM)'}`);
             outputChannel.appendLine(`Project version: ${mavenProject.version ?? '(not declared in this POM)'}`);
             outputChannel.appendLine(`Dependency analysis source: ${projectContext.dependencyAnalysisSource === 'effective-pom' ? 'Effective POM' : 'Original POM (fallback)'}`);
+            
+            logJavaCompatibilityAnalysis(outputChannel, projectContext.javaCompatibilityAnalysis);
 
             if (effectiveMavenProject) {
                 outputChannel.appendLine(`Effective managed dependencies: ${effectiveMavenProject.managedDependencies.length}`);
