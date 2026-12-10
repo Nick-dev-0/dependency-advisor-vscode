@@ -287,4 +287,97 @@ suite('Maven POM Parser', () => {
         assert.equal(project.dependencies[4].artifactId, 'guava');
         assert.equal(project.dependencies[4].version, '33.4.0-jre');
     });
+
+    test('extracts Java compiler properties', () => {
+        const pomText = `
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+                <groupId>com.example</groupId>
+                <artifactId>sample-app</artifactId>
+                <version>1.0.0</version>
+
+                <properties>
+                    <maven.compiler.release>17</maven.compiler.release>
+                    <maven.compiler.source>17</maven.compiler.source>
+                    <maven.compiler.target>17</maven.compiler.target>
+                </properties>
+            </project>
+        `;
+
+        const project = parseMavenPom(pomText);
+
+        assert.deepStrictEqual(project.javaCompatibility, {
+            properties: {
+                release: '17',
+                source: '17',
+                target: '17'
+            }
+        });
+    });
+
+    test('extracts Java compiler configuration from build plugins', () => {
+        const pomText = `
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+                <groupId>com.example</groupId>
+                <artifactId>sample-app</artifactId>
+                <version>1.0.0</version>
+
+                <build>
+                    <plugins>
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId>
+                            <artifactId>maven-compiler-plugin</artifactId>
+                            <configuration>
+                                <release>21</release>
+                            </configuration>
+                        </plugin>
+                    </plugins>
+                </build>
+            </project>
+        `;
+
+        const project = parseMavenPom(pomText);
+
+        assert.deepStrictEqual(project.javaCompatibility, {
+            compilerPlugin: {
+                release: '21'
+            }
+        });
+    });
+
+    test('extracts Java compiler configuration from plugin management', () => {
+        const pomText = `
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+                <groupId>com.example</groupId>
+                <artifactId>sample-app</artifactId>
+                <version>1.0.0</version>
+
+                <build>
+                    <pluginManagement>
+                        <plugins>
+                            <plugin>
+                                <groupId>org.apache.maven.plugins</groupId>
+                                <artifactId>maven-compiler-plugin</artifactId>
+                                <configuration>
+                                    <source>17</source>
+                                    <target>17</target>
+                                </configuration>
+                            </plugin>
+                        </plugins>
+                    </pluginManagement>
+                </build>
+            </project>
+        `;
+
+        const project = parseMavenPom(pomText);
+
+        assert.deepStrictEqual(project.javaCompatibility, {
+            compilerPluginManagement: {
+                source: '17',
+                target: '17'
+            }
+        });
+    });
 });

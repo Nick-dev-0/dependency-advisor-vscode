@@ -7,6 +7,14 @@ export interface MavenDependency {
     classifier?: string;
 }
 
+export interface MavenResolvedArtifact extends MavenDependency {
+    type: string;
+    version: string;
+    scope: string;
+    filePath?: string;
+    optional?: boolean;
+}
+
 export interface MavenManagedDependency {
     groupId: string;
     artifactId: string;
@@ -23,6 +31,18 @@ export interface MavenParent {
     relativePath?: string;
 }
 
+export interface MavenJavaCompilerSettings {
+    release?: string;
+    source?: string;
+    target?: string;
+}
+
+export interface MavenJavaCompatibility {
+    properties?: MavenJavaCompilerSettings;
+    compilerPlugin?: MavenJavaCompilerSettings;
+    compilerPluginManagement?: MavenJavaCompilerSettings;
+}
+
 export interface MavenProject {
     modelVersion: string;
     groupId?: string;
@@ -31,6 +51,7 @@ export interface MavenProject {
     parent?: MavenParent;
     dependencies: MavenDependency[];
     managedDependencies: MavenManagedDependency[];
+    javaCompatibility?: MavenJavaCompatibility;
 }
 
 export interface MavenDependencyVersionSelection {
