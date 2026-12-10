@@ -12,6 +12,8 @@ import { generateEffectivePom } from './effective-pom';
 import { generateMavenDependencyTree } from './dependency-tree';
 import { generateMavenDependencyClasspath } from './dependency-classpath';
 import { MavenProjectContextStore } from './maven-project-context-store';
+import { inspectMavenJar } from './jar-inspector';
+import { inspectMavenDependencyJars } from './maven-dependency-jar-inspector';
 
 export interface MavenProjectInspectionOptions {
     showCompletionMessage?: boolean;
@@ -349,6 +351,58 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                             }
                         } else {
                             outputChannel.appendLine('No dependency artifact paths were returned.');
+                        }
+
+                        const sampleJarPath = dependencyClasspathResult.artifactPaths.find(
+                            (artifactPath) => path.extname(artifactPath).toLowerCase() === '.jar'
+                        );
+
+                        if (!sampleJarPath) {
+                            outputChannel.appendLine('JAR inspection: no JAR artifacts found in the dependency classpath.');
+                        } else {
+                            try {
+                                const jarInspectionSummary = await inspectMavenDependencyJars(dependencyClasspathResult.artifactPaths, { maxConcurrency: 4 });
+
+                                outputChannel.appendLine('Dependency JAR inspection: completed.');
+                                outputChannel.appendLine(`Inspection duration: ${jarInspectionSummary.durationMs.toFixed(2)} ms`);
+                                outputChannel.appendLine(`JAR artifacts found: ${jarInspectionSummary.totalJars}`);
+                                outputChannel.appendLine(`Successfully inspected JARs: ${jarInspectionSummary.inspectedJars}`);
+                                outputChannel.appendLine(`Failed JAR inspections: ${jarInspectionSummary.failedJars}`);
+                                outputChannel.appendLine(`Valid class files inspected: ${jarInspectionSummary.totalClassFiles}`);
+                                outputChannel.appendLine(`Base class files: ${jarInspectionSummary.totalBaseClassFiles}`);
+                                outputChannel.appendLine(`Multi-release JARs: ${jarInspectionSummary.multiReleaseJars}`);
+                                outputChannel.appendLine(`Invalid class entries: ${jarInspectionSummary.totalInvalidClassEntries}`);
+
+                                if (jarInspectionSummary.highestBaseClassVersion) {
+                                    const highestVersion = jarInspectionSummary.highestBaseClassVersion;
+                                    const javaVersion = highestVersion.javaVersion === undefined ? 'unknown Java release' : `Java ${highestVersion.javaVersion}`;
+
+                                    outputChannel.appendLine(`Highest base bytecode version across JARs: ${highestVersion.majorVersion} (${javaVersion})`);
+
+                                    if (jarInspectionSummary.highestBaseClassVersionJarPath) {
+                                        outputChannel.appendLine(`Highest version found in: ${jarInspectionSummary.highestBaseClassVersionJarPath}`);
+                                    }
+                                } else {
+                                    outputChannel.appendLine('Highest base bytecode version: unavailable.');
+                                }
+
+                                const failedInspections = jarInspectionSummary.inspections.filter((inspection) => inspection.error !== undefined);
+
+                                if (failedInspections.length > 0) {
+                                    outputChannel.appendLine('JAR inspection failures:');
+
+                                    for (const failedInspection of failedInspections.slice(0, 5)) {
+                                        outputChannel.appendLine(`${failedInspection.jarPath}: ${failedInspection.error}`);
+                                    }
+
+                                    if (failedInspections.length > 5) {
+                                        outputChannel.appendLine(`...and ${failedInspections.length - 5} additional failure(s).`);
+                                    }
+                                }
+                            } catch (error: unknown) {
+                                outputChannel.appendLine('Dependency JAR inspection: failed.');
+                                outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
+                            }
                         }
 
                         if (dependencyClasspathResult.stdout.trim()) {
