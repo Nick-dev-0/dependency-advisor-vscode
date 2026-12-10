@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import type { MavenDependency, MavenManagedDependency, MavenProject } from '../../../models/maven';
-import { createMavenProjectContext } from '../../../maven/maven-project-context';
+import { createMavenProjectContext, getMavenJavaBytecodeTargetVersion } from '../../../maven/maven-project-context';
 
 function createProject(dependencies: MavenDependency[] = [], managedDependencies: MavenManagedDependency[] = []): MavenProject {
     return {
@@ -143,5 +143,45 @@ suite('Maven project context', () => {
         const context = createMavenProjectContext(originalProject);
 
         assert.deepStrictEqual(context.javaCompatibilityAnalysis, { settings: { compilerPluginManagement: { release: '17' } }, source: 'original-pom', status: 'plugin-management-only', configuredRelease: '17' });
+    });
+
+    test('uses the configured Java release as the bytecode target', () => {
+        const targetVersion = getMavenJavaBytecodeTargetVersion({
+            source: 'effective-pom',
+            status: 'release-configured',
+            configuredRelease: '25'
+        });
+
+        assert.strictEqual(targetVersion, 25);
+    });
+
+    test('uses the configured target when only the target is available', () => {
+        const targetVersion = getMavenJavaBytecodeTargetVersion({
+            source: 'original-pom',
+            status: 'partial-configuration',
+            configuredTarget: '17'
+        });
+
+        assert.strictEqual(targetVersion, 17);
+    });
+
+    test('does not use inactive or ambiguous Java compiler configuration as a target', () => {
+        const statuses = [
+            'plugin-management-only',
+            'conflicting-configuration',
+            'unresolved-configuration',
+            'unavailable'
+        ] as const;
+
+        for (const status of statuses) {
+            const targetVersion = getMavenJavaBytecodeTargetVersion({
+                source: 'original-pom',
+                status,
+                configuredRelease: '${java.version}',
+                configuredTarget: '21'
+            });
+
+            assert.strictEqual(targetVersion, undefined);
+        }
     });
 });

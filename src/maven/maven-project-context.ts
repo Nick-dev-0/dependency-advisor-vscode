@@ -106,6 +106,34 @@ function analyzeMavenJavaCompatibility(originalProject: MavenProject, effectiveP
     };
 }
 
+export function getMavenJavaBytecodeTargetVersion(analysis: MavenJavaCompatibilityAnalysis): number | undefined {
+    let configuredVersion: string | undefined;
+
+    if (analysis.status === 'release-configured') {
+        configuredVersion = analysis.configuredRelease;
+    } else if (analysis.status === 'source-and-target-configured' || analysis.status === 'partial-configuration') {
+        configuredVersion = analysis.configuredTarget;
+    } else {
+        return undefined;
+    }
+
+    if (configuredVersion === undefined) {
+        return undefined;
+    }
+
+    const trimmedValue = configuredVersion.trim();
+    const legacyVersionMatch = /^1\.(\d+)$/.exec(trimmedValue);
+    const normalizedValue = legacyVersionMatch?.[1] ?? trimmedValue;
+
+    if (!/^\d+$/.test(normalizedValue)) {
+        return undefined;
+    }
+
+    const javaVersion = Number(normalizedValue);
+
+    return Number.isSafeInteger(javaVersion) && javaVersion > 0 ? javaVersion : undefined;
+}
+
 export function createMavenProjectContext(originalProject: MavenProject, effectiveProject?: MavenProject, dependencyTree?: MavenDependencyTreeNode): MavenProjectContext {
     const dependenciesForAnalysis = originalProject.dependencies.map((dependency) => {
         if (!effectiveProject || dependency.version === undefined) {

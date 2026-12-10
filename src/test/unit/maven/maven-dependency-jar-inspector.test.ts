@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, test } from 'mocha';
 import { inspectMavenDependencyJars } from '../../../maven/maven-dependency-jar-inspector';
+import type { MavenResolvedArtifact } from '../../../models/maven';
 
 suite('Maven dependency JAR inspector', () => {
     test('returns an empty summary when no artifact paths are provided', async () => {
@@ -79,5 +80,37 @@ suite('Maven dependency JAR inspector', () => {
             () => inspectMavenDependencyJars([], { maxConcurrency: 0 }),
             RangeError
         );
+    });
+
+    test('rejects an invalid target Java version', async () => {
+        await assert.rejects(
+            () => inspectMavenDependencyJars([], { targetJavaVersion: 0 }),
+            RangeError
+        );
+    });
+
+    test('attaches Maven coordinates to a JAR inspection using its resolved file path', async () => {
+        const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'dependency-advisor-jar-test-'));
+        const jarPath = path.join(temporaryDirectory, 'library-1.0.jar');
+
+        try {
+            await writeFile(jarPath, 'Invalid JAR fixture.');
+
+            const artifact: MavenResolvedArtifact = {
+                groupId: 'org.example',
+                artifactId: 'library',
+                type: 'jar',
+                version: '1.0',
+                scope: 'compile',
+                filePath: jarPath
+            };
+
+            const summary = await inspectMavenDependencyJars([jarPath], { resolvedArtifacts: [artifact] });
+
+            assert.strictEqual(summary.inspections[0].artifact, artifact);
+            assert.strictEqual(summary.failedJars, 1);
+        } finally {
+            await rm(temporaryDirectory, { recursive: true, force: true });
+        }
     });
 });

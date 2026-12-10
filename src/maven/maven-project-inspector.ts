@@ -1,18 +1,17 @@
 
 import * as vscode from 'vscode';
 import * as path from 'node:path';
-import type { MavenDependencyTreeNode } from '../models/maven';
+import type { MavenDependencyTreeNode, MavenResolvedArtifact } from '../models/maven';
 import type { MavenJavaCompatibilityAnalysis, MavenProjectContext } from '../models/maven-project-context';
 import { parseMavenPom } from './parser';
 import { findManagedDependency } from './dependency-management';
-import { createMavenProjectContext } from './maven-project-context';
+import { createMavenProjectContext, getMavenJavaBytecodeTargetVersion } from './maven-project-context';
 import { findMavenEnvironment } from './maven-environment';
 import { MavenExecutionError, runMavenVersion } from './maven-runner';
 import { generateEffectivePom } from './effective-pom';
 import { generateMavenDependencyTree } from './dependency-tree';
 import { generateMavenDependencyClasspath } from './dependency-classpath';
 import { MavenProjectContextStore } from './maven-project-context-store';
-import { inspectMavenJar } from './jar-inspector';
 import { inspectMavenDependencyJars } from './maven-dependency-jar-inspector';
 
 export interface MavenProjectInspectionOptions {
@@ -27,6 +26,70 @@ interface MavenAnalysisApprovalQuickPickItem extends vscode.QuickPickItem {
 
 function countDependencyTreeEntries(node: MavenDependencyTreeNode): number {
     return (node.children ?? []).reduce((total, child) => total + 1 + countDependencyTreeEntries(child), 0);
+}
+
+async function requestMavenAnalysisApproval(): Promise<MavenAnalysisApprovalChoice> {
+    const selectedItem = await vscode.window.showQuickPick<MavenAnalysisApprovalQuickPickItem>(
+        [
+            {
+                label: '$(shield-check) Run Maven Analysis',
+                description: 'Generate Effective POM and resolved dependency tree',
+                detail: 'Maven may execute project plugins and download artifacts. Only proceed in workspaces you trust.',
+                choice: 'run'
+            },
+            {
+                label: '$(search) Search Without Maven Analysis',
+                description: 'Use available POM declarations',
+                detail: 'Inherited versions and transitive dependency information may be unavailable.',
+                choice: 'skip'
+            }
+        ],
+        {
+            title: 'Prepare Maven Project Context',
+            placeHolder: 'Choose how to prepare this workspace...',
+            ignoreFocusOut: true,
+            matchOnDescription: true,
+            matchOnDetail: true
+        }
+    );
+
+    return selectedItem?.choice ?? 'cancel';
+}
+
+function parseJavaTargetVersion(value: string | undefined): number | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+
+    const trimmedValue = value.trim();
+    const legacyVersionMatch = /^1\.(\d+)$/.exec(trimmedValue);
+    const normalizedValue = legacyVersionMatch?.[1] ?? trimmedValue;
+
+    if (!/^\d+$/.test(normalizedValue)) {
+        return undefined;
+    }
+
+    const javaVersion = Number(normalizedValue);
+
+    return Number.isSafeInteger(javaVersion) && javaVersion > 0 ? javaVersion : undefined;
+}
+
+function getJavaBytecodeTargetVersion(analysis: MavenJavaCompatibilityAnalysis): number | undefined {
+    if (analysis.status === 'release-configured') {
+        return parseJavaTargetVersion(analysis.configuredRelease);
+    }
+
+    if (analysis.status === 'source-and-target-configured' || analysis.status === 'partial-configuration') {
+        return parseJavaTargetVersion(analysis.configuredTarget);
+    }
+
+    return undefined;
+}
+
+function formatMavenArtifactCoordinates(artifact: MavenResolvedArtifact): string {
+    const classifier = artifact.classifier === undefined ? '' : `:${artifact.classifier}`;
+
+    return `${artifact.groupId}:${artifact.artifactId}:${artifact.type}${classifier}:${artifact.version}`;
 }
 
 function formatJavaCompilerSettings(settings: { release?: string; source?: string; target?: string }): string {
@@ -97,34 +160,6 @@ function logJavaCompatibilityAnalysis(outputChannel: vscode.OutputChannel, analy
     }
 }
 
-async function requestMavenAnalysisApproval(): Promise<MavenAnalysisApprovalChoice> {
-    const selectedItem = await vscode.window.showQuickPick<MavenAnalysisApprovalQuickPickItem>(
-        [
-            {
-                label: '$(shield-check) Run Maven Analysis',
-                description: 'Generate Effective POM and resolved dependency tree',
-                detail: 'Maven may execute project plugins and download artifacts. Only proceed in workspaces you trust.',
-                choice: 'run'
-            },
-            {
-                label: '$(search) Search Without Maven Analysis',
-                description: 'Use available POM declarations',
-                detail: 'Inherited versions and transitive dependency information may be unavailable.',
-                choice: 'skip'
-            }
-        ],
-        {
-            title: 'Prepare Maven Project Context',
-            placeHolder: 'Choose how to prepare this workspace...',
-            ignoreFocusOut: true,
-            matchOnDescription: true,
-            matchOnDetail: true
-        }
-    );
-
-    return selectedItem?.choice ?? 'cancel';
-}
-
 export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: MavenProjectContextStore, options: MavenProjectInspectionOptions = {}): Promise<boolean> {
     const inspectedProjectContexts = new Map<string, MavenProjectContext>();
 
@@ -180,6 +215,7 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
 
             let effectiveMavenProject: ReturnType<typeof parseMavenPom> | undefined;
             let dependencyTree: MavenDependencyTreeNode | undefined;
+            let projectContext: MavenProjectContext | undefined;
 
             if (mavenEnvironment) {
                 outputChannel.appendLine('Maven environment:');
@@ -336,6 +372,10 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                     try {
                         const dependencyClasspathResult = await generateMavenDependencyClasspath(mavenEnvironment, projectDirectory);
 
+                        projectContext = createMavenProjectContext(mavenProject, effectiveMavenProject, dependencyTree);
+
+                        const targetJavaVersion = getMavenJavaBytecodeTargetVersion(projectContext.javaCompatibilityAnalysis);
+
                         outputChannel.appendLine('Dependency classpath: generated successfully.');
                         outputChannel.appendLine(`Resolved classpath entries: ${dependencyClasspathResult.artifactPaths.length}`);
 
@@ -353,56 +393,120 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                             outputChannel.appendLine('No dependency artifact paths were returned.');
                         }
 
-                        const sampleJarPath = dependencyClasspathResult.artifactPaths.find(
-                            (artifactPath) => path.extname(artifactPath).toLowerCase() === '.jar'
-                        );
+                        try {
+                            const jarInspectionSummary = await inspectMavenDependencyJars(
+                                dependencyClasspathResult.artifactPaths,
+                                {
+                                    maxConcurrency: 4,
+                                    ...(targetJavaVersion === undefined ? {} : { targetJavaVersion }),
+                                    resolvedArtifacts: dependencyClasspathResult.artifacts
+                                }
+                            );
 
-                        if (!sampleJarPath) {
-                            outputChannel.appendLine('JAR inspection: no JAR artifacts found in the dependency classpath.');
-                        } else {
-                            try {
-                                const jarInspectionSummary = await inspectMavenDependencyJars(dependencyClasspathResult.artifactPaths, { maxConcurrency: 4 });
+                            outputChannel.appendLine('Dependency JAR inspection: completed.');
+                            outputChannel.appendLine(`Inspection duration: ${jarInspectionSummary.durationMs.toFixed(2)} ms`);
+                            outputChannel.appendLine(`JAR artifacts found: ${jarInspectionSummary.totalJars}`);
 
-                                outputChannel.appendLine('Dependency JAR inspection: completed.');
-                                outputChannel.appendLine(`Inspection duration: ${jarInspectionSummary.durationMs.toFixed(2)} ms`);
-                                outputChannel.appendLine(`JAR artifacts found: ${jarInspectionSummary.totalJars}`);
-                                outputChannel.appendLine(`Successfully inspected JARs: ${jarInspectionSummary.inspectedJars}`);
-                                outputChannel.appendLine(`Failed JAR inspections: ${jarInspectionSummary.failedJars}`);
-                                outputChannel.appendLine(`Valid class files inspected: ${jarInspectionSummary.totalClassFiles}`);
-                                outputChannel.appendLine(`Base class files: ${jarInspectionSummary.totalBaseClassFiles}`);
-                                outputChannel.appendLine(`Multi-release JARs: ${jarInspectionSummary.multiReleaseJars}`);
-                                outputChannel.appendLine(`Invalid class entries: ${jarInspectionSummary.totalInvalidClassEntries}`);
+                            const mappedJars = jarInspectionSummary.inspections.filter((inspection) => inspection.artifact !== undefined);
 
-                                if (jarInspectionSummary.highestBaseClassVersion) {
-                                    const highestVersion = jarInspectionSummary.highestBaseClassVersion;
-                                    const javaVersion = highestVersion.javaVersion === undefined ? 'unknown Java release' : `Java ${highestVersion.javaVersion}`;
+                            outputChannel.appendLine(`JARs matched to Maven coordinates: ${mappedJars.length}`);
+                            outputChannel.appendLine(`JARs without coordinate mapping: ${jarInspectionSummary.totalJars - mappedJars.length}`);
 
-                                    outputChannel.appendLine(`Highest base bytecode version across JARs: ${highestVersion.majorVersion} (${javaVersion})`);
+                            outputChannel.appendLine(`Successfully inspected JARs: ${jarInspectionSummary.inspectedJars}`);
+                            outputChannel.appendLine(`Failed JAR inspections: ${jarInspectionSummary.failedJars}`);
+                            outputChannel.appendLine(`Valid class files inspected: ${jarInspectionSummary.totalClassFiles}`);
+                            outputChannel.appendLine(`Base class files: ${jarInspectionSummary.totalBaseClassFiles}`);
+                            outputChannel.appendLine(`Multi-release JARs: ${jarInspectionSummary.multiReleaseJars}`);
+                            outputChannel.appendLine(`Invalid class entries: ${jarInspectionSummary.totalInvalidClassEntries}`);
 
-                                    if (jarInspectionSummary.highestBaseClassVersionJarPath) {
-                                        outputChannel.appendLine(`Highest version found in: ${jarInspectionSummary.highestBaseClassVersionJarPath}`);
+                            if (jarInspectionSummary.compatibility) {
+                                const compatibility = jarInspectionSummary.compatibility;
+
+                                outputChannel.appendLine('Java bytecode compatibility:');
+                                outputChannel.appendLine(`Comparison target: Java ${compatibility.targetJavaVersion}`);
+                                outputChannel.appendLine(`Selected class files evaluated: ${compatibility.totalSelectedClassFiles}`);
+                                outputChannel.appendLine(`JARs with bytecode above target: ${compatibility.jarsWithBytecodeAboveTarget}`);
+                                outputChannel.appendLine(`Class files above target: ${compatibility.classFilesExceedingTarget}`);
+                                outputChannel.appendLine(`JARs containing preview class files: ${compatibility.jarsWithPreviewClasses}`);
+                                outputChannel.appendLine(`Preview class files: ${compatibility.previewClassFiles}`);
+                                outputChannel.appendLine(`JARs with preview class version mismatch: ${compatibility.jarsWithPreviewClassVersionMismatch}`);
+
+                                const potentiallyIncompatibleJars = jarInspectionSummary.inspections.filter(
+                                    (inspection) => (inspection.inspection?.targetCompatibility?.classFilesExceedingTarget ?? 0) > 0
+                                );
+
+                                if (potentiallyIncompatibleJars.length > 0) {
+                                    outputChannel.appendLine('Potential bytecode incompatibility candidates:');
+
+                                    for (const inspection of potentiallyIncompatibleJars.slice(0, 5)) {
+                                        const exceedingClassFiles = inspection.inspection?.targetCompatibility?.classFilesExceedingTarget ?? 0;
+                                        const artifactLabel = inspection.artifact ? formatMavenArtifactCoordinates(inspection.artifact) : inspection.jarPath;
+
+                                        outputChannel.appendLine(`${artifactLabel}: ${exceedingClassFiles} class file(s) above target.`);
                                     }
-                                } else {
-                                    outputChannel.appendLine('Highest base bytecode version: unavailable.');
+
+                                    if (potentiallyIncompatibleJars.length > 5) {
+                                        outputChannel.appendLine(`...and ${potentiallyIncompatibleJars.length - 5} additional candidate(s).`);
+                                    }
                                 }
 
-                                const failedInspections = jarInspectionSummary.inspections.filter((inspection) => inspection.error !== undefined);
-
-                                if (failedInspections.length > 0) {
-                                    outputChannel.appendLine('JAR inspection failures:');
-
-                                    for (const failedInspection of failedInspections.slice(0, 5)) {
-                                        outputChannel.appendLine(`${failedInspection.jarPath}: ${failedInspection.error}`);
-                                    }
-
-                                    if (failedInspections.length > 5) {
-                                        outputChannel.appendLine(`...and ${failedInspections.length - 5} additional failure(s).`);
-                                    }
+                                if (compatibility.previewClassFiles > 0) {
+                                    outputChannel.appendLine('Note: Preview class files may require --enable-preview on their matching Java release.');
                                 }
-                            } catch (error: unknown) {
-                                outputChannel.appendLine('Dependency JAR inspection: failed.');
-                                outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
+                            } else {
+                                outputChannel.appendLine('Java bytecode compatibility comparison: skipped; no unambiguous numeric release or target was available.');
                             }
+
+                            if (jarInspectionSummary.highestBaseClassVersion) {
+                                const highestVersion = jarInspectionSummary.highestBaseClassVersion;
+                                const javaVersion = highestVersion.javaVersion === undefined ? 'unknown Java release' : `Java ${highestVersion.javaVersion}`;
+
+                                outputChannel.appendLine(`Highest base bytecode version across JARs: ${highestVersion.majorVersion} (${javaVersion})`);
+
+                                if (jarInspectionSummary.highestBaseClassVersionJarPath) {
+                                    outputChannel.appendLine(`Highest version found in: ${jarInspectionSummary.highestBaseClassVersionJarPath}`);
+                                }
+                            } else {
+                                outputChannel.appendLine('Highest base bytecode version: unavailable.');
+                            }
+
+                            if (jarInspectionSummary.highestSelectedClassVersion) {
+                                const selectedVersion = jarInspectionSummary.highestSelectedClassVersion;
+                                const javaVersion = selectedVersion.javaVersion === undefined ? 'unknown Java release' : `Java ${selectedVersion.javaVersion}`;
+
+                                outputChannel.appendLine(`Highest selected bytecode version: ${selectedVersion.majorVersion} (${javaVersion})`);
+
+                                const selectedVersionJar = jarInspectionSummary.inspections.find(
+                                    (inspection) => inspection.jarPath === jarInspectionSummary.highestSelectedClassVersionJarPath
+                                );
+
+                                if (selectedVersionJar?.artifact) {
+                                    outputChannel.appendLine(`Highest selected version dependency: ${formatMavenArtifactCoordinates(selectedVersionJar.artifact)}`);
+                                }
+
+                                if (jarInspectionSummary.highestSelectedClassVersionJarPath) {
+                                    outputChannel.appendLine(`Highest selected version JAR path: ${jarInspectionSummary.highestSelectedClassVersionJarPath}`);
+                                }
+                            } else {
+                                outputChannel.appendLine('Highest selected bytecode version: unavailable.');
+                            }
+
+                            const failedInspections = jarInspectionSummary.inspections.filter((inspection) => inspection.error !== undefined);
+
+                            if (failedInspections.length > 0) {
+                                outputChannel.appendLine('JAR inspection failures:');
+
+                                for (const failedInspection of failedInspections.slice(0, 5)) {
+                                    outputChannel.appendLine(`${failedInspection.jarPath}: ${failedInspection.error}`);
+                                }
+
+                                if (failedInspections.length > 5) {
+                                    outputChannel.appendLine(`...and ${failedInspections.length - 5} additional failure(s).`);
+                                }
+                            }
+                        } catch (error: unknown) {
+                            outputChannel.appendLine('Dependency JAR inspection: failed.');
+                            outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
                         }
 
                         if (dependencyClasspathResult.stdout.trim()) {
@@ -445,7 +549,7 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                 outputChannel.appendLine('Dependency tree: unavailable because Maven was not found.');
             }
 
-            const projectContext = createMavenProjectContext(mavenProject, effectiveMavenProject, dependencyTree);
+            projectContext ??= createMavenProjectContext(mavenProject, effectiveMavenProject, dependencyTree);
             inspectedProjectContexts.set(pomFile.fsPath, projectContext);
 
             outputChannel.appendLine('');
@@ -453,7 +557,7 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
             outputChannel.appendLine(`Project groupId: ${mavenProject.groupId ?? '(not declared in this POM)'}`);
             outputChannel.appendLine(`Project version: ${mavenProject.version ?? '(not declared in this POM)'}`);
             outputChannel.appendLine(`Dependency analysis source: ${projectContext.dependencyAnalysisSource === 'effective-pom' ? 'Effective POM' : 'Original POM (fallback)'}`);
-            
+
             logJavaCompatibilityAnalysis(outputChannel, projectContext.javaCompatibilityAnalysis);
 
             if (effectiveMavenProject) {
@@ -513,7 +617,7 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
         outputChannel.show(true);
     }
 
-        if (options.showCompletionMessage !== false) {
+    if (options.showCompletionMessage !== false) {
         vscode.window.showInformationMessage(`Dependency Advisor found ${workspaceFolders.length} workspace folder(s).`);
     }
 

@@ -15,6 +15,19 @@ export interface MavenJarVersionedClassSummary {
     highestClassVersion?: JavaClassFileVersion;
 }
 
+export interface MavenJarTargetCompatibilitySummary {
+    targetJavaVersion: number;
+    selectedClassCount: number;
+    highestSelectedClassVersion?: JavaClassFileVersion;
+    classFilesExceedingTarget: number;
+    previewClassCount: number;
+    previewClassVersionMismatchCount: number;
+}
+
+export interface MavenJarInspectionOptions {
+    targetJavaVersion?: number;
+}
+
 export interface MavenJarInspectionResult {
     jarPath: string;
     isMultiRelease: boolean;
@@ -22,11 +35,20 @@ export interface MavenJarInspectionResult {
     baseClassCount: number;
     highestBaseClassVersion?: JavaClassFileVersion;
     versionedClassVersions: MavenJarVersionedClassSummary[];
+    targetCompatibility?: MavenJarTargetCompatibilitySummary;
     invalidClassEntries: string[];
+}
+
+interface JavaClassEntry {
+    entry: Entry;
+    logicalName: string;
+    javaRelease?: number;
 }
 
 interface ScannedJavaClass {
     entryName: string;
+    logicalName: string;
+    javaRelease?: number;
     version: JavaClassFileVersion;
 }
 
@@ -40,6 +62,7 @@ class InvalidJavaClassFileError extends Error {
 const JAVA_CLASS_FILE_MAGIC = 0xCAFEBABE;
 const JAVA_CLASS_FILE_HEADER_SIZE = 8;
 const MAX_MANIFEST_SIZE_BYTES = 1024 * 1024;
+const MULTI_RELEASE_DIRECTORY = 'META-INF/versions/';
 
 export function parseJavaClassFileVersion(header: Buffer): JavaClassFileVersion {
     if (header.length < JAVA_CLASS_FILE_HEADER_SIZE) {
@@ -100,6 +123,50 @@ function isMultiReleaseJarManifest(manifestText: string): boolean {
     });
 }
 
+function getJavaClassEntry(entry: Entry, isMultiRelease: boolean): JavaClassEntry | undefined {
+    const entryName = entry.fileName;
+
+    if (!entryName.startsWith(MULTI_RELEASE_DIRECTORY)) {
+        return entryName.toLowerCase().endsWith('.class')
+            ? { entry, logicalName: entryName }
+            : undefined;
+    }
+
+    if (!isMultiRelease) {
+        return undefined;
+    }
+
+    const versionedPath = entryName.slice(MULTI_RELEASE_DIRECTORY.length);
+    const separatorIndex = versionedPath.indexOf('/');
+
+    if (separatorIndex < 0) {
+        return undefined;
+    }
+
+    const releaseText = versionedPath.slice(0, separatorIndex);
+
+    if (!/^[1-9]\d*$/.test(releaseText)) {
+        return undefined;
+    }
+
+    const javaRelease = Number(releaseText);
+    const logicalName = versionedPath.slice(separatorIndex + 1);
+
+    if (!Number.isSafeInteger(javaRelease) || javaRelease < 9) {
+        return undefined;
+    }
+
+    if (!logicalName.toLowerCase().endsWith('.class') || logicalName.toUpperCase().startsWith('META-INF/')) {
+        return undefined;
+    }
+
+    return {
+        entry,
+        logicalName,
+        javaRelease
+    };
+}
+
 async function readEntryText(zipFile: ZipFile, entry: Entry): Promise<string> {
     if (entry.uncompressedSize > MAX_MANIFEST_SIZE_BYTES) {
         throw new Error(`JAR manifest exceeds the ${MAX_MANIFEST_SIZE_BYTES}-byte size limit.`);
@@ -142,39 +209,40 @@ async function readJavaClassFileHeader(zipFile: ZipFile, entry: Entry): Promise<
     return header.subarray(0, headerBytesRead);
 }
 
+function isHigherClassFileVersion(candidate: JavaClassFileVersion, current: JavaClassFileVersion): boolean {
+    return candidate.majorVersion > current.majorVersion
+        || (candidate.majorVersion === current.majorVersion && candidate.minorVersion > current.minorVersion);
+}
+
 function findHighestClassVersion(classes: ScannedJavaClass[]): JavaClassFileVersion | undefined {
     let highestVersion: JavaClassFileVersion | undefined;
 
     for (const scannedClass of classes) {
-        const currentVersion = scannedClass.version;
-
-        if (
-            !highestVersion
-            || currentVersion.majorVersion > highestVersion.majorVersion
-            || (currentVersion.majorVersion === highestVersion.majorVersion && currentVersion.minorVersion > highestVersion.minorVersion)
-        ) {
-            highestVersion = currentVersion;
+        if (!highestVersion || isHigherClassFileVersion(scannedClass.version, highestVersion)) {
+            highestVersion = scannedClass.version;
         }
     }
 
     return highestVersion;
 }
 
-async function inspectClassEntries(zipFile: ZipFile, entries: Entry[]): Promise<{ classes: ScannedJavaClass[]; invalidClassEntries: string[] }> {
+async function inspectClassEntries(zipFile: ZipFile, entries: JavaClassEntry[]): Promise<{ classes: ScannedJavaClass[]; invalidClassEntries: string[] }> {
     const classes: ScannedJavaClass[] = [];
     const invalidClassEntries: string[] = [];
 
-    for (const entry of entries) {
-        const header = await readJavaClassFileHeader(zipFile, entry);
+    for (const classEntry of entries) {
+        const header = await readJavaClassFileHeader(zipFile, classEntry.entry);
 
         try {
             classes.push({
-                entryName: entry.fileName,
+                entryName: classEntry.entry.fileName,
+                logicalName: classEntry.logicalName,
+                ...(classEntry.javaRelease === undefined ? {} : { javaRelease: classEntry.javaRelease }),
                 version: parseJavaClassFileVersion(header)
             });
         } catch (error: unknown) {
             if (error instanceof InvalidJavaClassFileError) {
-                invalidClassEntries.push(entry.fileName);
+                invalidClassEntries.push(classEntry.entry.fileName);
                 continue;
             }
 
@@ -185,7 +253,58 @@ async function inspectClassEntries(zipFile: ZipFile, entries: Entry[]): Promise<
     return { classes, invalidClassEntries };
 }
 
-export async function inspectMavenJar(jarPath: string): Promise<MavenJarInspectionResult> {
+function selectClassesForJavaRelease(classes: ScannedJavaClass[], targetJavaVersion: number): ScannedJavaClass[] {
+    const selectedClasses = new Map<string, ScannedJavaClass>();
+
+    for (const scannedClass of classes) {
+        const classRelease = scannedClass.javaRelease ?? 0;
+
+        if (classRelease > targetJavaVersion) {
+            continue;
+        }
+
+        const currentlySelectedClass = selectedClasses.get(scannedClass.logicalName);
+        const currentlySelectedRelease = currentlySelectedClass?.javaRelease ?? 0;
+
+        if (!currentlySelectedClass || classRelease > currentlySelectedRelease) {
+            selectedClasses.set(scannedClass.logicalName, scannedClass);
+        }
+    }
+
+    return [...selectedClasses.values()];
+}
+
+function createTargetCompatibilitySummary(classes: ScannedJavaClass[], targetJavaVersion: number): MavenJarTargetCompatibilitySummary {
+    const selectedClasses = selectClassesForJavaRelease(classes, targetJavaVersion);
+    const highestSelectedClassVersion = findHighestClassVersion(selectedClasses);
+
+    const classFilesExceedingTarget = selectedClasses.filter(
+        (scannedClass) => scannedClass.version.majorVersion > targetJavaVersion + 44
+    ).length;
+
+    const previewClasses = selectedClasses.filter((scannedClass) => scannedClass.version.previewFeatures);
+
+    const previewClassVersionMismatchCount = previewClasses.filter(
+        (scannedClass) => scannedClass.version.javaVersion !== targetJavaVersion
+    ).length;
+
+    return {
+        targetJavaVersion,
+        selectedClassCount: selectedClasses.length,
+        ...(highestSelectedClassVersion === undefined ? {} : { highestSelectedClassVersion }),
+        classFilesExceedingTarget,
+        previewClassCount: previewClasses.length,
+        previewClassVersionMismatchCount
+    };
+}
+
+export async function inspectMavenJar(jarPath: string, options: MavenJarInspectionOptions = {}): Promise<MavenJarInspectionResult> {
+    const targetJavaVersion = options.targetJavaVersion;
+
+    if (targetJavaVersion !== undefined && (!Number.isSafeInteger(targetJavaVersion) || targetJavaVersion < 1)) {
+        throw new RangeError('Target Java version must be a positive integer.');
+    }
+
     const zipFile = await yauzl.openPromise(jarPath, {
         autoClose: false,
         validateEntrySizes: true
@@ -206,61 +325,50 @@ export async function inspectMavenJar(jarPath: string): Promise<MavenJarInspecti
         const manifestText = manifestEntry ? await readEntryText(zipFile, manifestEntry) : '';
         const isMultiRelease = isMultiReleaseJarManifest(manifestText);
 
-        const relevantClassEntries = classEntries.filter((entry) => {
-            if (!entry.fileName.startsWith('META-INF/versions/')) {
-                return true;
-            }
+        const javaClassEntries = classEntries
+            .map((entry) => getJavaClassEntry(entry, isMultiRelease))
+            .filter((entry): entry is JavaClassEntry => entry !== undefined);
 
-            const versionedEntry = /^META-INF\/versions\/(\d+)\/.+\.class$/i.exec(entry.fileName);
+        const { classes, invalidClassEntries } = await inspectClassEntries(zipFile, javaClassEntries);
 
-            if (!isMultiRelease || !versionedEntry) {
-                return false;
-            }
-
-            const javaRelease = Number(versionedEntry[1]);
-
-            return Number.isSafeInteger(javaRelease) && javaRelease >= 9;
-        });
-
-        const { classes, invalidClassEntries } = await inspectClassEntries(zipFile, relevantClassEntries);
-
-        const baseClasses: ScannedJavaClass[] = [];
+        const baseClasses = classes.filter((scannedClass) => scannedClass.javaRelease === undefined);
         const versionedClasses = new Map<number, ScannedJavaClass[]>();
 
         for (const scannedClass of classes) {
-            const versionedEntry = /^META-INF\/versions\/(\d+)\/.+\.class$/i.exec(scannedClass.entryName);
-
-            if (!versionedEntry) {
-                baseClasses.push(scannedClass);
+            if (scannedClass.javaRelease === undefined) {
                 continue;
             }
 
-            const javaRelease = Number(versionedEntry[1]);
-            const releaseClasses = versionedClasses.get(javaRelease) ?? [];
-
+            const releaseClasses = versionedClasses.get(scannedClass.javaRelease) ?? [];
             releaseClasses.push(scannedClass);
-            versionedClasses.set(javaRelease, releaseClasses);
+            versionedClasses.set(scannedClass.javaRelease, releaseClasses);
         }
 
         const versionedClassVersions: MavenJarVersionedClassSummary[] = [...versionedClasses.entries()]
             .sort(([firstRelease], [secondRelease]) => firstRelease - secondRelease)
-            .map(([javaRelease, releaseClasses]) => ({
-                javaRelease,
-                classCount: releaseClasses.length,
-                ...(findHighestClassVersion(releaseClasses) === undefined ? {} : {
-                    highestClassVersion: findHighestClassVersion(releaseClasses)
-                })
-            }));
+            .map(([javaRelease, releaseClasses]) => {
+                const highestClassVersion = findHighestClassVersion(releaseClasses);
 
-        const baseClassVersion = findHighestClassVersion(baseClasses);
+                return {
+                    javaRelease,
+                    classCount: releaseClasses.length,
+                    ...(highestClassVersion === undefined ? {} : { highestClassVersion })
+                };
+            });
+
+        const highestBaseClassVersion = findHighestClassVersion(baseClasses);
+        const targetCompatibility = targetJavaVersion === undefined
+            ? undefined
+            : createTargetCompatibilitySummary(classes, targetJavaVersion);
 
         return {
             jarPath: path.resolve(jarPath),
             isMultiRelease,
             classCount: classes.length,
             baseClassCount: baseClasses.length,
-            ...(baseClassVersion === undefined ? {} : { highestBaseClassVersion: baseClassVersion }),
+            ...(highestBaseClassVersion === undefined ? {} : { highestBaseClassVersion }),
             versionedClassVersions,
+            ...(targetCompatibility === undefined ? {} : { targetCompatibility }),
             invalidClassEntries
         };
     } finally {

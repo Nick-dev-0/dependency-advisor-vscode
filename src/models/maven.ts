@@ -7,6 +7,14 @@ export interface MavenDependency {
     classifier?: string;
 }
 
+export interface MavenResolvedArtifact extends MavenDependency {
+    type: string;
+    version: string;
+    scope: string;
+    filePath?: string;
+    optional?: boolean;
+}
+
 export interface MavenManagedDependency {
     groupId: string;
     artifactId: string;

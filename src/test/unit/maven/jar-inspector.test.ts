@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, test } from 'mocha';
-import { inspectMavenJar, parseJavaClassFileVersion, type MavenJarInspectionResult } from '../../../maven/jar-inspector';
+import { inspectMavenJar, parseJavaClassFileVersion, type MavenJarInspectionOptions, type MavenJarInspectionResult } from '../../../maven/jar-inspector';
 
 const MULTI_RELEASE_JAR_BASE64 = [
     'UEsDBBQAAAAIAI6oiV1PG6BdMAAAAC4AAAAUAAAATUVUQS1JTkYvTUFOSUZFU1QuTUbzTczLTEst',
@@ -46,13 +46,13 @@ function createClassFileHeader(majorVersion: number, minorVersion = 0): Buffer {
     return header;
 }
 
-async function inspectFixtureJar(base64: string): Promise<MavenJarInspectionResult> {
+async function inspectFixtureJar(base64: string, options: MavenJarInspectionOptions = {}): Promise<MavenJarInspectionResult> {
     const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'dependency-advisor-jar-test-'));
     const jarPath = path.join(temporaryDirectory, 'fixture.jar');
 
     try {
         await writeFile(jarPath, Buffer.from(base64, 'base64'));
-        return await inspectMavenJar(jarPath);
+        return await inspectMavenJar(jarPath, options);
     } finally {
         await rm(temporaryDirectory, { recursive: true, force: true });
     }
@@ -115,5 +115,48 @@ suite('Maven JAR inspector', () => {
         assert.strictEqual(result.baseClassCount, 1);
         assert.deepStrictEqual(result.highestBaseClassVersion, { majorVersion: 55, minorVersion: 0, javaVersion: 11, previewFeatures: false });
         assert.deepStrictEqual(result.versionedClassVersions, []);
+    });
+
+    test('selects the Java 17 implementation of a multi-release JAR for a Java 17 target', async () => {
+        const result = await inspectFixtureJar(MULTI_RELEASE_JAR_BASE64, { targetJavaVersion: 17 });
+
+        assert.deepStrictEqual(result.targetCompatibility, {
+            targetJavaVersion: 17,
+            selectedClassCount: 2,
+            highestSelectedClassVersion: { majorVersion: 61, minorVersion: 0, javaVersion: 17, previewFeatures: false },
+            classFilesExceedingTarget: 0,
+            previewClassCount: 0,
+            previewClassVersionMismatchCount: 0
+        });
+    });
+
+    test('selects the Java 21 implementation of a multi-release JAR for a Java 21 target', async () => {
+        const result = await inspectFixtureJar(MULTI_RELEASE_JAR_BASE64, { targetJavaVersion: 21 });
+
+        assert.deepStrictEqual(result.targetCompatibility, {
+            targetJavaVersion: 21,
+            selectedClassCount: 3,
+            highestSelectedClassVersion: { majorVersion: 65, minorVersion: 65535, javaVersion: 21, previewFeatures: true },
+            classFilesExceedingTarget: 0,
+            previewClassCount: 1,
+            previewClassVersionMismatchCount: 0
+        });
+    });
+
+    test('uses only base classes when the target Java release predates multi-release JARs', async () => {
+        const result = await inspectFixtureJar(MULTI_RELEASE_JAR_BASE64, { targetJavaVersion: 8 });
+
+        assert.deepStrictEqual(result.targetCompatibility, {
+            targetJavaVersion: 8,
+            selectedClassCount: 1,
+            highestSelectedClassVersion: { majorVersion: 61, minorVersion: 0, javaVersion: 17, previewFeatures: false },
+            classFilesExceedingTarget: 1,
+            previewClassCount: 0,
+            previewClassVersionMismatchCount: 0
+        });
+    });
+
+    test('rejects an invalid target Java version', async () => {
+        await assert.rejects(() => inspectFixtureJar(MULTI_RELEASE_JAR_BASE64, { targetJavaVersion: 0 }), RangeError);
     });
 });
