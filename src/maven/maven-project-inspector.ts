@@ -458,8 +458,6 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                                         .sort((first, second) => second.durationMs - first.durationMs)
                                         .slice(0, 10);
 
-                                    outputChannel.appendLine('Slowest individual JAR inspections:');
-
                                     outputChannel.appendLine('Last 10 JARs to finish:');
 
                                     for (const timing of jarInspectionTimings.slice(-10)) {
@@ -467,7 +465,9 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                                             `${timing.durationMs.toFixed(2)} ms: ${timing.jarPath}`
                                         );
                                     }
-                                    
+
+                                    outputChannel.appendLine('Slowest individual JAR inspections:');
+
                                     for (const timing of slowestJarInspections) {
                                         outputChannel.appendLine(
                                             `${timing.durationMs.toFixed(2)} ms${timing.failed ? ' (failed)' : ''}: ${timing.jarPath}`
