@@ -11,10 +11,28 @@ export interface MavenDependencyJarInspection {
     error?: string;
 }
 
+export interface MavenDependencyJarInspectionProgress {
+    completedJars: number;
+    totalJars: number;
+    failedJars: number;
+}
+
+export interface MavenDependencyJarInspectionTiming {
+    jarPath: string;
+    durationMs: number;
+    failed: boolean;
+}
+
 export interface MavenDependencyJarInspectionOptions {
     maxConcurrency?: number;
     targetJavaVersion?: number;
     resolvedArtifacts?: readonly MavenResolvedArtifact[];
+    onProgress?: (progress: MavenDependencyJarInspectionProgress) => void;
+    onJarTiming?: (timing: {
+    jarPath: string;
+    durationMs: number;
+    failed: boolean;
+    }) => void;
 }
 
 export interface MavenDependencyJarCompatibilitySummary {
@@ -86,6 +104,8 @@ export async function inspectMavenDependencyJars(artifactPaths: readonly string[
 
     const inspections = new Array<MavenDependencyJarInspection>(jarPaths.length);
     let nextIndex = 0;
+    let completedJars = 0;
+    let failedJarCount = 0;
 
     const inspectNextJars = async (): Promise<void> => {
         while (true) {
@@ -97,6 +117,8 @@ export async function inspectMavenDependencyJars(artifactPaths: readonly string[
             }
 
             const artifact = resolvedArtifactsByPath.get(getArtifactPathKey(jarPath));
+            const jarStartTime = performance.now();
+            let failed = false;
 
             try {
                 const inspection = await inspectMavenJar(
@@ -115,7 +137,24 @@ export async function inspectMavenDependencyJars(artifactPaths: readonly string[
                     ...(artifact === undefined ? {} : { artifact }),
                     error: getErrorMessage(error)
                 };
+
+                failedJarCount++;
+                failed = true;
             }
+
+            options.onJarTiming?.({
+                jarPath,
+                durationMs: performance.now() - jarStartTime,
+                failed
+            });
+
+            completedJars++;
+
+            options.onProgress?.({
+                completedJars,
+                totalJars: jarPaths.length,
+                failedJars: failedJarCount
+            });
         }
     };
 

@@ -233,313 +233,390 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                 }
 
                 if (approvalChoice === 'run') {
-                    outputChannel.appendLine('Maven analysis: authorized by user.');
+                    await vscode.window.withProgress(
+                        {
+                            location: vscode.ProgressLocation.Notification,
+                            title: `Dependency Advisor: Analyzing ${mavenProject.artifactId}`,
+                            cancellable: false
+                        },
+                        async (progress) => {
+                            progress.report({
+                                message: 'Checking Maven installation...'
+                            });
 
-                    let versionCheck = mavenVersionChecks.get(mavenEnvironment.executable);
+                            outputChannel.appendLine('Maven analysis: authorized by user.');
 
-                    if (!versionCheck) {
-                        versionCheck = runMavenVersion(mavenEnvironment, { cwd: projectDirectory });
-                        mavenVersionChecks.set(mavenEnvironment.executable, versionCheck);
-                    }
+                            let versionCheck = mavenVersionChecks.get(mavenEnvironment.executable);
 
-                    try {
-                        const result = await versionCheck;
-
-                        outputChannel.appendLine('Maven execution: successful');
-
-                        if (result.stdout.trim()) {
-                            outputChannel.appendLine(result.stdout.trimEnd());
-                        }
-
-                        if (result.stderr.trim()) {
-                            outputChannel.appendLine('Maven diagnostics:');
-                            outputChannel.appendLine(result.stderr.trimEnd());
-                        }
-                    } catch (error: unknown) {
-                        outputChannel.appendLine('Maven version check: failed.');
-
-                        if (error instanceof MavenExecutionError) {
-                            outputChannel.appendLine(`Error: ${error.message}`);
-                            outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
-
-                            if (error.timedOut) {
-                                outputChannel.appendLine('Reason: Maven execution timed out.');
+                            if (!versionCheck) {
+                                versionCheck = runMavenVersion(mavenEnvironment, { cwd: projectDirectory });
+                                mavenVersionChecks.set(mavenEnvironment.executable, versionCheck);
                             }
 
-                            if (error.stdout.trim()) {
-                                outputChannel.appendLine('Output before failure:');
-                                outputChannel.appendLine(error.stdout.trimEnd());
-                            }
+                            try {
+                                const result = await versionCheck;
 
-                            if (error.stderr.trim()) {
-                                outputChannel.appendLine('Diagnostic output:');
-                                outputChannel.appendLine(error.stderr.trimEnd());
-                            }
-                        } else {
-                            outputChannel.appendLine(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
-                        }
-                    }
+                                outputChannel.appendLine('Maven execution: successful');
 
-                    try {
-                        const effectivePomResult = await generateEffectivePom(mavenEnvironment, projectDirectory);
-                        effectiveMavenProject = parseMavenPom(effectivePomResult.pomText);
-
-                        outputChannel.appendLine('Effective POM: generated successfully.');
-                        outputChannel.appendLine(`Effective declared dependencies: ${effectiveMavenProject.dependencies.length}`);
-                        outputChannel.appendLine(`Effective managed dependencies: ${effectiveMavenProject.managedDependencies.length}`);
-
-                        if (effectivePomResult.stdout.trim()) {
-                            outputChannel.appendLine(effectivePomResult.stdout.trimEnd());
-                        }
-
-                        if (effectivePomResult.stderr.trim()) {
-                            outputChannel.appendLine('Effective POM diagnostics:');
-                            outputChannel.appendLine(effectivePomResult.stderr.trimEnd());
-                        }
-                    } catch (error: unknown) {
-                        outputChannel.appendLine('Effective POM generation: failed.');
-                        outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
-
-                        if (error instanceof MavenExecutionError) {
-                            outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
-
-                            if (error.timedOut) {
-                                outputChannel.appendLine('Reason: Effective POM generation timed out.');
-                            }
-
-                            if (error.stdout.trim()) {
-                                outputChannel.appendLine(error.stdout.trimEnd());
-                            }
-
-                            if (error.stderr.trim()) {
-                                outputChannel.appendLine(error.stderr.trimEnd());
-                            }
-                        }
-                    }
-
-                    try {
-                        const dependencyTreeResult = await generateMavenDependencyTree(mavenEnvironment, projectDirectory);
-
-                        dependencyTree = dependencyTreeResult.tree;
-                        const directDependencies = dependencyTree.children ?? [];
-                        const totalDependencyEntries = countDependencyTreeEntries(dependencyTree);
-                        const transitiveDependencyEntries = totalDependencyEntries - directDependencies.length;
-
-                        outputChannel.appendLine('Dependency tree: generated successfully.');
-                        outputChannel.appendLine(`Resolved project: ${dependencyTree.groupId}:${dependencyTree.artifactId}:${dependencyTree.version ?? '(no version)'}`);
-                        outputChannel.appendLine(`Direct dependency entries: ${directDependencies.length}`);
-                        outputChannel.appendLine(`Transitive dependency entries: ${transitiveDependencyEntries}`);
-                        outputChannel.appendLine(`Total dependency entries: ${totalDependencyEntries}`);
-
-                        outputChannel.appendLine('Resolved direct dependencies:');
-
-                        for (const dependency of directDependencies) {
-                            outputChannel.appendLine(`${dependency.groupId}:${dependency.artifactId}:${dependency.version ?? '(no version)'} [${dependency.scope || 'scope not reported'}]`);
-                        }
-
-                        if (dependencyTreeResult.stdout.trim()) {
-                            outputChannel.appendLine('Maven dependency tree output:');
-                            outputChannel.appendLine(dependencyTreeResult.stdout.trimEnd());
-                        }
-
-                        if (dependencyTreeResult.stderr.trim()) {
-                            outputChannel.appendLine('Maven dependency tree diagnostics:');
-                            outputChannel.appendLine(dependencyTreeResult.stderr.trimEnd());
-                        }
-                    } catch (error: unknown) {
-                        outputChannel.appendLine('Dependency tree generation: failed.');
-                        outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
-
-                        if (error instanceof MavenExecutionError) {
-                            outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
-
-                            if (error.timedOut) {
-                                outputChannel.appendLine('Reason: Dependency tree generation timed out.');
-                            }
-
-                            if (error.stdout.trim()) {
-                                outputChannel.appendLine('Output before failure:');
-                                outputChannel.appendLine(error.stdout.trimEnd());
-                            }
-
-                            if (error.stderr.trim()) {
-                                outputChannel.appendLine('Diagnostic output:');
-                                outputChannel.appendLine(error.stderr.trimEnd());
-                            }
-                        }
-                    }
-
-                    try {
-                        const dependencyClasspathResult = await generateMavenDependencyClasspath(mavenEnvironment, projectDirectory);
-
-                        projectContext = createMavenProjectContext(mavenProject, effectiveMavenProject, dependencyTree);
-
-                        const targetJavaVersion = getMavenJavaBytecodeTargetVersion(projectContext.javaCompatibilityAnalysis);
-
-                        outputChannel.appendLine('Dependency classpath: generated successfully.');
-                        outputChannel.appendLine(`Resolved classpath entries: ${dependencyClasspathResult.artifactPaths.length}`);
-
-                        if (dependencyClasspathResult.artifactPaths.length > 0) {
-                            outputChannel.appendLine('Example dependency artifact paths:');
-
-                            for (const artifactPath of dependencyClasspathResult.artifactPaths.slice(0, 5)) {
-                                outputChannel.appendLine(artifactPath);
-                            }
-
-                            if (dependencyClasspathResult.artifactPaths.length > 5) {
-                                outputChannel.appendLine(`...and ${dependencyClasspathResult.artifactPaths.length - 5} additional path(s).`);
-                            }
-                        } else {
-                            outputChannel.appendLine('No dependency artifact paths were returned.');
-                        }
-
-                        try {
-                            const jarInspectionSummary = await inspectMavenDependencyJars(
-                                dependencyClasspathResult.artifactPaths,
-                                {
-                                    maxConcurrency: 4,
-                                    ...(targetJavaVersion === undefined ? {} : { targetJavaVersion }),
-                                    resolvedArtifacts: dependencyClasspathResult.artifacts
+                                if (result.stdout.trim()) {
+                                    outputChannel.appendLine(result.stdout.trimEnd());
                                 }
-                            );
 
-                            outputChannel.appendLine('Dependency JAR inspection: completed.');
-                            outputChannel.appendLine(`Inspection duration: ${jarInspectionSummary.durationMs.toFixed(2)} ms`);
-                            outputChannel.appendLine(`JAR artifacts found: ${jarInspectionSummary.totalJars}`);
+                                if (result.stderr.trim()) {
+                                    outputChannel.appendLine('Maven diagnostics:');
+                                    outputChannel.appendLine(result.stderr.trimEnd());
+                                }
+                            } catch (error: unknown) {
+                                outputChannel.appendLine('Maven version check: failed.');
 
-                            const mappedJars = jarInspectionSummary.inspections.filter((inspection) => inspection.artifact !== undefined);
+                                if (error instanceof MavenExecutionError) {
+                                    outputChannel.appendLine(`Error: ${error.message}`);
+                                    outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
 
-                            outputChannel.appendLine(`JARs matched to Maven coordinates: ${mappedJars.length}`);
-                            outputChannel.appendLine(`JARs without coordinate mapping: ${jarInspectionSummary.totalJars - mappedJars.length}`);
-
-                            outputChannel.appendLine(`Successfully inspected JARs: ${jarInspectionSummary.inspectedJars}`);
-                            outputChannel.appendLine(`Failed JAR inspections: ${jarInspectionSummary.failedJars}`);
-                            outputChannel.appendLine(`Valid class files inspected: ${jarInspectionSummary.totalClassFiles}`);
-                            outputChannel.appendLine(`Base class files: ${jarInspectionSummary.totalBaseClassFiles}`);
-                            outputChannel.appendLine(`Multi-release JARs: ${jarInspectionSummary.multiReleaseJars}`);
-                            outputChannel.appendLine(`Invalid class entries: ${jarInspectionSummary.totalInvalidClassEntries}`);
-
-                            if (jarInspectionSummary.compatibility) {
-                                const compatibility = jarInspectionSummary.compatibility;
-
-                                outputChannel.appendLine('Java bytecode compatibility:');
-                                outputChannel.appendLine(`Comparison target: Java ${compatibility.targetJavaVersion}`);
-                                outputChannel.appendLine(`Selected class files evaluated: ${compatibility.totalSelectedClassFiles}`);
-                                outputChannel.appendLine(`JARs with bytecode above target: ${compatibility.jarsWithBytecodeAboveTarget}`);
-                                outputChannel.appendLine(`Class files above target: ${compatibility.classFilesExceedingTarget}`);
-                                outputChannel.appendLine(`JARs containing preview class files: ${compatibility.jarsWithPreviewClasses}`);
-                                outputChannel.appendLine(`Preview class files: ${compatibility.previewClassFiles}`);
-                                outputChannel.appendLine(`JARs with preview class version mismatch: ${compatibility.jarsWithPreviewClassVersionMismatch}`);
-
-                                const potentiallyIncompatibleJars = jarInspectionSummary.inspections.filter(
-                                    (inspection) => (inspection.inspection?.targetCompatibility?.classFilesExceedingTarget ?? 0) > 0
-                                );
-
-                                if (potentiallyIncompatibleJars.length > 0) {
-                                    outputChannel.appendLine('Potential bytecode incompatibility candidates:');
-
-                                    for (const inspection of potentiallyIncompatibleJars.slice(0, 5)) {
-                                        const exceedingClassFiles = inspection.inspection?.targetCompatibility?.classFilesExceedingTarget ?? 0;
-                                        const artifactLabel = inspection.artifact ? formatMavenArtifactCoordinates(inspection.artifact) : inspection.jarPath;
-
-                                        outputChannel.appendLine(`${artifactLabel}: ${exceedingClassFiles} class file(s) above target.`);
+                                    if (error.timedOut) {
+                                        outputChannel.appendLine('Reason: Maven execution timed out.');
                                     }
 
-                                    if (potentiallyIncompatibleJars.length > 5) {
-                                        outputChannel.appendLine(`...and ${potentiallyIncompatibleJars.length - 5} additional candidate(s).`);
+                                    if (error.stdout.trim()) {
+                                        outputChannel.appendLine('Output before failure:');
+                                        outputChannel.appendLine(error.stdout.trimEnd());
+                                    }
+
+                                    if (error.stderr.trim()) {
+                                        outputChannel.appendLine('Diagnostic output:');
+                                        outputChannel.appendLine(error.stderr.trimEnd());
+                                    }
+                                } else {
+                                    outputChannel.appendLine(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
+                                }
+                            }
+
+                            progress.report({
+                                message: 'Generating effective POM...'
+                            });
+
+                            try {
+                                const effectivePomResult = await generateEffectivePom(mavenEnvironment, projectDirectory);
+                                effectiveMavenProject = parseMavenPom(effectivePomResult.pomText);
+
+                                outputChannel.appendLine('Effective POM: generated successfully.');
+                                outputChannel.appendLine(`Effective declared dependencies: ${effectiveMavenProject.dependencies.length}`);
+                                outputChannel.appendLine(`Effective managed dependencies: ${effectiveMavenProject.managedDependencies.length}`);
+
+                                if (effectivePomResult.stdout.trim()) {
+                                    outputChannel.appendLine(effectivePomResult.stdout.trimEnd());
+                                }
+
+                                if (effectivePomResult.stderr.trim()) {
+                                    outputChannel.appendLine('Effective POM diagnostics:');
+                                    outputChannel.appendLine(effectivePomResult.stderr.trimEnd());
+                                }
+                            } catch (error: unknown) {
+                                outputChannel.appendLine('Effective POM generation: failed.');
+                                outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
+
+                                if (error instanceof MavenExecutionError) {
+                                    outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
+
+                                    if (error.timedOut) {
+                                        outputChannel.appendLine('Reason: Effective POM generation timed out.');
+                                    }
+
+                                    if (error.stdout.trim()) {
+                                        outputChannel.appendLine(error.stdout.trimEnd());
+                                    }
+
+                                    if (error.stderr.trim()) {
+                                        outputChannel.appendLine(error.stderr.trimEnd());
                                     }
                                 }
-
-                                if (compatibility.previewClassFiles > 0) {
-                                    outputChannel.appendLine('Note: Preview class files may require --enable-preview on their matching Java release.');
-                                }
-                            } else {
-                                outputChannel.appendLine('Java bytecode compatibility comparison: skipped; no unambiguous numeric release or target was available.');
                             }
 
-                            if (jarInspectionSummary.highestBaseClassVersion) {
-                                const highestVersion = jarInspectionSummary.highestBaseClassVersion;
-                                const javaVersion = highestVersion.javaVersion === undefined ? 'unknown Java release' : `Java ${highestVersion.javaVersion}`;
+                            progress.report({
+                                message: 'Resolving Maven dependency tree...'
+                            });
 
-                                outputChannel.appendLine(`Highest base bytecode version across JARs: ${highestVersion.majorVersion} (${javaVersion})`);
+                            try {
+                                const dependencyTreeResult = await generateMavenDependencyTree(mavenEnvironment, projectDirectory);
 
-                                if (jarInspectionSummary.highestBaseClassVersionJarPath) {
-                                    outputChannel.appendLine(`Highest version found in: ${jarInspectionSummary.highestBaseClassVersionJarPath}`);
+                                dependencyTree = dependencyTreeResult.tree;
+                                const directDependencies = dependencyTree.children ?? [];
+                                const totalDependencyEntries = countDependencyTreeEntries(dependencyTree);
+                                const transitiveDependencyEntries = totalDependencyEntries - directDependencies.length;
+
+                                outputChannel.appendLine('Dependency tree: generated successfully.');
+                                outputChannel.appendLine(`Resolved project: ${dependencyTree.groupId}:${dependencyTree.artifactId}:${dependencyTree.version ?? '(no version)'}`);
+                                outputChannel.appendLine(`Direct dependency entries: ${directDependencies.length}`);
+                                outputChannel.appendLine(`Transitive dependency entries: ${transitiveDependencyEntries}`);
+                                outputChannel.appendLine(`Total dependency entries: ${totalDependencyEntries}`);
+
+                                outputChannel.appendLine('Resolved direct dependencies:');
+
+                                for (const dependency of directDependencies) {
+                                    outputChannel.appendLine(`${dependency.groupId}:${dependency.artifactId}:${dependency.version ?? '(no version)'} [${dependency.scope || 'scope not reported'}]`);
                                 }
-                            } else {
-                                outputChannel.appendLine('Highest base bytecode version: unavailable.');
+
+                                if (dependencyTreeResult.stdout.trim()) {
+                                    outputChannel.appendLine('Maven dependency tree output:');
+                                    outputChannel.appendLine(dependencyTreeResult.stdout.trimEnd());
+                                }
+
+                                if (dependencyTreeResult.stderr.trim()) {
+                                    outputChannel.appendLine('Maven dependency tree diagnostics:');
+                                    outputChannel.appendLine(dependencyTreeResult.stderr.trimEnd());
+                                }
+                            } catch (error: unknown) {
+                                outputChannel.appendLine('Dependency tree generation: failed.');
+                                outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
+
+                                if (error instanceof MavenExecutionError) {
+                                    outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
+
+                                    if (error.timedOut) {
+                                        outputChannel.appendLine('Reason: Dependency tree generation timed out.');
+                                    }
+
+                                    if (error.stdout.trim()) {
+                                        outputChannel.appendLine('Output before failure:');
+                                        outputChannel.appendLine(error.stdout.trimEnd());
+                                    }
+
+                                    if (error.stderr.trim()) {
+                                        outputChannel.appendLine('Diagnostic output:');
+                                        outputChannel.appendLine(error.stderr.trimEnd());
+                                    }
+                                }
                             }
 
-                            if (jarInspectionSummary.highestSelectedClassVersion) {
-                                const selectedVersion = jarInspectionSummary.highestSelectedClassVersion;
-                                const javaVersion = selectedVersion.javaVersion === undefined ? 'unknown Java release' : `Java ${selectedVersion.javaVersion}`;
+                            progress.report({
+                                message: 'Resolving Maven dependency artifacts...'
+                            });
 
-                                outputChannel.appendLine(`Highest selected bytecode version: ${selectedVersion.majorVersion} (${javaVersion})`);
+                            try {
+                                const dependencyClasspathResult = await generateMavenDependencyClasspath(mavenEnvironment, projectDirectory);
 
-                                const selectedVersionJar = jarInspectionSummary.inspections.find(
-                                    (inspection) => inspection.jarPath === jarInspectionSummary.highestSelectedClassVersionJarPath
-                                );
+                                projectContext = createMavenProjectContext(mavenProject, effectiveMavenProject, dependencyTree);
 
-                                if (selectedVersionJar?.artifact) {
-                                    outputChannel.appendLine(`Highest selected version dependency: ${formatMavenArtifactCoordinates(selectedVersionJar.artifact)}`);
+                                const targetJavaVersion = getMavenJavaBytecodeTargetVersion(projectContext.javaCompatibilityAnalysis);
+
+                                outputChannel.appendLine('Dependency classpath: generated successfully.');
+                                outputChannel.appendLine(`Resolved classpath entries: ${dependencyClasspathResult.artifactPaths.length}`);
+
+                                if (dependencyClasspathResult.artifactPaths.length > 0) {
+                                    outputChannel.appendLine('Example dependency artifact paths:');
+
+                                    for (const artifactPath of dependencyClasspathResult.artifactPaths.slice(0, 5)) {
+                                        outputChannel.appendLine(artifactPath);
+                                    }
+
+                                    if (dependencyClasspathResult.artifactPaths.length > 5) {
+                                        outputChannel.appendLine(`...and ${dependencyClasspathResult.artifactPaths.length - 5} additional path(s).`);
+                                    }
+                                } else {
+                                    outputChannel.appendLine('No dependency artifact paths were returned.');
                                 }
 
-                                if (jarInspectionSummary.highestSelectedClassVersionJarPath) {
-                                    outputChannel.appendLine(`Highest selected version JAR path: ${jarInspectionSummary.highestSelectedClassVersionJarPath}`);
+                                const jarCount = new Set(
+                                    dependencyClasspathResult.artifactPaths.filter(
+                                        (artifactPath) => path.extname(artifactPath).toLowerCase() === '.jar'
+                                    )
+                                ).size;
+
+                                progress.report({
+                                    message: jarCount > 0
+                                        ? `Inspecting dependency JARs (0/${jarCount})...`
+                                        : 'No dependency JARs found. Finalizing Maven analysis...'
+                                });
+
+                                try {
+                                    const jarInspectionTimings: Array<{
+                                        jarPath: string;
+                                        durationMs: number;
+                                        failed: boolean;
+                                    }> = [];
+
+                                    const jarInspectionSummary = await inspectMavenDependencyJars(
+                                        dependencyClasspathResult.artifactPaths,
+                                        {
+                                            maxConcurrency: 4,
+                                            ...(targetJavaVersion === undefined ? {} : { targetJavaVersion }),
+                                            resolvedArtifacts: dependencyClasspathResult.artifacts,
+                                            onProgress: ({ completedJars, totalJars, failedJars }) => {
+                                                const failureMessage = failedJars > 0 ? `, ${failedJars} failed` : '';
+
+                                                progress.report({
+                                                    message: `Inspecting dependency JARs (${completedJars}/${totalJars})${failureMessage}...`
+                                                });
+                                            },
+                                            onJarTiming: (timing) => {
+                                                jarInspectionTimings.push(timing);
+                                            }
+                                        }
+                                    );
+
+                                    const slowestJarInspections = [...jarInspectionTimings]
+                                        .sort((first, second) => second.durationMs - first.durationMs)
+                                        .slice(0, 10);
+
+                                    outputChannel.appendLine('Slowest individual JAR inspections:');
+
+                                    outputChannel.appendLine('Last 10 JARs to finish:');
+
+                                    for (const timing of jarInspectionTimings.slice(-10)) {
+                                        outputChannel.appendLine(
+                                            `${timing.durationMs.toFixed(2)} ms: ${timing.jarPath}`
+                                        );
+                                    }
+                                    
+                                    for (const timing of slowestJarInspections) {
+                                        outputChannel.appendLine(
+                                            `${timing.durationMs.toFixed(2)} ms${timing.failed ? ' (failed)' : ''}: ${timing.jarPath}`
+                                        );
+                                    }
+
+                                    progress.report({
+                                        message: 'JAR inspection complete. Preparing compatibility report...'
+                                    });
+
+                                    outputChannel.appendLine('Dependency JAR inspection: completed.');
+                                    outputChannel.appendLine(`Inspection duration: ${jarInspectionSummary.durationMs.toFixed(2)} ms`);
+                                    outputChannel.appendLine(`JAR artifacts found: ${jarInspectionSummary.totalJars}`);
+
+                                    const mappedJars = jarInspectionSummary.inspections.filter((inspection) => inspection.artifact !== undefined);
+
+                                    outputChannel.appendLine(`JARs matched to Maven coordinates: ${mappedJars.length}`);
+                                    outputChannel.appendLine(`JARs without coordinate mapping: ${jarInspectionSummary.totalJars - mappedJars.length}`);
+
+                                    outputChannel.appendLine(`Successfully inspected JARs: ${jarInspectionSummary.inspectedJars}`);
+                                    outputChannel.appendLine(`Failed JAR inspections: ${jarInspectionSummary.failedJars}`);
+                                    outputChannel.appendLine(`Valid class files inspected: ${jarInspectionSummary.totalClassFiles}`);
+                                    outputChannel.appendLine(`Base class files: ${jarInspectionSummary.totalBaseClassFiles}`);
+                                    outputChannel.appendLine(`Multi-release JARs: ${jarInspectionSummary.multiReleaseJars}`);
+                                    outputChannel.appendLine(`Invalid class entries: ${jarInspectionSummary.totalInvalidClassEntries}`);
+
+                                    if (jarInspectionSummary.compatibility) {
+                                        const compatibility = jarInspectionSummary.compatibility;
+
+                                        outputChannel.appendLine('Java bytecode compatibility:');
+                                        outputChannel.appendLine(`Comparison target: Java ${compatibility.targetJavaVersion}`);
+                                        outputChannel.appendLine(`Selected class files evaluated: ${compatibility.totalSelectedClassFiles}`);
+                                        outputChannel.appendLine(`JARs with bytecode above target: ${compatibility.jarsWithBytecodeAboveTarget}`);
+                                        outputChannel.appendLine(`Class files above target: ${compatibility.classFilesExceedingTarget}`);
+                                        outputChannel.appendLine(`JARs containing preview class files: ${compatibility.jarsWithPreviewClasses}`);
+                                        outputChannel.appendLine(`Preview class files: ${compatibility.previewClassFiles}`);
+                                        outputChannel.appendLine(`JARs with preview class version mismatch: ${compatibility.jarsWithPreviewClassVersionMismatch}`);
+
+                                        const potentiallyIncompatibleJars = jarInspectionSummary.inspections.filter(
+                                            (inspection) => (inspection.inspection?.targetCompatibility?.classFilesExceedingTarget ?? 0) > 0
+                                        );
+
+                                        if (potentiallyIncompatibleJars.length > 0) {
+                                            outputChannel.appendLine('Potential bytecode incompatibility candidates:');
+
+                                            for (const inspection of potentiallyIncompatibleJars.slice(0, 5)) {
+                                                const exceedingClassFiles = inspection.inspection?.targetCompatibility?.classFilesExceedingTarget ?? 0;
+                                                const artifactLabel = inspection.artifact ? formatMavenArtifactCoordinates(inspection.artifact) : inspection.jarPath;
+
+                                                outputChannel.appendLine(`${artifactLabel}: ${exceedingClassFiles} class file(s) above target.`);
+                                            }
+
+                                            if (potentiallyIncompatibleJars.length > 5) {
+                                                outputChannel.appendLine(`...and ${potentiallyIncompatibleJars.length - 5} additional candidate(s).`);
+                                            }
+                                        }
+
+                                        if (compatibility.previewClassFiles > 0) {
+                                            outputChannel.appendLine('Note: Preview class files may require --enable-preview on their matching Java release.');
+                                        }
+                                    } else {
+                                        outputChannel.appendLine('Java bytecode compatibility comparison: skipped; no unambiguous numeric release or target was available.');
+                                    }
+
+                                    if (jarInspectionSummary.highestBaseClassVersion) {
+                                        const highestVersion = jarInspectionSummary.highestBaseClassVersion;
+                                        const javaVersion = highestVersion.javaVersion === undefined ? 'unknown Java release' : `Java ${highestVersion.javaVersion}`;
+
+                                        outputChannel.appendLine(`Highest base bytecode version across JARs: ${highestVersion.majorVersion} (${javaVersion})`);
+
+                                        if (jarInspectionSummary.highestBaseClassVersionJarPath) {
+                                            outputChannel.appendLine(`Highest version found in: ${jarInspectionSummary.highestBaseClassVersionJarPath}`);
+                                        }
+                                    } else {
+                                        outputChannel.appendLine('Highest base bytecode version: unavailable.');
+                                    }
+
+                                    if (jarInspectionSummary.highestSelectedClassVersion) {
+                                        const selectedVersion = jarInspectionSummary.highestSelectedClassVersion;
+                                        const javaVersion = selectedVersion.javaVersion === undefined ? 'unknown Java release' : `Java ${selectedVersion.javaVersion}`;
+
+                                        outputChannel.appendLine(`Highest selected bytecode version: ${selectedVersion.majorVersion} (${javaVersion})`);
+
+                                        const selectedVersionJar = jarInspectionSummary.inspections.find(
+                                            (inspection) => inspection.jarPath === jarInspectionSummary.highestSelectedClassVersionJarPath
+                                        );
+
+                                        if (selectedVersionJar?.artifact) {
+                                            outputChannel.appendLine(`Highest selected version dependency: ${formatMavenArtifactCoordinates(selectedVersionJar.artifact)}`);
+                                        }
+
+                                        if (jarInspectionSummary.highestSelectedClassVersionJarPath) {
+                                            outputChannel.appendLine(`Highest selected version JAR path: ${jarInspectionSummary.highestSelectedClassVersionJarPath}`);
+                                        }
+                                    } else {
+                                        outputChannel.appendLine('Highest selected bytecode version: unavailable.');
+                                    }
+
+                                    const failedInspections = jarInspectionSummary.inspections.filter((inspection) => inspection.error !== undefined);
+
+                                    if (failedInspections.length > 0) {
+                                        outputChannel.appendLine('JAR inspection failures:');
+
+                                        for (const failedInspection of failedInspections.slice(0, 5)) {
+                                            outputChannel.appendLine(`${failedInspection.jarPath}: ${failedInspection.error}`);
+                                        }
+
+                                        if (failedInspections.length > 5) {
+                                            outputChannel.appendLine(`...and ${failedInspections.length - 5} additional failure(s).`);
+                                        }
+                                    }
+                                } catch (error: unknown) {
+                                    outputChannel.appendLine('Dependency JAR inspection: failed.');
+                                    outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
                                 }
-                            } else {
-                                outputChannel.appendLine('Highest selected bytecode version: unavailable.');
+
+                                if (dependencyClasspathResult.stdout.trim()) {
+                                    outputChannel.appendLine('Dependency classpath Maven output:');
+                                    outputChannel.appendLine(dependencyClasspathResult.stdout.trimEnd());
+                                }
+
+                                if (dependencyClasspathResult.stderr.trim()) {
+                                    outputChannel.appendLine('Dependency classpath diagnostics:');
+                                    outputChannel.appendLine(dependencyClasspathResult.stderr.trimEnd());
+                                }
+                            } catch (error: unknown) {
+                                outputChannel.appendLine('Dependency classpath generation: failed.');
+                                outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
+
+                                if (error instanceof MavenExecutionError) {
+                                    outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
+
+                                    if (error.timedOut) {
+                                        outputChannel.appendLine('Reason: Dependency classpath generation timed out.');
+                                    }
+
+                                    if (error.stdout.trim()) {
+                                        outputChannel.appendLine('Output before failure:');
+                                        outputChannel.appendLine(error.stdout.trimEnd());
+                                    }
+
+                                    if (error.stderr.trim()) {
+                                        outputChannel.appendLine('Diagnostic output:');
+                                        outputChannel.appendLine(error.stderr.trimEnd());
+                                    }
+                                }
                             }
-
-                            const failedInspections = jarInspectionSummary.inspections.filter((inspection) => inspection.error !== undefined);
-
-                            if (failedInspections.length > 0) {
-                                outputChannel.appendLine('JAR inspection failures:');
-
-                                for (const failedInspection of failedInspections.slice(0, 5)) {
-                                    outputChannel.appendLine(`${failedInspection.jarPath}: ${failedInspection.error}`);
-                                }
-
-                                if (failedInspections.length > 5) {
-                                    outputChannel.appendLine(`...and ${failedInspections.length - 5} additional failure(s).`);
-                                }
-                            }
-                        } catch (error: unknown) {
-                            outputChannel.appendLine('Dependency JAR inspection: failed.');
-                            outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
                         }
-
-                        if (dependencyClasspathResult.stdout.trim()) {
-                            outputChannel.appendLine('Dependency classpath Maven output:');
-                            outputChannel.appendLine(dependencyClasspathResult.stdout.trimEnd());
-                        }
-
-                        if (dependencyClasspathResult.stderr.trim()) {
-                            outputChannel.appendLine('Dependency classpath diagnostics:');
-                            outputChannel.appendLine(dependencyClasspathResult.stderr.trimEnd());
-                        }
-                    } catch (error: unknown) {
-                        outputChannel.appendLine('Dependency classpath generation: failed.');
-                        outputChannel.appendLine(`Error: ${error instanceof Error ? error.message : String(error)}`);
-
-                        if (error instanceof MavenExecutionError) {
-                            outputChannel.appendLine(`Exit code: ${error.exitCode ?? '(not available)'}`);
-
-                            if (error.timedOut) {
-                                outputChannel.appendLine('Reason: Dependency classpath generation timed out.');
-                            }
-
-                            if (error.stdout.trim()) {
-                                outputChannel.appendLine('Output before failure:');
-                                outputChannel.appendLine(error.stdout.trimEnd());
-                            }
-
-                            if (error.stderr.trim()) {
-                                outputChannel.appendLine('Diagnostic output:');
-                                outputChannel.appendLine(error.stderr.trimEnd());
-                            }
-                        }
-                    }
+                    );
                 } else {
                     outputChannel.appendLine('Maven analysis: skipped or dismissed; using original POM information.');
                 }
