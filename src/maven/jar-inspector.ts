@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import * as yauzl from 'yauzl';
 import type { Entry, ZipFile } from 'yauzl';
@@ -305,7 +306,8 @@ export async function inspectMavenJar(jarPath: string, options: MavenJarInspecti
         throw new RangeError('Target Java version must be a positive integer.');
     }
 
-    const zipFile = await yauzl.openPromise(jarPath, {
+    // Reading the JAR once avoids two threadpool reads per central directory entry.
+    const zipFile = await yauzl.fromBufferPromise(await readFile(jarPath), {
         autoClose: false,
         validateEntrySizes: true
     });
