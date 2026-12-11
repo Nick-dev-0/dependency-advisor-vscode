@@ -1,5 +1,6 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
+import * as zlib from 'node:zlib';
 import * as yauzl from 'yauzl';
 import type { Entry, ZipFile } from 'yauzl';
 
@@ -27,6 +28,10 @@ export interface MavenJarTargetCompatibilitySummary {
 
 export interface MavenJarInspectionOptions {
     targetJavaVersion?: number;
+    /** JARs larger than this are read with yauzl's streaming reader instead of being loaded into memory. */
+    maxBufferedJarBytes?: number;
+    /** Class entries larger than this are streamed instead of being inflated in memory. */
+    maxInMemoryEntryBytes?: number;
 }
 
 export interface MavenJarInspectionResult {
@@ -63,6 +68,9 @@ class InvalidJavaClassFileError extends Error {
 const JAVA_CLASS_FILE_MAGIC = 0xCAFEBABE;
 const JAVA_CLASS_FILE_HEADER_SIZE = 8;
 const MAX_MANIFEST_SIZE_BYTES = 1024 * 1024;
+// Above these limits we fall back to yauzl's streaming reader, which uses constant memory.
+const DEFAULT_MAX_BUFFERED_JAR_BYTES = 256 * 1024 * 1024;
+const DEFAULT_MAX_IN_MEMORY_ENTRY_BYTES = 8 * 1024 * 1024;
 const MULTI_RELEASE_DIRECTORY = 'META-INF/versions/';
 
 export function parseJavaClassFileVersion(header: Buffer): JavaClassFileVersion {
@@ -191,7 +199,7 @@ async function readEntryText(zipFile: ZipFile, entry: Entry): Promise<string> {
     return Buffer.concat(chunks, totalBytes).toString('utf8');
 }
 
-async function readJavaClassFileHeader(zipFile: ZipFile, entry: Entry): Promise<Buffer> {
+async function streamJavaClassFileHeader(zipFile: ZipFile, entry: Entry): Promise<Buffer> {
     const readStream = await zipFile.openReadStreamPromise(entry);
     const header = Buffer.alloc(JAVA_CLASS_FILE_HEADER_SIZE);
     let headerBytesRead = 0;
@@ -208,6 +216,35 @@ async function readJavaClassFileHeader(zipFile: ZipFile, entry: Entry): Promise<
     }
 
     return header.subarray(0, headerBytesRead);
+}
+
+async function readJavaClassFileHeader(zipFile: ZipFile, jar: Buffer | undefined, entry: Entry, maxInMemoryEntryBytes: number): Promise<Buffer> {
+    if (jar === undefined || entry.uncompressedSize > maxInMemoryEntryBytes) {
+        return streamJavaClassFileHeader(zipFile, entry);
+    }
+
+    // Parity with openReadStream(): refuse what yauzl would refuse.
+    if (entry.isEncrypted()) {
+        throw new Error(`Encrypted class entry is not supported: ${entry.fileName}`);
+    }
+
+    if (entry.compressionMethod !== 0 && entry.compressionMethod !== 8) {
+        throw new Error(`unsupported compression method: ${entry.compressionMethod}`);
+    }
+
+    // yauzl checks the local header signature and that the data lies inside the file.
+    const { fileDataStart } = await zipFile.readLocalFileHeaderPromise(entry, { minimal: true });
+    const raw = jar.subarray(fileDataStart, fileDataStart + entry.compressedSize);
+    const data = entry.compressionMethod === 0
+        ? raw
+        : zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, entry.uncompressedSize) });
+
+    // Same guarantee as validateEntrySizes: no more and no fewer bytes than declared.
+    if (data.length !== entry.uncompressedSize) {
+        throw new Error(`Size mismatch for ${entry.fileName}: expected ${entry.uncompressedSize}, got ${data.length}.`);
+    }
+
+    return data.subarray(0, JAVA_CLASS_FILE_HEADER_SIZE);
 }
 
 function isHigherClassFileVersion(candidate: JavaClassFileVersion, current: JavaClassFileVersion): boolean {
@@ -227,12 +264,12 @@ function findHighestClassVersion(classes: ScannedJavaClass[]): JavaClassFileVers
     return highestVersion;
 }
 
-async function inspectClassEntries(zipFile: ZipFile, entries: JavaClassEntry[]): Promise<{ classes: ScannedJavaClass[]; invalidClassEntries: string[] }> {
+async function inspectClassEntries(zipFile: ZipFile, jar: Buffer | undefined, entries: JavaClassEntry[], maxInMemoryEntryBytes: number): Promise<{ classes: ScannedJavaClass[]; invalidClassEntries: string[] }> {
     const classes: ScannedJavaClass[] = [];
     const invalidClassEntries: string[] = [];
 
     for (const classEntry of entries) {
-        const header = await readJavaClassFileHeader(zipFile, classEntry.entry);
+        const header = await readJavaClassFileHeader(zipFile, jar, classEntry.entry, maxInMemoryEntryBytes);
 
         try {
             classes.push({
@@ -306,11 +343,19 @@ export async function inspectMavenJar(jarPath: string, options: MavenJarInspecti
         throw new RangeError('Target Java version must be a positive integer.');
     }
 
+    const maxBufferedJarBytes = options.maxBufferedJarBytes ?? DEFAULT_MAX_BUFFERED_JAR_BYTES;
+    const maxInMemoryEntryBytes = options.maxInMemoryEntryBytes ?? DEFAULT_MAX_IN_MEMORY_ENTRY_BYTES;
+
+    if (!Number.isSafeInteger(maxBufferedJarBytes) || maxBufferedJarBytes < 0 || !Number.isSafeInteger(maxInMemoryEntryBytes) || maxInMemoryEntryBytes < 0) {
+        throw new RangeError('JAR read limits must be non-negative integers.');
+    }
+
+    const zipOptions = { autoClose: false, validateEntrySizes: true };
     // Reading the JAR once avoids two threadpool reads per central directory entry.
-    const zipFile = await yauzl.fromBufferPromise(await readFile(jarPath), {
-        autoClose: false,
-        validateEntrySizes: true
-    });
+    const jar = (await stat(jarPath)).size <= maxBufferedJarBytes ? await readFile(jarPath) : undefined;
+    const zipFile = jar === undefined
+        ? await yauzl.openPromise(jarPath, zipOptions)
+        : await yauzl.fromBufferPromise(jar, zipOptions);
 
     try {
         const classEntries: Entry[] = [];
@@ -331,7 +376,7 @@ export async function inspectMavenJar(jarPath: string, options: MavenJarInspecti
             .map((entry) => getJavaClassEntry(entry, isMultiRelease))
             .filter((entry): entry is JavaClassEntry => entry !== undefined);
 
-        const { classes, invalidClassEntries } = await inspectClassEntries(zipFile, javaClassEntries);
+        const { classes, invalidClassEntries } = await inspectClassEntries(zipFile, jar, javaClassEntries, maxInMemoryEntryBytes);
 
         const baseClasses = classes.filter((scannedClass) => scannedClass.javaRelease === undefined);
         const versionedClasses = new Map<number, ScannedJavaClass[]>();
