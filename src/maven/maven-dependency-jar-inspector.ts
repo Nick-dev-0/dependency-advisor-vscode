@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import * as path from 'node:path';
 import type { MavenResolvedArtifact } from '../models/maven';
-import type { JavaClassFileVersion, MavenJarInspectionResult } from './jar-inspector';
+import type { JarClassIndexStore, JavaClassFileVersion, MavenJarInspectionResult } from './jar-inspector';
 import { inspectMavenJar } from './jar-inspector';
 
 export interface MavenDependencyJarInspection {
@@ -26,6 +26,7 @@ export interface MavenDependencyJarInspectionTiming {
 export interface MavenDependencyJarInspectionOptions {
     maxConcurrency?: number;
     targetJavaVersion?: number;
+    indexCache?: JarClassIndexStore;
     resolvedArtifacts?: readonly MavenResolvedArtifact[];
     onProgress?: (progress: MavenDependencyJarInspectionProgress) => void;
     onJarTiming?: (timing: {
@@ -82,6 +83,7 @@ function getArtifactPathKey(filePath: string): string {
 export async function inspectMavenDependencyJars(artifactPaths: readonly string[], options: MavenDependencyJarInspectionOptions = {}): Promise<MavenDependencyJarInspectionSummary> {
     const maxConcurrency = options.maxConcurrency ?? DEFAULT_MAX_CONCURRENT_JAR_INSPECTIONS;
     const targetJavaVersion = options.targetJavaVersion;
+    const indexCache = options.indexCache;
 
     if (!Number.isSafeInteger(maxConcurrency) || maxConcurrency < 1) {
         throw new RangeError('Maximum JAR inspection concurrency must be a positive integer.');
@@ -123,7 +125,10 @@ export async function inspectMavenDependencyJars(artifactPaths: readonly string[
             try {
                 const inspection = await inspectMavenJar(
                     jarPath,
-                    targetJavaVersion === undefined ? {} : { targetJavaVersion }
+                    {
+                        ...(targetJavaVersion === undefined ? {} : { targetJavaVersion }),
+                        ...(indexCache === undefined ? {} : { indexCache })
+                    }
                 );
 
                 inspections[index] = {
