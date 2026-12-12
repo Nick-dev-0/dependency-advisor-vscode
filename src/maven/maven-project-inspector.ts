@@ -13,9 +13,11 @@ import { generateMavenDependencyTree } from './dependency-tree';
 import { generateMavenDependencyClasspath } from './dependency-classpath';
 import { MavenProjectContextStore } from './maven-project-context-store';
 import { inspectMavenDependencyJars } from './maven-dependency-jar-inspector';
+import { JarIndexCache } from './jar-index-cache';
 
 export interface MavenProjectInspectionOptions {
     showCompletionMessage?: boolean;
+    cacheDirectory?: string;
 }
 
 type MavenAnalysisApprovalChoice = 'run' | 'skip' | 'cancel';
@@ -435,11 +437,16 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                                         failed: boolean;
                                     }> = [];
 
+                                    const jarIndexCache = options.cacheDirectory === undefined
+                                        ? undefined
+                                        : new JarIndexCache(options.cacheDirectory);
+
                                     const jarInspectionSummary = await inspectMavenDependencyJars(
                                         dependencyClasspathResult.artifactPaths,
                                         {
                                             maxConcurrency: 4,
                                             ...(targetJavaVersion === undefined ? {} : { targetJavaVersion }),
+                                            ...(jarIndexCache === undefined ? {} : { indexCache: jarIndexCache }),
                                             resolvedArtifacts: dependencyClasspathResult.artifacts,
                                             onProgress: ({ completedJars, totalJars, failedJars }) => {
                                                 const failureMessage = failedJars > 0 ? `, ${failedJars} failed` : '';
@@ -480,6 +487,14 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
 
                                     outputChannel.appendLine('Dependency JAR inspection: completed.');
                                     outputChannel.appendLine(`Inspection duration: ${jarInspectionSummary.durationMs.toFixed(2)} ms`);
+
+                                    if (jarIndexCache !== undefined) {
+                                        const unsavedIndexes = jarIndexCache.writeFailures > 0 ? `, ${jarIndexCache.writeFailures} could not be saved` : '';
+
+                                        outputChannel.appendLine(`JAR inspection cache: ${jarIndexCache.hits} reused, ${jarIndexCache.misses} inspected${unsavedIndexes}.`);
+
+                                        await jarIndexCache.prune();
+                                    }
                                     outputChannel.appendLine(`JAR artifacts found: ${jarInspectionSummary.totalJars}`);
 
                                     const mappedJars = jarInspectionSummary.inspections.filter((inspection) => inspection.artifact !== undefined);

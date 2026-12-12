@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { registerMavenCentralSearchCommand } from './commands/maven-central-search-command';
 import { inspectMavenWorkspace } from './maven/maven-project-inspector';
 import { MavenProjectContextStore } from './maven/maven-project-context-store';
+import { clearJarIndexCache } from './maven/jar-index-cache';
 
 function isPomUri(uri: vscode.Uri): boolean {
     return uri.scheme === 'file'
@@ -17,6 +18,7 @@ export function activate(context: vscode.ExtensionContext): void {
     console.log('Dependency Advisor is now active.');
 
     const projectContextStore = new MavenProjectContextStore();
+    const jarIndexCacheDirectory = path.join(context.globalStorageUri.fsPath, 'jar-index-cache');
     const outputChannel = vscode.window.createOutputChannel('Dependency Advisor');
 
     context.subscriptions.push(outputChannel);
@@ -65,7 +67,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 const inspectionCompleted = await inspectMavenWorkspace(
                     outputChannel,
                     projectContextStore,
-                    { showCompletionMessage }
+                    { showCompletionMessage, cacheDirectory: jarIndexCacheDirectory }
                 );
 
                 if (!inspectionCompleted) {
@@ -106,7 +108,20 @@ export function activate(context: vscode.ExtensionContext): void {
         }
     );
 
-    context.subscriptions.push(inspectProjectCommand);
+    const clearJarCacheCommand = vscode.commands.registerCommand(
+        'dependency-advisor.clearJarInspectionCache', async () => {
+            try {
+                await clearJarIndexCache(jarIndexCacheDirectory);
+                vscode.window.showInformationMessage('Dependency Advisor: The JAR inspection cache was cleared.');
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+
+                vscode.window.showErrorMessage(`Dependency Advisor: The JAR inspection cache could not be cleared. ${message}`);
+            }
+        }
+    );
+
+    context.subscriptions.push(inspectProjectCommand, clearJarCacheCommand);
 
     const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {
         if (hasTriggeredAutomaticInspection || !isPomEditor(editor)) {
