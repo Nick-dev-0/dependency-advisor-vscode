@@ -75,6 +75,90 @@ suite('Maven dependency JAR inspector', () => {
         }
     });
 
+    test('reports progress when a JAR is successfully inspected', async () => {
+        const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'dependency-advisor-jar-test-'));
+        const jarPath = path.join(temporaryDirectory, 'empty.jar');
+
+        try {
+            const emptyZip = Buffer.alloc(22);
+
+            emptyZip.writeUInt32LE(0x06054b50, 0);
+
+            await writeFile(jarPath, emptyZip);
+
+            const progressUpdates: Array<{
+                completedJars: number;
+                totalJars: number;
+                failedJars: number;
+            }> = [];
+
+            const summary = await inspectMavenDependencyJars([jarPath], {
+                onProgress: (progress) => {
+                    progressUpdates.push(progress);
+                }
+            });
+
+            assert.strictEqual(summary.totalJars, 1);
+            assert.strictEqual(summary.inspectedJars, 1);
+            assert.strictEqual(summary.failedJars, 0);
+
+            assert.deepStrictEqual(progressUpdates, [
+                {
+                    completedJars: 1,
+                    totalJars: 1,
+                    failedJars: 0
+                }
+            ]);
+        } finally {
+            await rm(temporaryDirectory, { recursive: true, force: true });
+        }
+    });
+
+    test('reports progress for every completed JAR, including failed inspections', async () => {
+        const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'dependency-advisor-jar-test-'));
+        const firstJarPath = path.join(temporaryDirectory, 'first.jar');
+        const secondJarPath = path.join(temporaryDirectory, 'second.jar');
+
+        try {
+            await writeFile(firstJarPath, 'Invalid first archive.');
+            await writeFile(secondJarPath, 'Invalid second archive.');
+
+            const progressUpdates: Array<{
+                completedJars: number;
+                totalJars: number;
+                failedJars: number;
+            }> = [];
+
+            const summary = await inspectMavenDependencyJars(
+                [firstJarPath, secondJarPath],
+                {
+                    maxConcurrency: 2,
+                    onProgress: (progress) => {
+                        progressUpdates.push(progress);
+                    }
+                }
+            );
+
+            assert.strictEqual(summary.totalJars, 2);
+            assert.strictEqual(summary.inspectedJars, 0);
+            assert.strictEqual(summary.failedJars, 2);
+
+            assert.deepStrictEqual(
+                progressUpdates.map((progress) => progress.completedJars),
+                [1, 2]
+            );
+
+            assert.ok(progressUpdates.every((progress) => progress.totalJars === 2));
+
+            assert.deepStrictEqual(
+                progressUpdates.map((progress) => progress.failedJars),
+                [1, 2]
+            );
+        } finally {
+            await rm(temporaryDirectory, { recursive: true, force: true });
+        }
+    });
+
     test('rejects an invalid maximum concurrency value', async () => {
         await assert.rejects(
             () => inspectMavenDependencyJars([], { maxConcurrency: 0 }),

@@ -24,6 +24,10 @@
             {
                 "command": "dependency-advisor.searchMavenCentral",
                 "title": "Dependency Advisor: Search Maven Central"
+            },
+            {
+                "command": "dependency-advisor.clearJarInspectionCache",
+                "title": "Dependency Advisor: Clear JAR Inspection Cache"
             }
         ],
         "configuration": {
