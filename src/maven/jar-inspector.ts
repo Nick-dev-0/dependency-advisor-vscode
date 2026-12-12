@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
@@ -26,8 +27,14 @@ export interface MavenJarTargetCompatibilitySummary {
     previewClassVersionMismatchCount: number;
 }
 
+export interface JarClassIndexStore {
+    get(sha256: string): Promise<JarClassIndex | undefined>;
+    set(sha256: string, index: JarClassIndex): Promise<void>;
+}
+
 export interface MavenJarInspectionOptions {
     targetJavaVersion?: number;
+    indexCache?: JarClassIndexStore;
     /** JARs larger than this are read with yauzl's streaming reader instead of being loaded into memory. */
     maxBufferedJarBytes?: number;
     /** Class entries larger than this are streamed instead of being inflated in memory. */
@@ -543,6 +550,20 @@ export async function scanMavenJar(jarPath: string, options: MavenJarInspectionO
     const zipOptions = { autoClose: false, validateEntrySizes: true };
     // Reading the JAR once avoids two threadpool reads per central directory entry.
     const jar = (await stat(jarPath)).size <= maxBufferedJarBytes ? await readFile(jarPath) : undefined;
+
+    // Indexes are stored by the SHA-256 of the JAR contents. JARs above the buffering limit are never cached.
+    const cacheEntry = jar !== undefined && options.indexCache !== undefined
+        ? { store: options.indexCache, sha256: createHash('sha256').update(jar).digest('hex') }
+        : undefined;
+
+    if (cacheEntry !== undefined) {
+        const cachedIndex = await cacheEntry.store.get(cacheEntry.sha256);
+
+        if (cachedIndex !== undefined) {
+            return cachedIndex;
+        }
+    }
+
     const zipFile = jar === undefined
         ? await yauzl.openPromise(jarPath, zipOptions)
         : await yauzl.fromBufferPromise(jar, zipOptions);
@@ -568,7 +589,13 @@ export async function scanMavenJar(jarPath: string, options: MavenJarInspectionO
 
         const { classGroups, invalidClassEntries } = await scanClassEntries(zipFile, jar, javaClassEntries, maxInMemoryEntryBytes);
 
-        return createJarClassIndex(isMultiRelease, classGroups, invalidClassEntries);
+        const index = createJarClassIndex(isMultiRelease, classGroups, invalidClassEntries);
+
+        if (cacheEntry !== undefined) {
+            await cacheEntry.store.set(cacheEntry.sha256, index);
+        }
+
+        return index;
     } finally {
         zipFile.close();
     }
