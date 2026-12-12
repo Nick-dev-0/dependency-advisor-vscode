@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import * as yauzl from 'yauzl';
 import type { Entry, ZipFile } from 'yauzl';
+import { BufferZipReader } from './buffer-zip-reader';
 
 export interface JavaClassFileVersion {
     majorVersion: number;
@@ -566,7 +567,7 @@ export async function scanMavenJar(jarPath: string, options: MavenJarInspectionO
 
     const zipFile = jar === undefined
         ? await yauzl.openPromise(jarPath, zipOptions)
-        : await yauzl.fromBufferPromise(jar, zipOptions);
+        : await yauzl.fromRandomAccessReaderPromise(new BufferZipReader(jar), jar.length, zipOptions);
 
     try {
         const classEntries: Entry[] = [];
