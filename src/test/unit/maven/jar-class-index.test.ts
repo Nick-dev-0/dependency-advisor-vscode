@@ -22,6 +22,7 @@ function createSampleIndex(): JarClassIndex {
             [[0, 52, 0], [0, 55, 0]],
             [[21, 65, 65535]]
         ],
+        moduleDescriptors: [],
         invalidClassEntries: ['bad/Bad.class']
     };
 }
@@ -50,6 +51,7 @@ suite('Maven JAR class index', () => {
                     [[0, 52, 0], [17, 61, 0]],
                     [[0, 52, 0], [0, 55, 0]]
                 ],
+                moduleDescriptors: [],
                 invalidClassEntries: ['bad/Bad.class']
             });
         } finally {
@@ -125,7 +127,7 @@ suite('Maven JAR class index', () => {
 
     test('accepts a valid index and an empty index', () => {
         assert.ok(isJarClassIndex(createSampleIndex()));
-        assert.ok(isJarClassIndex({ schemaVersion: JAR_CLASS_INDEX_SCHEMA_VERSION, isMultiRelease: false, singleClasses: [], classGroups: [], invalidClassEntries: [] }));
+        assert.ok(isJarClassIndex({ schemaVersion: JAR_CLASS_INDEX_SCHEMA_VERSION, isMultiRelease: false, singleClasses: [], classGroups: [], moduleDescriptors: [], invalidClassEntries: [] }));
     });
 
     test('rejects values that are not a valid index', () => {

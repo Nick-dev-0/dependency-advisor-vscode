@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, test } from 'mocha';
@@ -18,6 +18,7 @@ const SAMPLE_INDEX: JarClassIndex = {
     isMultiRelease: false,
     singleClasses: [[61, 0, 3]],
     classGroups: [],
+    moduleDescriptors: [],
     invalidClassEntries: []
 };
 
@@ -230,6 +231,26 @@ suite('Maven JAR scanning with an index cache', () => {
             assert.deepStrictEqual(secondScan, firstScan);
             assert.strictEqual(cache.hits, 1);
             assert.deepStrictEqual(firstScan, await scanMavenJar(jarPath));
+        });
+    });
+
+    test('replaces an index that an earlier version of the extension stored', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            const cacheDirectory = path.join(directory, 'cache');
+            const cache = new JarIndexCache(cacheDirectory);
+            const { jarPath, sha256 } = await writeJar(directory, 'library.jar', createSampleJarEntries());
+            const indexPath = path.join(cacheDirectory, `${sha256}.json`);
+            const earlierIndex = { schemaVersion: 1, isMultiRelease: false, singleClasses: [[52, 0, 9]], classGroups: [], invalidClassEntries: [] };
+
+            await mkdir(cacheDirectory);
+            await writeFile(indexPath, JSON.stringify(earlierIndex));
+
+            const scanned = await scanMavenJar(jarPath, { indexCache: cache });
+
+            assert.strictEqual(cache.hits, 0);
+            assert.strictEqual(cache.misses, 1);
+            assert.deepStrictEqual(JSON.parse(await readFile(indexPath, 'utf8')), scanned);
+            assert.notDeepStrictEqual(scanned.singleClasses, earlierIndex.singleClasses);
         });
     });
 

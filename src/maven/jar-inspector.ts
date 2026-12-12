@@ -62,6 +62,8 @@ export interface JarClassIndex {
     isMultiRelease: boolean;
     singleClasses: JarClassVersionCount[];
     classGroups: JarClassVariant[][];
+    /** Every variant of the root module-info.class, kept apart because Java ignores it below release 9. */
+    moduleDescriptors: JarClassVariant[];
     invalidClassEntries: string[];
 }
 
@@ -86,9 +88,11 @@ const DEFAULT_MAX_BUFFERED_JAR_BYTES = 256 * 1024 * 1024;
 const DEFAULT_MAX_IN_MEMORY_ENTRY_BYTES = 8 * 1024 * 1024;
 const MULTI_RELEASE_DIRECTORY = 'META-INF/versions/';
 const BASE_JAVA_RELEASE = 0;
+const MODULE_DESCRIPTOR_NAME = 'module-info.class';
+const FIRST_MODULE_AWARE_JAVA_RELEASE = 9;
 
 // Increment when the scanning rules change, so that indexes stored by older versions are ignored.
-export const JAR_CLASS_INDEX_SCHEMA_VERSION = 1;
+export const JAR_CLASS_INDEX_SCHEMA_VERSION = 2;
 
 export function parseJavaClassFileVersion(header: Buffer): JavaClassFileVersion {
     if (header.length < JAVA_CLASS_FILE_HEADER_SIZE) {
@@ -286,6 +290,14 @@ function isValidClassFileVersionNumbers(majorVersion: unknown, minorVersion: unk
     return majorVersion < 56 || minorVersion === 0 || minorVersion === 65535;
 }
 
+function isValidClassVariant(row: unknown): boolean {
+    return Array.isArray(row)
+        && row.length === 3
+        && Number.isSafeInteger(row[0])
+        && row[0] >= 0
+        && isValidClassFileVersionNumbers(row[1], row[2]);
+}
+
 export function isJarClassIndex(value: unknown): value is JarClassIndex {
     if (typeof value !== 'object' || value === null) {
         return false;
@@ -297,7 +309,7 @@ export function isJarClassIndex(value: unknown): value is JarClassIndex {
         return false;
     }
 
-    if (!Array.isArray(index.singleClasses) || !Array.isArray(index.classGroups) || !Array.isArray(index.invalidClassEntries)) {
+    if (!Array.isArray(index.singleClasses) || !Array.isArray(index.classGroups) || !Array.isArray(index.moduleDescriptors) || !Array.isArray(index.invalidClassEntries)) {
         return false;
     }
 
@@ -312,17 +324,12 @@ export function isJarClassIndex(value: unknown): value is JarClassIndex {
     const validClassGroups = index.classGroups.every((group: unknown) =>
         Array.isArray(group)
         && group.length > 0
-        && group.every((row: unknown) =>
-            Array.isArray(row)
-            && row.length === 3
-            && Number.isSafeInteger(row[0])
-            && row[0] >= 0
-            && isValidClassFileVersionNumbers(row[1], row[2])
-        )
+        && group.every(isValidClassVariant)
     );
 
     return validSingleClasses
         && validClassGroups
+        && index.moduleDescriptors.every(isValidClassVariant)
         && index.invalidClassEntries.every((entryName: unknown) => typeof entryName === 'string');
 }
 
@@ -361,7 +368,11 @@ function createJarClassIndex(isMultiRelease: boolean, classGroups: Map<string, J
     const singleClassCounts = new Map<string, JarClassVersionCount>();
     const multiVariantGroups: JarClassVariant[][] = [];
 
-    for (const group of classGroups.values()) {
+    for (const [logicalName, group] of classGroups) {
+        if (logicalName === MODULE_DESCRIPTOR_NAME) {
+            continue;
+        }
+
         const [javaRelease, majorVersion, minorVersion] = group[0];
 
         if (group.length === 1 && javaRelease === BASE_JAVA_RELEASE) {
@@ -386,6 +397,7 @@ function createJarClassIndex(isMultiRelease: boolean, classGroups: Map<string, J
         isMultiRelease,
         singleClasses,
         classGroups: multiVariantGroups,
+        moduleDescriptors: classGroups.get(MODULE_DESCRIPTOR_NAME) ?? [],
         invalidClassEntries
     };
 }
@@ -429,8 +441,13 @@ function createTargetCompatibilitySummary(index: JarClassIndex, targetJavaVersio
         countSelectedClasses(majorVersion, minorVersion, classCount);
     }
 
+    // Java ignores module-info.class below release 9, so it only takes part in the comparison for later targets.
+    const selectableGroups = targetJavaVersion >= FIRST_MODULE_AWARE_JAVA_RELEASE && index.moduleDescriptors.length > 0
+        ? [...index.classGroups, index.moduleDescriptors]
+        : index.classGroups;
+
     // Same rule as the Java runtime: the highest release that does not exceed the target wins, and the first entry wins a tie.
-    for (const group of index.classGroups) {
+    for (const group of selectableGroups) {
         let selectedVariant: JarClassVariant | undefined;
 
         for (const variant of group) {
@@ -487,7 +504,11 @@ export function summarizeJarClassIndex(jarPath: string, index: JarClassIndex, op
         countBaseClasses(majorVersion, minorVersion, count);
     }
 
-    for (const group of index.classGroups) {
+    const variantGroups = index.moduleDescriptors.length > 0
+        ? [...index.classGroups, index.moduleDescriptors]
+        : index.classGroups;
+
+    for (const group of variantGroups) {
         for (const [javaRelease, majorVersion, minorVersion] of group) {
             classCount++;
 
