@@ -171,7 +171,7 @@ suite('AI provider setup', () => {
         assert.deepStrictEqual([...harness.secrets.values], [['dependencyAdvisor.apiKey.openai', 'sk-abc']]);
         assert.strictEqual(new AiConsent(harness.state).has('api.openai.com'), true);
         assert.deepStrictEqual(harness.ui.messages, ['The AI provider is set to OpenAI with the model gpt-4o-mini.']);
-        assert.strictEqual(harness.ui.lastDisclosure?.message.includes('(api.openai.com)'), true);
+        assert.strictEqual(harness.ui.lastDisclosure?.message.includes('to api.openai.com.'), true);
         assert.deepStrictEqual(harness.ui.lastKeyPrompt, { providerLabel: 'OpenAI', required: true, hasStoredKey: false });
     });
 
@@ -185,7 +185,7 @@ suite('AI provider setup', () => {
         assert.deepStrictEqual(harness.configuration.writes, [{ provider: 'openai-compatible', model: 'llama3.1:8b', baseUrl: 'http://localhost:11434/v1' }]);
         assert.strictEqual(harness.secrets.values.size, 0);
         assert.strictEqual(new AiConsent(harness.state).has('localhost:11434'), true);
-        assert.ok(harness.ui.lastDisclosure?.message.includes('points to your own computer'));
+        assert.ok(harness.ui.lastDisclosure?.message.includes('That address is on your own computer'));
         assert.deepStrictEqual(harness.ui.lastKeyPrompt, { providerLabel: 'OpenAI-compatible server', required: false, hasStoredKey: false });
     });
 

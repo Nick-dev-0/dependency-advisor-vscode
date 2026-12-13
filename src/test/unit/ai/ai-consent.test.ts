@@ -16,19 +16,19 @@ class InMemoryState implements StateStore {
 }
 
 suite('AI disclosure', () => {
-    test('explains where the key is stored and where the data is sent', () => {
+    test('explains where the key is stored and where the data goes', () => {
         const disclosure = createAiDisclosure({ host: 'api.openai.com', isLocal: false, apiKeyRequired: true });
 
         assert.strictEqual(disclosure.message, [
-            'Your API key is stored encrypted in your operating system\'s credential store, through VS Code.',
-            'Dependency Advisor has no server: when you ask for a recommendation, your question and a summary of your project (Java version, parent POM, declared dependencies) are sent directly from your computer to the provider you chose (api.openai.com).'
+            'Your API key is stored encrypted on this computer through VS Code.',
+            'Dependency Advisor has no server, so your question and a short summary of your project go straight from your computer to api.openai.com.'
         ].join(' '));
     });
 
     test('mentions that the code can be read', () => {
         const disclosure = createAiDisclosure({ host: 'api.openai.com', isLocal: false, apiKeyRequired: true });
 
-        assert.ok(disclosure.detail.includes('source-available'));
+        assert.ok(disclosure.detail.includes('source code is available'));
         assert.ok(disclosure.detail.includes('PolyForm Noncommercial License'));
         assert.strictEqual(disclosure.repositoryUrl, REPOSITORY_URL);
     });
@@ -43,8 +43,20 @@ suite('AI disclosure', () => {
         const disclosure = createAiDisclosure({ host: 'localhost:11434', isLocal: true, apiKeyRequired: false });
 
         assert.ok(disclosure.message.includes('localhost:11434'));
-        assert.ok(disclosure.message.includes('points to your own computer'));
-        assert.ok(!disclosure.message.includes('provider you chose'));
+        assert.ok(disclosure.message.includes('That address is on your own computer'));
+        assert.ok(!disclosure.message.includes('has no server'));
+    });
+
+    test('uses plain sentences without colons, dashes or brackets', () => {
+        for (const isLocal of [true, false]) {
+            for (const apiKeyRequired of [true, false]) {
+                const disclosure = createAiDisclosure({ host: 'example.com', isLocal, apiKeyRequired });
+
+                for (const text of [disclosure.message, disclosure.detail]) {
+                    assert.ok(!/[:()\u2013\u2014]|\s-\s|\w-\w/.test(text), text);
+                }
+            }
+        }
     });
 });
 
