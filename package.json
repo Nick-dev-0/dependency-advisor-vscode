@@ -28,6 +28,14 @@
             {
                 "command": "dependency-advisor.clearJarInspectionCache",
                 "title": "Dependency Advisor: Clear JAR Inspection Cache"
+            },
+            {
+                "command": "dependency-advisor.setUpAiProvider",
+                "title": "Dependency Advisor: Set Up AI Provider"
+            },
+            {
+                "command": "dependency-advisor.removeAiApiKey",
+                "title": "Dependency Advisor: Remove AI API Key"
             }
         ],
         "configuration": {
@@ -37,6 +45,32 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven projects."
+                },
+                "dependencyAdvisor.ai.provider": {
+                    "type": "string",
+                    "enum": [
+                        "openai",
+                        "openai-compatible"
+                    ],
+                    "enumDescriptions": [
+                        "The OpenAI API.",
+                        "Any server that follows the OpenAI API, such as Ollama, LM Studio or OpenRouter."
+                    ],
+                    "default": "openai",
+                    "scope": "application",
+                    "markdownDescription": "The AI provider used for dependency recommendations. Run **Dependency Advisor: Set Up AI Provider** to change it together with its model and API key. This setting is only read from your user settings."
+                },
+                "dependencyAdvisor.ai.model": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "application",
+                    "markdownDescription": "The model name, exactly as your AI provider lists it. This setting is only read from your user settings."
+                },
+                "dependencyAdvisor.ai.baseUrl": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "application",
+                    "markdownDescription": "Address of an OpenAI-compatible server, for example `http://localhost:11434/v1`. Only used with the OpenAI-compatible provider. This setting is only read from your user settings, so a project cannot redirect your requests."
                 }
             }
         }
