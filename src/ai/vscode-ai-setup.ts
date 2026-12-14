@@ -5,6 +5,7 @@ import type { AiSettings } from './ai-connection';
 import { removeAiApiKey, setUpAiProvider } from './ai-setup';
 import type { AiConfigurationStore, AiConfigurationValues, AiSetupDependencies, AiSetupUi } from './ai-setup';
 import { ApiKeyStore } from './api-key-store';
+import { checkAiConnection } from './connection-check';
 
 const CONFIGURATION_SECTION = 'dependencyAdvisor.ai';
 
@@ -118,6 +119,32 @@ function createUi(): AiSetupUi {
     };
 }
 
+async function testAiConnection(dependencies: AiSetupDependencies): Promise<void> {
+    const result = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: 'Dependency Advisor: Testing the AI connection', cancellable: true },
+        async (_progress, token) => {
+            const controller = new AbortController();
+            const subscription = token.onCancellationRequested(() => controller.abort());
+
+            try {
+                return await checkAiConnection({ settings: dependencies.configuration.read(), keys: dependencies.keys }, controller.signal);
+            } finally {
+                subscription.dispose();
+            }
+        }
+    );
+
+    if (result.cancelled) {
+        return;
+    }
+
+    if (result.ok) {
+        void vscode.window.showInformationMessage(`Dependency Advisor: ${result.message}`);
+    } else {
+        void vscode.window.showErrorMessage(`Dependency Advisor: The connection test failed. ${result.message}`);
+    }
+}
+
 export function registerAiSetupCommands(context: vscode.ExtensionContext): void {
     const dependencies: AiSetupDependencies = {
         ui: createUi(),
@@ -142,6 +169,9 @@ export function registerAiSetupCommands(context: vscode.ExtensionContext): void 
         ),
         vscode.commands.registerCommand('dependency-advisor.removeAiApiKey', () =>
             run(() => removeAiApiKey(dependencies), 'The API key could not be removed.')
+        ),
+        vscode.commands.registerCommand('dependency-advisor.testAiConnection', () =>
+            run(() => testAiConnection(dependencies), 'The connection test could not run.')
         )
     );
 }
