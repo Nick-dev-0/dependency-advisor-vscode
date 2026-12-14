@@ -3,7 +3,7 @@ import type { ChatUsage } from '../ai/chat-provider';
 import { describeProviderError } from '../ai/provider-messages';
 import { StructuredOutputError } from '../ai/structured-output';
 import { AdvisorError } from '../recommend/dependency-advisor';
-import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
+import type { AdvisorResult, ConsideredArtifact, Recommendation } from '../recommend/dependency-advisor';
 
 export function describePresence(recommendation: Recommendation): string {
     switch (recommendation.presence) {
@@ -53,13 +53,26 @@ export function formatUsage(usage: ChatUsage | undefined): string | undefined {
     return `Token use: ${usage.inputTokens ?? 0} input, ${usage.outputTokens ?? 0} output`;
 }
 
-export function formatResultForOutput(question: string, result: AdvisorResult): string[] {
+export function describeConsidered(considered: readonly ConsideredArtifact[]): string {
+    return `Considered ${considered.length} ${considered.length === 1 ? 'artifact' : 'artifacts'} from Maven Central.`;
+}
+
+function describeUnverified(unverifiedSuggestions: readonly string[]): string[] {
+    return unverifiedSuggestions.length === 0 ? [] : [`Not found on Maven Central. ${unverifiedSuggestions.join(', ')}`];
+}
+
+export function formatResultForOutput(question: string, result: AdvisorResult, projectNote?: string): string[] {
     const lines = [`Recommend Dependencies`, `Request: ${question}`];
+
+    if (projectNote !== undefined) {
+        lines.push(`Project summary. ${projectNote}`);
+    }
 
     if (result.kind === 'clarification') {
         lines.push(`The model needs more detail. ${result.message}`);
     } else if (result.kind === 'no-candidates') {
         lines.push(result.message);
+        lines.push(...describeUnverified(result.unverifiedSuggestions));
         lines.push(...result.warnings.map((warning) => `Warning. ${warning}`));
     } else {
         lines.push(`Summary. ${result.summary}`);
@@ -85,6 +98,16 @@ export function formatResultForOutput(question: string, result: AdvisorResult): 
             lines.push(...recommendation.snippet.split('\n').map((line) => `   ${line}`));
         });
 
+        const notRecommended = result.considered.filter((artifact) => !artifact.recommended);
+
+        lines.push('');
+        lines.push(describeConsidered(result.considered));
+
+        if (notRecommended.length > 0) {
+            lines.push(`Not recommended. ${notRecommended.map((artifact) => `${artifact.groupId}:${artifact.artifactId} ${artifact.version}`).join(', ')}`);
+        }
+
+        lines.push(...describeUnverified(result.unverifiedSuggestions));
         lines.push(...result.warnings.map((warning) => `Warning. ${warning}`));
     }
 
