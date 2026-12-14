@@ -1,0 +1,186 @@
+import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
+import type { ChatProvider, ChatUsage } from '../ai/chat-provider';
+import { requestStructured } from '../ai/structured-output';
+import type { MavenProjectContext } from '../models/maven-project-context';
+import { buildCandidateFacts } from './candidate-facts';
+import type { CandidateFacts } from './candidate-facts';
+import { retrieveCandidates } from './candidate-retrieval';
+import type { ArtifactSearch, RetrievalOptions } from './candidate-retrieval';
+import { createPlanMessages, createRankingMessages, normalizeQuestion } from './recommendation-prompts';
+import { createRankingValidator, RANKING_SCHEMA, SEARCH_PLAN_SCHEMA, validateSearchPlan } from './recommendation-schemas';
+import type { Confidence, DependencyScope } from './recommendation-schemas';
+
+export const DEFAULT_ADVISOR_MAX_OUTPUT_TOKENS = 4000;
+
+export class AdvisorError extends Error {
+    public constructor(message: string) {
+        super(message);
+        this.name = 'AdvisorError';
+    }
+}
+
+export interface Recommendation {
+    groupId: string;
+    artifactId: string;
+    version: string;
+    versionManaged: boolean;
+    scope: DependencyScope;
+    presence: CandidateFacts['presence'];
+    presentVersion?: string;
+    transitiveVia?: string;
+    lastReleased?: string;
+    monthsSinceRelease?: number;
+    versionCount?: number;
+    reason: string;
+    tradeoffs?: string;
+    confidence: Confidence;
+    snippet: string;
+}
+
+export type AdvisorResult =
+    | { kind: 'recommendations'; summary: string; recommendations: Recommendation[]; warnings: string[]; usage?: ChatUsage }
+    | { kind: 'clarification'; message: string; usage?: ChatUsage }
+    | { kind: 'no-candidates'; message: string; warnings: string[]; usage?: ChatUsage };
+
+export interface AdvisorDependencies {
+    provider: ChatProvider;
+    search: ArtifactSearch;
+    now?: () => number;
+    maxOutputTokens?: number;
+    retrieval?: Omit<RetrievalOptions, 'signal'>;
+}
+
+function escapeXml(value: string): string {
+    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export function createDependencySnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope): string {
+    return [
+        '<dependency>',
+        `    <groupId>${escapeXml(groupId)}</groupId>`,
+        `    <artifactId>${escapeXml(artifactId)}</artifactId>`,
+        ...(version === undefined ? [] : [`    <version>${escapeXml(version)}</version>`]),
+        ...(scope === 'compile' ? [] : [`    <scope>${scope}</scope>`]),
+        '</dependency>'
+    ].join('\n');
+}
+
+function addUsage(total: ChatUsage | undefined, usage: ChatUsage | undefined): ChatUsage | undefined {
+    if (usage === undefined) {
+        return total;
+    }
+
+    return {
+        ...(total?.inputTokens === undefined && usage.inputTokens === undefined ? {} : { inputTokens: (total?.inputTokens ?? 0) + (usage.inputTokens ?? 0) }),
+        ...(total?.outputTokens === undefined && usage.outputTokens === undefined ? {} : { outputTokens: (total?.outputTokens ?? 0) + (usage.outputTokens ?? 0) })
+    };
+}
+
+function withUsage<T extends object>(result: T, usage: ChatUsage | undefined): T & { usage?: ChatUsage } {
+    return usage === undefined ? result : { ...result, usage };
+}
+
+export async function recommendDependencies(
+    dependencies: AdvisorDependencies,
+    projectContext: MavenProjectContext,
+    question: string,
+    signal?: AbortSignal
+): Promise<AdvisorResult> {
+    const normalizedQuestion = normalizeQuestion(question);
+
+    if (normalizedQuestion === '') {
+        throw new AdvisorError('Describe what you need a dependency for.');
+    }
+
+    const now = dependencies.now ?? Date.now;
+    const maxOutputTokens = dependencies.maxOutputTokens ?? DEFAULT_ADVISOR_MAX_OUTPUT_TOKENS;
+    const projectSummary = formatProjectSummary(createProjectSummary(projectContext));
+    const signalOption = signal === undefined ? {} : { signal };
+    let usage: ChatUsage | undefined;
+
+    const planResult = await requestStructured(dependencies.provider, {
+        messages: createPlanMessages(projectSummary, normalizedQuestion),
+        jsonSchema: SEARCH_PLAN_SCHEMA,
+        validate: validateSearchPlan,
+        maxOutputTokens,
+        ...signalOption
+    });
+
+    usage = addUsage(usage, planResult.usage);
+
+    const plan = planResult.value;
+    const hasSearch = plan.searchTerms.length > 0 || plan.suggestedArtifacts.length > 0;
+
+    if (plan.clarification !== undefined || !hasSearch) {
+        return withUsage({
+            kind: 'clarification' as const,
+            message: plan.clarification ?? 'The request could not be turned into a search. Try describing what the dependency should do.'
+        }, usage);
+    }
+
+    const retrieval = await retrieveCandidates(dependencies.search, plan, { ...dependencies.retrieval, ...signalOption });
+
+    if (retrieval.totalSearches > 0 && retrieval.failedSearches === retrieval.totalSearches) {
+        throw new AdvisorError(`Maven Central could not be searched. ${retrieval.warnings[0] ?? ''}`.trim());
+    }
+
+    if (retrieval.candidates.length === 0) {
+        return withUsage({
+            kind: 'no-candidates' as const,
+            message: 'No suitable artifacts were found on Maven Central for this request. Try different words.',
+            warnings: retrieval.warnings
+        }, usage);
+    }
+
+    const facts = buildCandidateFacts(retrieval.candidates, projectContext, now());
+    const factsById = new Map(facts.map((entry) => [entry.id, entry]));
+
+    const rankingResult = await requestStructured(dependencies.provider, {
+        messages: createRankingMessages(projectSummary, normalizedQuestion, facts),
+        jsonSchema: RANKING_SCHEMA,
+        validate: createRankingValidator(new Set(factsById.keys())),
+        maxOutputTokens,
+        ...signalOption
+    });
+
+    usage = addUsage(usage, rankingResult.usage);
+
+    const warnings = [...retrieval.warnings];
+
+    if (projectContext.effectiveProject === undefined) {
+        warnings.push('The effective POM was not available, so versions managed by a parent POM or BOM may not have been detected.');
+    }
+
+    if (projectContext.dependencyTree === undefined) {
+        warnings.push('The dependency tree was not available, so dependencies that arrive transitively may not have been detected.');
+    }
+
+    const recommendations = rankingResult.value.picks.map((pick): Recommendation => {
+        const entry = factsById.get(pick.id) as CandidateFacts;
+
+        return {
+            groupId: entry.groupId,
+            artifactId: entry.artifactId,
+            version: entry.version,
+            versionManaged: entry.versionManaged,
+            scope: pick.scope,
+            presence: entry.presence,
+            ...(entry.presentVersion === undefined ? {} : { presentVersion: entry.presentVersion }),
+            ...(entry.transitiveVia === undefined ? {} : { transitiveVia: entry.transitiveVia }),
+            ...(entry.lastReleased === undefined ? {} : { lastReleased: entry.lastReleased }),
+            ...(entry.monthsSinceRelease === undefined ? {} : { monthsSinceRelease: entry.monthsSinceRelease }),
+            ...(entry.versionCount === undefined ? {} : { versionCount: entry.versionCount }),
+            reason: pick.reason,
+            ...(pick.tradeoffs === undefined ? {} : { tradeoffs: pick.tradeoffs }),
+            confidence: pick.confidence,
+            snippet: createDependencySnippet(entry.groupId, entry.artifactId, entry.versionManaged ? undefined : entry.version, pick.scope)
+        };
+    });
+
+    return withUsage({
+        kind: 'recommendations' as const,
+        summary: rankingResult.value.summary,
+        recommendations,
+        warnings
+    }, usage);
+}

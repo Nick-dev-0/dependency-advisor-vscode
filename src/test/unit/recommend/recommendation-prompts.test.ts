@@ -1,0 +1,83 @@
+import * as assert from 'node:assert/strict';
+import { suite, test } from 'mocha';
+import type { CandidateFacts } from '../../../recommend/candidate-facts';
+import { createPlanMessages, createRankingMessages, formatCandidate, MAX_QUESTION_LENGTH, normalizeQuestion } from '../../../recommend/recommendation-prompts';
+
+function facts(overrides: Partial<CandidateFacts> = {}): CandidateFacts {
+    return { id: 'c1', groupId: 'org.lib', artifactId: 'a', version: '1.2.0', versionManaged: false, presence: 'not-found', ...overrides };
+}
+
+suite('Question cleaning', () => {
+    test('puts the question on one line', () => {
+        assert.strictEqual(normalizeQuestion('  parse\n\nCSV \t files  '), 'parse CSV files');
+    });
+
+    test('removes control characters', () => {
+        assert.strictEqual(normalizeQuestion('csv\u0000\u001b[31m parser'), 'csv [31m parser');
+    });
+
+    test('limits the length', () => {
+        assert.strictEqual(normalizeQuestion('x'.repeat(5000)).length, MAX_QUESTION_LENGTH);
+    });
+
+    test('returns an empty string for a blank question', () => {
+        assert.strictEqual(normalizeQuestion(' \n\t '), '');
+    });
+});
+
+suite('Candidate description', () => {
+    test('describes a new candidate with its release facts', () => {
+        assert.strictEqual(
+            formatCandidate(facts({ lastReleased: '2024-08-02', monthsSinceRelease: 4, versionCount: 25 })),
+            'c1 org.lib:a, version 1.2.0, last released 2024-08-02 (4 months ago), 25 releases, not in the project'
+        );
+    });
+
+    test('says when the version is managed by the project', () => {
+        assert.ok(formatCandidate(facts({ versionManaged: true })).includes('version 1.2.0 (version managed by the project)'));
+    });
+
+    test('describes each kind of presence', () => {
+        assert.ok(formatCandidate(facts({ presence: 'direct', presentVersion: '1.0.0' })).endsWith('already a direct dependency at 1.0.0'));
+        assert.ok(formatCandidate(facts({ presence: 'direct' })).endsWith('already a direct dependency'));
+        assert.ok(formatCandidate(facts({ presence: 'transitive', transitiveVia: 'org.web:starter' })).endsWith('already present through org.web:starter'));
+        assert.ok(formatCandidate(facts({ presence: 'transitive' })).endsWith('already present as a transitive dependency'));
+        assert.ok(formatCandidate(facts({ presence: 'unknown' })).endsWith('project presence unknown'));
+    });
+
+    test('leaves out release facts that are not known', () => {
+        const text = formatCandidate(facts());
+
+        assert.ok(!text.includes('last released'));
+        assert.ok(!text.includes('releases'));
+    });
+});
+
+suite('Prompts', () => {
+    test('the plan prompt carries the project summary and the request', () => {
+        const messages = createPlanMessages('Project: org.example:demo\nJava target: 17 (release-configured)', 'parse csv files');
+
+        assert.strictEqual(messages[0].role, 'system');
+        assert.strictEqual(messages[1].role, 'user');
+        assert.ok(messages[1].content.includes('Java target: 17'));
+        assert.ok(messages[1].content.endsWith('Request\nparse csv files'));
+    });
+
+    test('the plan prompt tells the model that names are verified and versions must not be guessed', () => {
+        const instructions = createPlanMessages('s', 'q')[0].content;
+
+        assert.ok(instructions.includes('checked against Maven Central'));
+        assert.ok(instructions.includes('Never guess a version'));
+        assert.ok(instructions.includes('"clarification"'));
+    });
+
+    test('the ranking prompt lists every candidate and asks for a choice by id', () => {
+        const messages = createRankingMessages('summary text', 'parse csv', [facts({ id: 'c1' }), facts({ id: 'c2', artifactId: 'b' })]);
+
+        assert.ok(messages[0].content.includes('refer to them by their id'));
+        assert.ok(messages[1].content.includes('Candidates\nc1 org.lib:a'));
+        assert.ok(messages[1].content.includes('\nc2 org.lib:b'));
+        assert.ok(messages[1].content.includes('summary text'));
+        assert.ok(messages[1].content.includes('Request\nparse csv'));
+    });
+});
