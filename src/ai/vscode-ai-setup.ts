@@ -145,7 +145,7 @@ async function testAiConnection(dependencies: AiSetupDependencies): Promise<void
     }
 }
 
-export function registerAiSetupCommands(context: vscode.ExtensionContext): void {
+export function registerAiSetupCommands(context: vscode.ExtensionContext): AiSetupDependencies {
     const dependencies: AiSetupDependencies = {
         ui: createUi(),
         configuration: createConfigurationStore(),
@@ -174,4 +174,6 @@ export function registerAiSetupCommands(context: vscode.ExtensionContext): void 
             run(() => testAiConnection(dependencies), 'The connection test could not run.')
         )
     );
+
+    return dependencies;
 }

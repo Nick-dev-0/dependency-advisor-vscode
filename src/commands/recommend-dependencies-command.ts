@@ -1,0 +1,215 @@
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { createAiDisclosure } from '../ai/ai-consent';
+import { ProviderError, isProviderError } from '../ai/chat-provider';
+import { prepareChatProvider } from '../ai/chat-provider-factory';
+import type { AiSetupDependencies } from '../ai/ai-setup';
+import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
+import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
+import type { MavenProjectContext } from '../models/maven-project-context';
+import type { ArtifactSearch } from '../recommend/candidate-retrieval';
+import { raceWithAbort } from '../recommend/concurrency';
+import { recommendDependencies } from '../recommend/dependency-advisor';
+import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
+import { normalizeQuestion } from '../recommend/recommendation-prompts';
+import { createRecommendationQuickPickData, describeAdvisorError, formatResultForOutput } from './recommendation-display';
+
+const RECOMMENDATION_SEARCH_TIMEOUT_MS = 120_000;
+const MAX_CLARIFICATION_ROUNDS = 3;
+const TITLE = 'Dependency Advisor: Recommend Dependencies';
+
+export interface RecommendDependenciesOptions {
+    projectContextStore: MavenProjectContextStore;
+    ensureProjectContext: () => Promise<boolean>;
+    ai: AiSetupDependencies;
+    outputChannel: vscode.OutputChannel;
+}
+
+interface ProjectQuickPickItem extends vscode.QuickPickItem {
+    projectContext: MavenProjectContext;
+}
+
+interface RecommendationQuickPickItem extends vscode.QuickPickItem {
+    recommendation: Recommendation;
+}
+
+function createSearch(): ArtifactSearch {
+    const service = new MavenCentralArtifactService();
+
+    return {
+        searchArtifacts: (query, options) => service.searchArtifacts(query, { ...options, timeoutMs: RECOMMENDATION_SEARCH_TIMEOUT_MS }),
+        searchArtifactVersions: (groupId, artifactId, options) => service.searchArtifactVersions(groupId, artifactId, { ...options, timeoutMs: RECOMMENDATION_SEARCH_TIMEOUT_MS })
+    };
+}
+
+async function chooseProject(projectContextStore: MavenProjectContextStore): Promise<MavenProjectContext | undefined> {
+    const projectContexts = [...projectContextStore.getAll().entries()];
+
+    if (projectContexts.length === 0) {
+        void vscode.window.showInformationMessage('Dependency Advisor: No Maven project was found. Open a folder that contains a pom.xml and try again.');
+        return undefined;
+    }
+
+    if (projectContexts.length === 1) {
+        return projectContexts[0][1];
+    }
+
+    const items: ProjectQuickPickItem[] = projectContexts.map(([pomPath, projectContext]) => ({
+        label: projectContext.originalProject.artifactId,
+        description: vscode.workspace.asRelativePath(path.dirname(pomPath)),
+        projectContext
+    }));
+
+    return (await vscode.window.showQuickPick(items, { title: TITLE, placeHolder: 'Choose the Maven project', ignoreFocusOut: true }))?.projectContext;
+}
+
+async function ensureConsent(ai: AiSetupDependencies, host: string, isLocal: boolean, apiKeyRequired: boolean): Promise<boolean> {
+    if (ai.consent.has(host)) {
+        return true;
+    }
+
+    const accepted = await ai.ui.confirmDisclosure(createAiDisclosure({ host, isLocal, apiKeyRequired }));
+
+    if (accepted) {
+        await ai.consent.grant(host);
+    }
+
+    return accepted;
+}
+
+async function askQuestion(prompt: string, initialValue?: string): Promise<string | undefined> {
+    return await vscode.window.showInputBox({
+        title: TITLE,
+        prompt,
+        placeHolder: 'For example: parse CSV files, or retry failed HTTP calls',
+        value: initialValue,
+        ignoreFocusOut: true,
+        validateInput: (value) => normalizeQuestion(value) === '' ? 'Describe what you need a dependency for.' : undefined
+    });
+}
+
+async function showRecommendations(result: Extract<AdvisorResult, { kind: 'recommendations' }>): Promise<void> {
+    if (result.recommendations.length === 0) {
+        void vscode.window.showInformationMessage(`Dependency Advisor: ${result.summary === '' ? 'None of the artifacts found fit this request.' : result.summary}`);
+        return;
+    }
+
+    const items: RecommendationQuickPickItem[] = result.recommendations.map((recommendation) => ({
+        ...createRecommendationQuickPickData(recommendation),
+        recommendation
+    }));
+
+    const selected = await vscode.window.showQuickPick(items, {
+        title: TITLE,
+        placeHolder: 'Select a recommendation to copy its Maven dependency',
+        matchOnDescription: true,
+        matchOnDetail: true,
+        ignoreFocusOut: true
+    });
+
+    if (selected !== undefined) {
+        await vscode.env.clipboard.writeText(selected.recommendation.snippet);
+        void vscode.window.showInformationMessage(`Dependency Advisor: The Maven dependency for ${selected.recommendation.artifactId} was copied to the clipboard.`);
+    }
+}
+
+async function runRecommendation(options: RecommendDependenciesOptions): Promise<void> {
+    const { ai, outputChannel } = options;
+    const prepared = await prepareChatProvider(ai.configuration.read(), ai.keys);
+
+    if (!prepared.ok) {
+        const choice = await vscode.window.showWarningMessage(`Dependency Advisor: ${prepared.problems.join(' ')}`, 'Set Up AI Provider');
+
+        if (choice === 'Set Up AI Provider') {
+            await vscode.commands.executeCommand('dependency-advisor.setUpAiProvider');
+        }
+
+        return;
+    }
+
+    const { provider, connection } = prepared.prepared;
+
+    if (!await ensureConsent(ai, connection.host, connection.isLocal, connection.provider.requiresApiKey)) {
+        return;
+    }
+
+    if (!await options.ensureProjectContext()) {
+        return;
+    }
+
+    const projectContext = await chooseProject(options.projectContextStore);
+
+    if (projectContext === undefined) {
+        return;
+    }
+
+    const search = createSearch();
+    let question = await askQuestion('What do you need a dependency for?');
+
+    for (let round = 0; question !== undefined && round <= MAX_CLARIFICATION_ROUNDS; round++) {
+        const currentQuestion: string = question;
+
+        const result = await vscode.window.withProgress(
+            { location: vscode.ProgressLocation.Notification, title: 'Dependency Advisor: Finding dependencies. This can take a minute.', cancellable: true },
+            async (_progress, token): Promise<AdvisorResult | undefined> => {
+                const controller = new AbortController();
+                const subscription = token.onCancellationRequested(() => controller.abort());
+
+                try {
+                    return await raceWithAbort(
+                        recommendDependencies({ provider, search }, projectContext, currentQuestion, controller.signal),
+                        controller.signal,
+                        () => new ProviderError('cancelled', 'The request was cancelled.')
+                    );
+                } catch (error) {
+                    if (isProviderError(error) && error.kind === 'cancelled') {
+                        return undefined;
+                    }
+
+                    outputChannel.appendLine(`Recommend Dependencies failed. ${describeAdvisorError(error)}`);
+                    void vscode.window.showErrorMessage(`Dependency Advisor: ${describeAdvisorError(error)}`);
+
+                    return undefined;
+                } finally {
+                    subscription.dispose();
+                }
+            }
+        );
+
+        if (result === undefined) {
+            return;
+        }
+
+        outputChannel.appendLine('');
+        formatResultForOutput(normalizeQuestion(currentQuestion), result).forEach((line) => outputChannel.appendLine(line));
+
+        if (result.kind === 'clarification') {
+            question = await askQuestion(result.message, currentQuestion);
+            continue;
+        }
+
+        if (result.kind === 'no-candidates') {
+            void vscode.window.showInformationMessage(`Dependency Advisor: ${result.message}`);
+            return;
+        }
+
+        if (result.warnings.length > 0) {
+            void vscode.window.showWarningMessage(`Dependency Advisor: ${result.warnings[0]}`);
+        }
+
+        await showRecommendations(result);
+        return;
+    }
+}
+
+export function registerRecommendDependenciesCommand(context: vscode.ExtensionContext, options: RecommendDependenciesOptions): void {
+    context.subscriptions.push(
+        vscode.commands.registerCommand('dependency-advisor.recommendDependencies', async () => {
+            try {
+                await runRecommendation(options);
+            } catch (error) {
+                void vscode.window.showErrorMessage(`Dependency Advisor: ${describeAdvisorError(error)}`);
+            }
+        })
+    );
+}

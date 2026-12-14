@@ -40,6 +40,10 @@
             {
                 "command": "dependency-advisor.testAiConnection",
                 "title": "Dependency Advisor: Test AI Connection"
+            },
+            {
+                "command": "dependency-advisor.recommendDependencies",
+                "title": "Dependency Advisor: Recommend Dependencies"
             }
         ],
         "configuration": {
