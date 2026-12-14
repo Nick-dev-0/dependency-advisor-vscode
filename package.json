@@ -36,6 +36,10 @@
             {
                 "command": "dependency-advisor.removeAiApiKey",
                 "title": "Dependency Advisor: Remove AI API Key"
+            },
+            {
+                "command": "dependency-advisor.testAiConnection",
+                "title": "Dependency Advisor: Test AI Connection"
             }
         ],
         "configuration": {

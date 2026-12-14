@@ -39,6 +39,7 @@ export type ProviderErrorKind =
     | 'authentication'
     | 'rate-limit'
     | 'network'
+    | 'server'
     | 'invalid-request'
     | 'invalid-response'
     | 'cancelled'
