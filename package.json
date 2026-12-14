@@ -44,6 +44,10 @@
             {
                 "command": "dependency-advisor.recommendDependencies",
                 "title": "Dependency Advisor: Recommend Dependencies"
+            },
+            {
+                "command": "dependency-advisor.openAiSettings",
+                "title": "Dependency Advisor: Open AI Settings"
             }
         ],
         "configuration": {
@@ -79,6 +83,14 @@
                     "default": "",
                     "scope": "application",
                     "markdownDescription": "Address of an OpenAI-compatible server, for example `http://localhost:11434/v1`. Only used with the OpenAI-compatible provider. This setting is only read from your user settings, so a project cannot redirect your requests."
+                },
+                "dependencyAdvisor.ai.maxDependenciesInSummary": {
+                    "type": "integer",
+                    "default": 80,
+                    "minimum": 0,
+                    "maximum": 500,
+                    "scope": "application",
+                    "markdownDescription": "The most direct dependencies of your project that are shared with the AI model when you ask for recommendations. Dependencies are listed with their version and scope. A larger number gives the model more context but uses more tokens, and the number is sent with every request. Transitive dependencies are only counted, so they do not add to the cost. This setting is only read from your user settings."
                 }
             }
         }

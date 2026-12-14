@@ -6,6 +6,7 @@ import { buildCandidateFacts } from './candidate-facts';
 import type { CandidateFacts } from './candidate-facts';
 import { retrieveCandidates } from './candidate-retrieval';
 import type { ArtifactSearch, RetrievalOptions } from './candidate-retrieval';
+import { createCandidateNames, replaceCandidateIds } from './model-text';
 import { createPlanMessages, createRankingMessages, normalizeQuestion } from './recommendation-prompts';
 import { createRankingValidator, RANKING_SCHEMA, SEARCH_PLAN_SCHEMA, validateSearchPlan } from './recommendation-schemas';
 import type { Confidence, DependencyScope } from './recommendation-schemas';
@@ -37,16 +38,32 @@ export interface Recommendation {
     snippet: string;
 }
 
+export interface ConsideredArtifact {
+    groupId: string;
+    artifactId: string;
+    version: string;
+    recommended: boolean;
+}
+
 export type AdvisorResult =
-    | { kind: 'recommendations'; summary: string; recommendations: Recommendation[]; warnings: string[]; usage?: ChatUsage }
+    | {
+        kind: 'recommendations';
+        summary: string;
+        recommendations: Recommendation[];
+        considered: ConsideredArtifact[];
+        unverifiedSuggestions: string[];
+        warnings: string[];
+        usage?: ChatUsage;
+    }
     | { kind: 'clarification'; message: string; usage?: ChatUsage }
-    | { kind: 'no-candidates'; message: string; warnings: string[]; usage?: ChatUsage };
+    | { kind: 'no-candidates'; message: string; unverifiedSuggestions: string[]; warnings: string[]; usage?: ChatUsage };
 
 export interface AdvisorDependencies {
     provider: ChatProvider;
     search: ArtifactSearch;
     now?: () => number;
     maxOutputTokens?: number;
+    maxSummaryDependencies?: number;
     retrieval?: Omit<RetrievalOptions, 'signal'>;
 }
 
@@ -94,7 +111,10 @@ export async function recommendDependencies(
 
     const now = dependencies.now ?? Date.now;
     const maxOutputTokens = dependencies.maxOutputTokens ?? DEFAULT_ADVISOR_MAX_OUTPUT_TOKENS;
-    const projectSummary = formatProjectSummary(createProjectSummary(projectContext));
+    const projectSummary = formatProjectSummary(createProjectSummary(
+        projectContext,
+        dependencies.maxSummaryDependencies === undefined ? {} : { maxDependencies: dependencies.maxSummaryDependencies }
+    ));
     const signalOption = signal === undefined ? {} : { signal };
     let usage: ChatUsage | undefined;
 
@@ -128,12 +148,15 @@ export async function recommendDependencies(
         return withUsage({
             kind: 'no-candidates' as const,
             message: 'No suitable artifacts were found on Maven Central for this request. Try different words.',
+            unverifiedSuggestions: retrieval.unverifiedSuggestions,
             warnings: retrieval.warnings
         }, usage);
     }
 
     const facts = buildCandidateFacts(retrieval.candidates, projectContext, now());
     const factsById = new Map(facts.map((entry) => [entry.id, entry]));
+    const candidateNames = createCandidateNames(facts);
+    const withNames = (text: string): string => replaceCandidateIds(text, candidateNames);
 
     const rankingResult = await requestStructured(dependencies.provider, {
         messages: createRankingMessages(projectSummary, normalizedQuestion, facts),
@@ -155,6 +178,7 @@ export async function recommendDependencies(
         warnings.push('The dependency tree was not available, so dependencies that arrive transitively may not have been detected.');
     }
 
+    const pickedIds = new Set(rankingResult.value.picks.map((pick) => pick.id));
     const recommendations = rankingResult.value.picks.map((pick): Recommendation => {
         const entry = factsById.get(pick.id) as CandidateFacts;
 
@@ -170,8 +194,8 @@ export async function recommendDependencies(
             ...(entry.lastReleased === undefined ? {} : { lastReleased: entry.lastReleased }),
             ...(entry.monthsSinceRelease === undefined ? {} : { monthsSinceRelease: entry.monthsSinceRelease }),
             ...(entry.versionCount === undefined ? {} : { versionCount: entry.versionCount }),
-            reason: pick.reason,
-            ...(pick.tradeoffs === undefined ? {} : { tradeoffs: pick.tradeoffs }),
+            reason: withNames(pick.reason),
+            ...(pick.tradeoffs === undefined ? {} : { tradeoffs: withNames(pick.tradeoffs) }),
             confidence: pick.confidence,
             snippet: createDependencySnippet(entry.groupId, entry.artifactId, entry.versionManaged ? undefined : entry.version, pick.scope)
         };
@@ -179,8 +203,15 @@ export async function recommendDependencies(
 
     return withUsage({
         kind: 'recommendations' as const,
-        summary: rankingResult.value.summary,
+        summary: withNames(rankingResult.value.summary),
         recommendations,
+        considered: facts.map((entry): ConsideredArtifact => ({
+            groupId: entry.groupId,
+            artifactId: entry.artifactId,
+            version: entry.version,
+            recommended: pickedIds.has(entry.id)
+        })),
+        unverifiedSuggestions: retrieval.unverifiedSuggestions,
         warnings
     }, usage);
 }

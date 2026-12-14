@@ -301,4 +301,87 @@ suite('Dependency snippet', () => {
         assert.ok(createDependencySnippet('a&b', 'c<d>', '1', 'runtime').includes('<groupId>a&amp;b</groupId>'));
         assert.ok(createDependencySnippet('a&b', 'c<d>', '1', 'runtime').includes('<artifactId>c&lt;d&gt;</artifactId>'));
     });
+
+    test('replaces internal candidate ids in the text the model wrote', async () => {
+        const provider = new FakeChatProvider([
+            plan(),
+            ranking(
+                [pickOf('c1', { reason: 'Lighter than c2.', tradeoffs: 'Its release is older than c2\'s.' })],
+                'Pick c1 for plain parsing, or c2 for bean mapping.'
+            )
+        ]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.strictEqual(result.summary, 'Pick commons-csv for plain parsing, or opencsv for bean mapping.');
+        assert.strictEqual(result.recommendations[0].reason, 'Lighter than opencsv.');
+        assert.strictEqual(result.recommendations[0].tradeoffs, 'Its release is older than opencsv\'s.');
+    });
+
+    test('lists every artifact that was considered and marks the ones recommended', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c2')])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.deepStrictEqual(result.considered, [
+            { groupId: 'org.apache.commons', artifactId: 'commons-csv', version: '1.12.0', recommended: false },
+            { groupId: 'com.opencsv', artifactId: 'opencsv', version: '5.9', recommended: true }
+        ]);
+    });
+
+    test('reports suggestions from the model that Maven Central does not have', async () => {
+        const provider = new FakeChatProvider([
+            plan({ suggestedArtifacts: [{ groupId: 'org.apache.commons', artifactId: 'commons-csv' }, { groupId: 'org.made.up', artifactId: 'csv' }] }),
+            ranking([pickOf('c1')])
+        ]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.deepStrictEqual(result.unverifiedSuggestions, ['org.made.up:csv']);
+    });
+
+    test('reports unverified suggestions when nothing was found', async () => {
+        const provider = new FakeChatProvider([plan()]);
+
+        const result = await recommendDependencies({ provider, search: new FakeArtifactSearch(), now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'no-candidates');
+        assert.deepStrictEqual(result.unverifiedSuggestions, ['org.apache.commons:commons-csv']);
+    });
+
+    test('lists only as many dependencies as the summary limit allows', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+        const project: MavenProject = {
+            ...createProject(),
+            dependencies: Array.from({ length: 5 }, (_value, index) => ({ groupId: 'org.dep', artifactId: `lib${index}`, version: '1.0.0' }))
+        };
+        const context = createMavenProjectContext(project, project, tree());
+
+        await recommendDependencies({ provider, search: createSearch(), now: () => NOW, maxSummaryDependencies: 2 }, context, 'parse csv');
+
+        const planPrompt = provider.requests[0].messages[1].content;
+
+        assert.ok(planPrompt.includes('Direct dependencies (5)'));
+        assert.ok(planPrompt.includes('org.dep:lib1'));
+        assert.ok(!planPrompt.includes('org.dep:lib2'));
+        assert.ok(planPrompt.includes('and 3 more not shown'));
+    });
+
+    test('lists up to eighty dependencies when no limit is given', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+        const project: MavenProject = {
+            ...createProject(),
+            dependencies: Array.from({ length: 85 }, (_value, index) => ({ groupId: 'org.dep', artifactId: `lib${index}`, version: '1.0.0' }))
+        };
+
+        await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, createMavenProjectContext(project, project, tree()), 'parse csv');
+
+        const planPrompt = provider.requests[0].messages[1].content;
+
+        assert.ok(planPrompt.includes('org.dep:lib79'));
+        assert.ok(!planPrompt.includes('org.dep:lib80'));
+    });
 });

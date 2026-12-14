@@ -11,6 +11,7 @@ export const DEFAULT_SEARCH_CONCURRENCY = 3;
 const MAX_SEARCH_TERM_LENGTH = 60;
 const VERSION_LOOKUP_ROWS = 100;
 const COORDINATE_PART = /^[A-Za-z0-9_.-]{1,100}$/;
+const VERSION_TEXT = /^[A-Za-z0-9_.+~-]{1,100}$/;
 
 export interface ArtifactSearch {
     searchArtifacts(query: string, options?: { rows?: number; start?: number }): Promise<MavenCentralArtifactSearchResult>;
@@ -59,6 +60,10 @@ export function sanitizeSearchTerm(term: string): string | undefined {
 
 export function isValidCoordinatePart(value: string): boolean {
     return COORDINATE_PART.test(value);
+}
+
+export function isValidVersionText(value: string): boolean {
+    return VERSION_TEXT.test(value);
 }
 
 function describeFailure(error: unknown): string {
@@ -149,7 +154,20 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
         }
     }
 
-    const usable = [...found.values()]
+    // Names and versions go into a prompt, so anything that could not be a real Maven name is dropped
+    // before it gets there. Maven Central already limits these characters, so this is a second line of defence.
+    const wellFormed = [...found.values()].filter((artifact) =>
+        isValidCoordinatePart(artifact.groupId)
+        && isValidCoordinatePart(artifact.artifactId)
+        && (artifact.latestVersion === undefined || isValidVersionText(artifact.latestVersion))
+    );
+    const malformedCount = found.size - wellFormed.length;
+
+    if (malformedCount > 0) {
+        warnings.push(`${malformedCount} search ${malformedCount === 1 ? 'result was' : 'results were'} skipped because ${malformedCount === 1 ? 'its name or version was' : 'their names or versions were'} not valid.`);
+    }
+
+    const usable = wellFormed
         .filter((artifact) => artifact.latestVersion !== undefined && artifact.packaging !== 'pom')
         .slice(0, maxCandidates);
 
@@ -173,6 +191,11 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
 
             if (version === undefined) {
                 warnings.push(`${artifact.groupId}:${artifact.artifactId} was left out because it has no stable release.`);
+                return undefined;
+            }
+
+            if (!isValidVersionText(version)) {
+                warnings.push(`${artifact.groupId}:${artifact.artifactId} was left out because its newest stable version is not valid.`);
                 return undefined;
             }
         }

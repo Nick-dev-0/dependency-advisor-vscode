@@ -4,6 +4,7 @@ import { createAiDisclosure } from '../ai/ai-consent';
 import { ProviderError, isProviderError } from '../ai/chat-provider';
 import { prepareChatProvider } from '../ai/chat-provider-factory';
 import type { AiSetupDependencies } from '../ai/ai-setup';
+import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
 import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
 import type { MavenProjectContext } from '../models/maven-project-context';
@@ -12,11 +13,17 @@ import { raceWithAbort } from '../recommend/concurrency';
 import { recommendDependencies } from '../recommend/dependency-advisor';
 import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
-import { createRecommendationQuickPickData, describeAdvisorError, formatResultForOutput } from './recommendation-display';
+import { describeSummarySize, resolveSummaryLimit } from '../recommend/summary-limit';
+import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, formatResultForOutput } from './recommendation-display';
 
 const RECOMMENDATION_SEARCH_TIMEOUT_MS = 120_000;
 const MAX_CLARIFICATION_ROUNDS = 3;
 const TITLE = 'Dependency Advisor: Recommend Dependencies';
+const AI_SETTINGS_PREFIX = 'dependencyAdvisor.ai';
+
+function readSummaryLimit(): number {
+    return resolveSummaryLimit(vscode.workspace.getConfiguration(AI_SETTINGS_PREFIX).get<unknown>('maxDependenciesInSummary'));
+}
 
 export interface RecommendDependenciesOptions {
     projectContextStore: MavenProjectContextStore;
@@ -101,7 +108,7 @@ async function showRecommendations(result: Extract<AdvisorResult, { kind: 'recom
 
     const selected = await vscode.window.showQuickPick(items, {
         title: TITLE,
-        placeHolder: 'Select a recommendation to copy its Maven dependency',
+        placeHolder: `Select a recommendation to copy its Maven dependency. ${describeConsidered(result.considered)}`,
         matchOnDescription: true,
         matchOnDetail: true,
         ignoreFocusOut: true
@@ -144,7 +151,10 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
     }
 
     const search = createSearch();
-    let question = await askQuestion('What do you need a dependency for?');
+    const summaryLimit = readSummaryLimit();
+    const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
+    const summarySize = describeSummarySize(summary, formatProjectSummary(summary));
+    let question = await askQuestion(`What do you need a dependency for? ${summarySize}`);
 
     for (let round = 0; question !== undefined && round <= MAX_CLARIFICATION_ROUNDS; round++) {
         const currentQuestion: string = question;
@@ -157,7 +167,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
                 try {
                     return await raceWithAbort(
-                        recommendDependencies({ provider, search }, projectContext, currentQuestion, controller.signal),
+                        recommendDependencies({ provider, search, maxSummaryDependencies: summaryLimit }, projectContext, currentQuestion, controller.signal),
                         controller.signal,
                         () => new ProviderError('cancelled', 'The request was cancelled.')
                     );
@@ -181,7 +191,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
         }
 
         outputChannel.appendLine('');
-        formatResultForOutput(normalizeQuestion(currentQuestion), result).forEach((line) => outputChannel.appendLine(line));
+        formatResultForOutput(normalizeQuestion(currentQuestion), result, summarySize).forEach((line) => outputChannel.appendLine(line));
 
         if (result.kind === 'clarification') {
             question = await askQuestion(result.message, currentQuestion);
@@ -204,6 +214,9 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
 export function registerRecommendDependenciesCommand(context: vscode.ExtensionContext, options: RecommendDependenciesOptions): void {
     context.subscriptions.push(
+        vscode.commands.registerCommand('dependency-advisor.openAiSettings', async () => {
+            await vscode.commands.executeCommand('workbench.action.openSettings', AI_SETTINGS_PREFIX);
+        }),
         vscode.commands.registerCommand('dependency-advisor.recommendDependencies', async () => {
             try {
                 await runRecommendation(options);
