@@ -5,6 +5,7 @@ import { inspectMavenWorkspace } from './maven/maven-project-inspector';
 import { MavenProjectContextStore } from './maven/maven-project-context-store';
 import { clearJarIndexCache } from './maven/jar-index-cache';
 import { registerAiSetupCommands } from './ai/vscode-ai-setup';
+import { registerRecommendDependenciesCommand } from './commands/recommend-dependencies-command';
 
 function isPomUri(uri: vscode.Uri): boolean {
     return uri.scheme === 'file'
@@ -124,7 +125,14 @@ export function activate(context: vscode.ExtensionContext): void {
 
     context.subscriptions.push(inspectProjectCommand, clearJarCacheCommand);
 
-    registerAiSetupCommands(context);
+    const aiDependencies = registerAiSetupCommands(context);
+
+    registerRecommendDependenciesCommand(context, {
+        projectContextStore,
+        ensureProjectContext: () => runProjectInspection(false, false),
+        ai: aiDependencies,
+        outputChannel
+    });
 
     const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {
         if (hasTriggeredAutomaticInspection || !isPomEditor(editor)) {
