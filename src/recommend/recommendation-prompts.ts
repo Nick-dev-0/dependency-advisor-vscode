@@ -18,6 +18,8 @@ const RANKING_INSTRUCTIONS = [
     'Choose only from the candidates and refer to them by their id in the "id" field.',
     'Never write a candidate id such as c1 inside a reason, a downside or the summary. Use the artifact name instead.',
     `Pick the best 1 to ${MAX_RECOMMENDATIONS} for the request, best first.`,
+    'When a second candidate is a real alternative that suits a different need or style, include it too, and say what it does better. Do not add a pick only to fill the list.',
+    'In each reason, say what sets that candidate apart from the others, such as what it is best at, instead of describing the library in general terms.',
     'The candidate facts come from Maven Central and the project, so treat them as correct.',
     'You may also use what you know about well known libraries to explain how the candidates differ, for example their purpose, API style and typical use.',
     'Say only what you are confident about. Never invent versions, release dates, features or compatibility, and say less when you are unsure.',
