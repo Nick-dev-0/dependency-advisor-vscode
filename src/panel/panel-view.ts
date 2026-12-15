@@ -1,6 +1,6 @@
 import type { AiSettings } from '../ai/ai-connection';
 import { resolveAiConnection } from '../ai/ai-connection';
-import { describePresence, describeRelease, formatUsage } from '../commands/recommendation-display';
+import { describePresence, describeRelease, describeSearch, describeTimings, formatUsage } from '../commands/recommendation-display';
 import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
 import type { AiStatusView, PanelResultView, ResultCardView } from './panel-protocol';
 import { MAX_PANEL_CARDS } from './panel-protocol';
@@ -47,13 +47,13 @@ export function createAiStatusView(input: AiStatusInput): AiStatusView {
 
 function createCard(recommendation: Recommendation, index: number): ResultCardView {
     const release = describeRelease(recommendation);
-    const versionKind = recommendation.versionManaged ? 'version managed by the project' : 'latest stable release';
+    const versionKind = recommendation.versionManaged ? 'managed by the project' : 'latest stable release';
 
     return {
         index,
         title: `${recommendation.groupId}:${recommendation.artifactId}`,
         confidence: `${recommendation.confidence} confidence`,
-        versionLine: `${recommendation.version}, ${versionKind}`,
+        versionLine: `${recommendation.version} ${versionKind}`,
         facts: [describePresence(recommendation), ...(release === undefined ? [] : [release]), `Scope ${recommendation.scope}`],
         reason: recommendation.reason,
         ...(recommendation.tradeoffs === undefined ? {} : { tradeoffs: recommendation.tradeoffs }),
@@ -61,13 +61,21 @@ function createCard(recommendation: Recommendation, index: number): ResultCardVi
     };
 }
 
+function searchedLines(searched: Parameters<typeof describeSearch>[0]): { searched?: string[] } {
+    const lines = describeSearch(searched);
+
+    return lines.length === 0 ? {} : { searched: lines };
+}
+
 function notFoundLine(unverifiedSuggestions: readonly string[]): { notFound?: string } {
     return unverifiedSuggestions.length === 0 ? {} : { notFound: unverifiedSuggestions.join(', ') };
 }
 
 export function createResultView(result: AdvisorResult, projectNote?: string): PanelResultView {
+    const timing = describeTimings(result.timings);
     const common = {
         ...(projectNote === undefined ? {} : { projectNote }),
+        ...(timing === undefined ? {} : { timing }),
         ...(formatUsage(result.usage) === undefined ? {} : { usage: formatUsage(result.usage) as string })
     };
 
@@ -76,7 +84,7 @@ export function createResultView(result: AdvisorResult, projectNote?: string): P
     }
 
     if (result.kind === 'no-candidates') {
-        return { kind: 'no-candidates', message: result.message, ...notFoundLine(result.unverifiedSuggestions), warnings: result.warnings, ...common };
+        return { kind: 'no-candidates', message: result.message, ...notFoundLine(result.unverifiedSuggestions), ...searchedLines(result.searched), warnings: result.warnings, ...common };
     }
 
     const notRecommended = result.considered
@@ -90,6 +98,7 @@ export function createResultView(result: AdvisorResult, projectNote?: string): P
         considered: `Considered ${result.considered.length} ${result.considered.length === 1 ? 'artifact' : 'artifacts'} from Maven Central.`,
         ...(notRecommended.length === 0 ? {} : { notRecommended: notRecommended.join(', ') }),
         ...notFoundLine(result.unverifiedSuggestions),
+        ...searchedLines(result.searched),
         warnings: result.warnings,
         ...common
     };

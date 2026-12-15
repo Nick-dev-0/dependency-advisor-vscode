@@ -116,12 +116,20 @@
             lines.push('Not found on Maven Central. ' + result.notFound);
         }
 
+        for (const line of result.searched || []) {
+            lines.push(line);
+        }
+
         for (const warning of result.warnings || []) {
             lines.push('Warning. ' + warning);
         }
 
         if (result.projectNote) {
             lines.push(result.projectNote);
+        }
+
+        if (result.timing) {
+            lines.push(result.timing);
         }
 
         if (result.usage) {

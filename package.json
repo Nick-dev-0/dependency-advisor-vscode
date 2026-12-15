@@ -59,7 +59,7 @@
                 {
                     "id": "dependencyAdvisor",
                     "title": "Dependency Advisor",
-                    "icon": "media/icon.svg"
+                    "icon": "media/dependency-advisor-icon.svg"
                 }
             ]
         },

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="24"
+     height="24"
+     viewBox="0 0 24 24"
+     fill="none"
+     stroke="#d7dae0"
+     stroke-width="1.6"
+     stroke-linecap="round"
+     stroke-linejoin="round">
+  <!-- Dependency connections -->
+  <path d="M5.1 6.2 11.9 3.1 18.9 6.2"/>
+  <path d="M5.1 6.2v2.1M18.9 6.2v2.1"/>
+  <circle cx="5.1" cy="6.2" r="1.35" fill="#d7dae0" stroke="none"/>
+  <circle cx="11.9" cy="3.1" r="1.35" fill="#d7dae0" stroke="none"/>
+  <circle cx="18.9" cy="6.2" r="1.35" fill="#d7dae0" stroke="none"/>
+
+  <!-- Open package / dependency box -->
+  <path d="M5.4 9.1 11.9 6.1 16.8 8.4"/>
+  <path d="M5.4 9.1v7.1l6.5 3.1 2.0-1.0"/>
+  <path d="M11.9 12.2v7.1"/>
+  <path d="M5.4 9.1 11.9 12.2 16.8 9.9"/>
+
+  <!-- Verification magnifier -->
+  <circle cx="16.7" cy="14.9" r="3.45" fill="none"/>
+  <path d="m19.15 17.35 2.45 2.45" stroke-width="1.9"/>
+  <path d="m15.1 14.9 1.15 1.15 2.0-2.15" stroke-width="1.45"/>
+</svg>

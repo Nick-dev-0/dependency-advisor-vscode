@@ -169,9 +169,12 @@ suite('Dependency advisor', () => {
         const provider = new FakeChatProvider([{ content: plan({ searchTerms: [], suggestedArtifacts: [], clarification: 'What kind of files?' }), usage: { inputTokens: 90, outputTokens: 10 } }]);
         const search = createSearch();
 
-        const result = await recommendDependencies({ provider, search, now: () => NOW }, fullContext(), 'something with files');
+        const clock = [0, 40];
+        let reads = 0;
 
-        assert.deepStrictEqual(result, { kind: 'clarification', message: 'What kind of files?', usage: { inputTokens: 90, outputTokens: 10 } });
+        const result = await recommendDependencies({ provider, search, now: () => NOW, timer: () => clock[reads++] }, fullContext(), 'something with files');
+
+        assert.deepStrictEqual(result, { kind: 'clarification', message: 'What kind of files?', timings: { planMs: 40, totalMs: 40 }, usage: { inputTokens: 90, outputTokens: 10 } });
         assert.deepStrictEqual(search.queries, []);
         assert.strictEqual(provider.requests.length, 1);
     });
@@ -383,5 +386,56 @@ suite('Dependency snippet', () => {
 
         assert.ok(planPrompt.includes('org.dep:lib79'));
         assert.ok(!planPrompt.includes('org.dep:lib80'));
+    });
+
+    test('reports what was searched for', async () => {
+        const provider = new FakeChatProvider([plan({ searchTerms: ['csv parser', 'bean mapping'] }), ranking([pickOf('c1')])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.deepStrictEqual(result.searched, { terms: ['csv parser', 'bean mapping'], suggested: ['org.apache.commons:commons-csv'] });
+    });
+
+    test('reports what was searched for when nothing was found', async () => {
+        const provider = new FakeChatProvider([plan()]);
+
+        const result = await recommendDependencies({ provider, search: new FakeArtifactSearch(), now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'no-candidates');
+        assert.deepStrictEqual(result.searched, { terms: ['csv parser'], suggested: ['org.apache.commons:commons-csv'] });
+    });
+
+    test('times the planning, the Maven Central search and the ranking', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+        const clock = [1000, 3100, 6500, 10600];
+        let reads = 0;
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW, timer: () => clock[reads++] }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.deepStrictEqual(result.timings, { planMs: 2100, searchMs: 3400, rankMs: 4100, totalMs: 9600 });
+    });
+
+    test('times the planning alone when the model asks a question', async () => {
+        const provider = new FakeChatProvider([plan({ searchTerms: [], suggestedArtifacts: [], clarification: 'What kind of files?' })]);
+        const clock = [10, 1510];
+        let reads = 0;
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW, timer: () => clock[reads++] }, fullContext(), 'files');
+
+        assert.ok(result.kind === 'clarification');
+        assert.deepStrictEqual(result.timings, { planMs: 1500, totalMs: 1500 });
+    });
+
+    test('times an empty search', async () => {
+        const provider = new FakeChatProvider([plan()]);
+        const clock = [0, 1000, 1700];
+        let reads = 0;
+
+        const result = await recommendDependencies({ provider, search: new FakeArtifactSearch(), now: () => NOW, timer: () => clock[reads++] }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'no-candidates');
+        assert.deepStrictEqual(result.timings, { planMs: 1000, searchMs: 700, totalMs: 1700 });
     });
 });
