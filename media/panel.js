@@ -1,0 +1,195 @@
+(function () {
+    'use strict';
+
+    const vscode = acquireVsCodeApi();
+    const byId = (id) => document.getElementById(id);
+
+    const elements = {
+        headline: byId('status-headline'),
+        details: byId('status-details'),
+        setUp: byId('set-up'),
+        testConnection: byId('test-connection'),
+        removeKey: byId('remove-key'),
+        openSettings: byId('open-settings'),
+        question: byId('question'),
+        ask: byId('ask-button'),
+        cancel: byId('cancel-button'),
+        busyText: byId('busy-text'),
+        message: byId('message'),
+        results: byId('results')
+    };
+
+    let ready = false;
+    let busy = false;
+
+    // Everything that comes from the extension is shown as plain text. Nothing is ever
+    // written as HTML, so text from the model or from Maven Central cannot add markup.
+    function create(tag, className, text) {
+        const node = document.createElement(tag);
+
+        if (className) {
+            node.className = className;
+        }
+
+        if (text !== undefined) {
+            node.textContent = text;
+        }
+
+        return node;
+    }
+
+    function updateControls() {
+        elements.ask.disabled = !ready || busy;
+        elements.ask.hidden = busy;
+        elements.cancel.hidden = !busy;
+        elements.busyText.hidden = !busy;
+        elements.question.readOnly = busy;
+        elements.setUp.disabled = busy;
+        elements.openSettings.disabled = busy;
+    }
+
+    function showMessage(text, isProblem) {
+        elements.message.textContent = text;
+        elements.message.className = isProblem ? 'message problem' : 'message';
+        elements.message.hidden = false;
+    }
+
+    function clearMessage() {
+        elements.message.textContent = '';
+        elements.message.hidden = true;
+    }
+
+    function renderState(status, isBusy) {
+        ready = status.ready;
+        busy = isBusy;
+
+        elements.headline.textContent = status.headline;
+        elements.details.replaceChildren(...status.details.map((line) => create('li', undefined, line)));
+        elements.setUp.textContent = status.setUpLabel;
+        elements.testConnection.disabled = !status.canTest || isBusy;
+        elements.removeKey.disabled = !status.canRemoveKey || isBusy;
+        updateControls();
+    }
+
+    function renderCard(card) {
+        const node = create('article', 'card');
+        const title = create('h3', 'card-title', card.title);
+
+        title.appendChild(create('span', 'badge', card.confidence));
+        node.appendChild(title);
+        node.appendChild(create('p', 'card-meta', card.versionLine));
+        node.appendChild(create('p', undefined, card.reason));
+
+        if (card.tradeoffs) {
+            const downside = create('p', 'downside');
+
+            downside.appendChild(create('strong', undefined, 'Downside. '));
+            downside.appendChild(document.createTextNode(card.tradeoffs));
+            node.appendChild(downside);
+        }
+
+        node.appendChild(create('ul', 'facts')).replaceChildren(...card.facts.map((fact) => create('li', undefined, fact)));
+        node.appendChild(create('pre', 'snippet', card.snippet));
+
+        const copy = create('button', undefined, 'Copy dependency');
+
+        copy.type = 'button';
+        copy.addEventListener('click', () => vscode.postMessage({ type: 'copy', index: card.index }));
+        node.appendChild(copy);
+
+        return node;
+    }
+
+    function renderFootnotes(result) {
+        const notes = create('div', 'footnotes');
+        const lines = [];
+
+        if (result.considered) {
+            lines.push(result.considered);
+        }
+
+        if (result.notRecommended) {
+            lines.push('Not recommended. ' + result.notRecommended);
+        }
+
+        if (result.notFound) {
+            lines.push('Not found on Maven Central. ' + result.notFound);
+        }
+
+        for (const warning of result.warnings || []) {
+            lines.push('Warning. ' + warning);
+        }
+
+        if (result.projectNote) {
+            lines.push(result.projectNote);
+        }
+
+        if (result.usage) {
+            lines.push(result.usage);
+        }
+
+        notes.replaceChildren(...lines.map((line) => create('p', undefined, line)));
+
+        return notes;
+    }
+
+    function renderResult(result) {
+        const nodes = [];
+
+        if (result.kind === 'recommendations') {
+            nodes.push(create('p', 'summary', result.summary));
+            nodes.push(...result.cards.map(renderCard));
+        } else if (result.kind === 'clarification') {
+            nodes.push(create('p', 'summary', 'The model needs more detail. ' + result.message));
+        } else {
+            nodes.push(create('p', 'summary', result.message));
+        }
+
+        nodes.push(renderFootnotes(result));
+        elements.results.replaceChildren(...nodes);
+    }
+
+    function submitQuestion() {
+        const question = elements.question.value;
+
+        if (ready && !busy && question.trim() !== '') {
+            clearMessage();
+            vscode.postMessage({ type: 'ask', question });
+        }
+    }
+
+    elements.setUp.addEventListener('click', () => vscode.postMessage({ type: 'setUp' }));
+    elements.testConnection.addEventListener('click', () => vscode.postMessage({ type: 'testConnection' }));
+    elements.removeKey.addEventListener('click', () => vscode.postMessage({ type: 'removeKey' }));
+    elements.openSettings.addEventListener('click', () => vscode.postMessage({ type: 'openSettings' }));
+    elements.ask.addEventListener('click', submitQuestion);
+    elements.cancel.addEventListener('click', () => vscode.postMessage({ type: 'cancel' }));
+
+    elements.question.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            submitQuestion();
+        }
+    });
+
+    window.addEventListener('message', (event) => {
+        const message = event.data;
+
+        if (!message || typeof message.type !== 'string') {
+            return;
+        }
+
+        if (message.type === 'state') {
+            renderState(message.status, message.busy);
+        } else if (message.type === 'result') {
+            clearMessage();
+            renderResult(message.result);
+        } else if (message.type === 'problem') {
+            showMessage(message.message, true);
+        } else if (message.type === 'note') {
+            showMessage(message.message, false);
+        }
+    });
+
+    vscode.postMessage({ type: 'ready' });
+})();
