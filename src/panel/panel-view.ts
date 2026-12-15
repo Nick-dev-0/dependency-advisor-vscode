@@ -38,7 +38,7 @@ export function createAiStatusView(input: AiStatusInput): AiStatusView {
     return {
         ready: !missingKey,
         headline: `${connection.provider.label}, model ${connection.model}`,
-        details: [keyLine, destination],
+        details: [keyLine, destination, ...(connection.reasoningEffort === undefined ? [] : [`Reasoning effort is set to ${connection.reasoningEffort}.`])],
         setUpLabel: missingKey ? 'Add the API key' : 'Change provider',
         canTest: !missingKey,
         canRemoveKey: input.hasStoredKey

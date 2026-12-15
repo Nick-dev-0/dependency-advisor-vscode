@@ -47,6 +47,50 @@ suite('OpenAI chat provider', () => {
     });
 
     suite('requests', () => {
+        test('sends the reasoning effort when one is set, for both dialects', async () => {
+            for (const dialect of ['openai', 'compatible'] as const) {
+                const { provider, server } = await createProvider((_request, response) => replyWithJson(response, 200, completionBody('ok')), { dialect, reasoningEffort: 'low' });
+
+                await provider.complete({ messages: userMessage });
+
+                assert.strictEqual((JSON.parse(server.requests[0].body) as Record<string, unknown>).reasoning_effort, 'low', dialect);
+            }
+        });
+
+        test('sends no reasoning effort when it is not set or empty', async () => {
+            for (const reasoningEffort of [undefined, '']) {
+                const { provider, server } = await createProvider((_request, response) => replyWithJson(response, 200, completionBody('ok')), { reasoningEffort });
+
+                await provider.complete({ messages: userMessage });
+
+                assert.ok(!('reasoning_effort' in (JSON.parse(server.requests[0].body) as Record<string, unknown>)));
+            }
+        });
+
+        test('suggests clearing the reasoning effort when the server rejects it', async () => {
+            const { provider } = await createProvider((_request, response) => replyWithJson(response, 400, { error: { message: "Unsupported parameter: 'reasoning_effort' is not supported with this model." } }), { reasoningEffort: 'low' });
+
+            const error = await expectProviderError(provider.complete({ messages: userMessage }), 'invalid-request');
+
+            assert.ok(error.message.endsWith('If this model does not support a reasoning effort, clear the reasoning effort setting.'));
+        });
+
+        test('does not mention the reasoning effort for other rejections or when none is set', async () => {
+            const rejected = await createProvider((_request, response) => replyWithJson(response, 400, { error: { message: 'model not found' } }), { reasoningEffort: 'low' });
+            const notSet = await createProvider((_request, response) => replyWithJson(response, 400, { error: { message: "Unsupported parameter: 'reasoning_effort'." } }));
+            const serverError = await createProvider((_request, response) => replyWithJson(response, 500, { error: { message: 'reasoning engine failed' } }), { reasoningEffort: 'low' });
+
+            for (const { provider } of [rejected, notSet]) {
+                const error = await expectProviderError(provider.complete({ messages: userMessage }), 'invalid-request');
+
+                assert.ok(!error.message.includes('reasoning effort setting'));
+            }
+
+            const failure = await expectProviderError(serverError.provider.complete({ messages: userMessage }), 'server');
+
+            assert.ok(!failure.message.includes('reasoning effort setting'));
+        });
+
         test('posts the messages with the model and the API key', async () => {
             const { provider, server } = await createProvider((_request, response) => replyWithJson(response, 200, completionBody('Hi there')));
 

@@ -59,7 +59,7 @@
                 {
                     "id": "dependencyAdvisor",
                     "title": "Dependency Advisor",
-                    "icon": "media/dependency-advisor-icon.svg"
+                    "icon": "media/icon.svg"
                 }
             ]
         },
@@ -105,6 +105,12 @@
                     "default": "",
                     "scope": "application",
                     "markdownDescription": "Address of an OpenAI-compatible server, for example `http://localhost:11434/v1`. Only used with the OpenAI-compatible provider. This setting is only read from your user settings, so a project cannot redirect your requests."
+                },
+                "dependencyAdvisor.ai.reasoningEffort": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "application",
+                    "markdownDescription": "How much thinking a reasoning model does before it answers, for example `none`, `low`, `medium` or `high`. A lower effort is usually faster and uses fewer tokens, but the words that are allowed depend on your model. Leave this empty to use the default of the model, and clear it if your model rejects it. This setting is only read from your user settings."
                 },
                 "dependencyAdvisor.ai.maxDependenciesInSummary": {
                     "type": "integer",

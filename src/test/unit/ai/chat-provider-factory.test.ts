@@ -119,4 +119,17 @@ suite('Preparing a chat provider', () => {
 
         assert.strictEqual(reads, 0);
     });
+
+    test('sends the reasoning effort only when it is set', async () => {
+        const { fetchImplementation, captured } = createRecordingFetch();
+        const withEffort = resolveAiConnection({ provider: 'openai', model: 'm', reasoningEffort: 'low' });
+        const without = resolveAiConnection({ provider: 'openai', model: 'm' });
+        assert.ok(withEffort.ok && without.ok);
+
+        await createChatProvider(withEffort.connection, 'sk-abc', { fetchImplementation }).complete({ messages: [{ role: 'user', content: 'Hi' }] });
+        await createChatProvider(without.connection, 'sk-abc', { fetchImplementation }).complete({ messages: [{ role: 'user', content: 'Hi' }] });
+
+        assert.strictEqual(captured[0].body.reasoning_effort, 'low');
+        assert.ok(!('reasoning_effort' in captured[1].body));
+    });
 });

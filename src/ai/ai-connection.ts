@@ -7,6 +7,7 @@ export interface AiSettings {
     provider?: string;
     model?: string;
     baseUrl?: string;
+    reasoningEffort?: string;
 }
 
 export interface AiConnection {
@@ -15,6 +16,7 @@ export interface AiConnection {
     baseUrl: string;
     host: string;
     isLocal: boolean;
+    reasoningEffort?: string;
 }
 
 export type BaseUrlResult =
@@ -91,6 +93,24 @@ export function validateModelName(value: string): string | undefined {
     return undefined;
 }
 
+const REASONING_EFFORT = /^[a-z][a-z0-9_-]{0,19}$/;
+
+/**
+ * The reasoning effort is optional and its allowed words depend on the model, so only its shape
+ * is checked. An empty value means that nothing is sent and the model uses its own default.
+ */
+export function parseReasoningEffort(value: string | undefined): { ok: true; value?: string } | { ok: false; error: string } {
+    const normalized = (value ?? '').trim().toLowerCase();
+
+    if (normalized === '') {
+        return { ok: true };
+    }
+
+    return REASONING_EFFORT.test(normalized)
+        ? { ok: true, value: normalized }
+        : { ok: false, error: 'The reasoning effort must be a single word such as low, medium or high. Leave it empty to use the default of the model.' };
+}
+
 export function resolveAiConnection(settings: AiSettings): AiConnectionResult {
     const problems: string[] = [];
     const provider = findAiProvider(settings.provider ?? AI_PROVIDERS[0].id);
@@ -112,7 +132,13 @@ export function resolveAiConnection(settings: AiSettings): AiConnectionResult {
         problems.push(baseUrl.error);
     }
 
-    if (provider === undefined || !baseUrl?.ok || modelProblem !== undefined) {
+    const effort = parseReasoningEffort(settings.reasoningEffort);
+
+    if (!effort.ok) {
+        problems.push(effort.error);
+    }
+
+    if (provider === undefined || !baseUrl?.ok || modelProblem !== undefined || !effort.ok) {
         return { ok: false, problems };
     }
 
@@ -123,7 +149,8 @@ export function resolveAiConnection(settings: AiSettings): AiConnectionResult {
             model: (settings.model ?? '').trim(),
             baseUrl: baseUrl.baseUrl,
             host: baseUrl.host,
-            isLocal: baseUrl.isLocal
+            isLocal: baseUrl.isLocal,
+            ...(effort.value === undefined ? {} : { reasoningEffort: effort.value })
         }
     };
 }
