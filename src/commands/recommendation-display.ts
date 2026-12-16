@@ -3,6 +3,7 @@ import type { ChatUsage } from '../ai/chat-provider';
 import { describeProviderError } from '../ai/provider-messages';
 import { StructuredOutputError } from '../ai/structured-output';
 import { AdvisorError } from '../recommend/dependency-advisor';
+import type { SlowRequest } from '../recommend/candidate-retrieval';
 import type { AdvisorResult, AdvisorTimings, ConsideredArtifact, Recommendation, SearchedFor } from '../recommend/dependency-advisor';
 
 export function describePresence(recommendation: Recommendation): string {
@@ -19,14 +20,31 @@ export function describePresence(recommendation: Recommendation): string {
 }
 
 export function describeRelease(recommendation: Recommendation): string | undefined {
+    const age = recommendation.monthsSinceRelease === undefined ? '' : ` (${recommendation.monthsSinceRelease} months ago)`;
+    const count = recommendation.versionCount === undefined ? '' : `, ${recommendation.versionCount} releases`;
+
+    // When the project manages an older version, the date belongs to the newest release, so that version is named.
+    if (recommendation.newestVersion !== undefined) {
+        const date = recommendation.lastReleased === undefined ? '' : ` on ${recommendation.lastReleased}${age}`;
+
+        return `Newest release ${recommendation.newestVersion}${date}${count}`;
+    }
+
     if (recommendation.lastReleased === undefined) {
         return undefined;
     }
 
-    const age = recommendation.monthsSinceRelease === undefined ? '' : ` (${recommendation.monthsSinceRelease} months ago)`;
-    const count = recommendation.versionCount === undefined ? '' : `, ${recommendation.versionCount} releases`;
-
     return `Last release ${recommendation.lastReleased}${age}${count}`;
+}
+
+export function describeSlowRequests(slowRequests: readonly SlowRequest[] | undefined): string[] {
+    return (slowRequests ?? []).map((request) => {
+        const outcome = request.failed
+            ? ' and failed'
+            : request.attempts !== undefined && request.attempts > 1 ? ' and a second attempt was needed' : '';
+
+        return `Slow request. ${request.label} took ${formatSeconds(request.ms)}${outcome}.`;
+    });
 }
 
 export interface RecommendationQuickPickData {
@@ -109,6 +127,7 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
         lines.push(...describeUnverified(result.unverifiedSuggestions));
         lines.push(...describeSearch(result.searched));
         lines.push(...result.warnings.map((warning) => `Warning. ${warning}`));
+        lines.push(...describeSlowRequests(result.slowRequests));
     } else {
         lines.push(`Summary. ${result.summary}`);
 
@@ -145,6 +164,7 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
         lines.push(...describeUnverified(result.unverifiedSuggestions));
         lines.push(...describeSearch(result.searched));
         lines.push(...result.warnings.map((warning) => `Warning. ${warning}`));
+        lines.push(...describeSlowRequests(result.slowRequests));
     }
 
     const timing = describeTimings(result.timings);

@@ -5,7 +5,7 @@ import type { MavenProjectContext } from '../models/maven-project-context';
 import { buildCandidateFacts } from './candidate-facts';
 import type { CandidateFacts } from './candidate-facts';
 import { retrieveCandidates } from './candidate-retrieval';
-import type { ArtifactSearch, RetrievalOptions } from './candidate-retrieval';
+import type { ArtifactSearch, RetrievalOptions, SlowRequest } from './candidate-retrieval';
 import { createCandidateNames, replaceCandidateIds } from './model-text';
 import { createPlanMessages, createRankingMessages, normalizeQuestion } from './recommendation-prompts';
 import { createRankingValidator, RANKING_SCHEMA, SEARCH_PLAN_SCHEMA, validateSearchPlan } from './recommendation-schemas';
@@ -25,6 +25,7 @@ export interface Recommendation {
     artifactId: string;
     version: string;
     versionManaged: boolean;
+    newestVersion?: string;
     scope: DependencyScope;
     presence: CandidateFacts['presence'];
     presentVersion?: string;
@@ -66,6 +67,7 @@ export type AdvisorResult =
         unverifiedSuggestions: string[];
         searched?: SearchedFor;
         warnings: string[];
+        slowRequests?: SlowRequest[];
         timings?: AdvisorTimings;
         usage?: ChatUsage;
     }
@@ -76,6 +78,7 @@ export type AdvisorResult =
         unverifiedSuggestions: string[];
         searched?: SearchedFor;
         warnings: string[];
+        slowRequests?: SlowRequest[];
         timings?: AdvisorTimings;
         usage?: ChatUsage;
     };
@@ -185,6 +188,7 @@ export async function recommendDependencies(
             unverifiedSuggestions: retrieval.unverifiedSuggestions,
             searched,
             warnings: retrieval.warnings,
+            ...(retrieval.slowRequests.length === 0 ? {} : { slowRequests: retrieval.slowRequests }),
             timings: { planMs, searchMs, totalMs: Math.round(searchDoneAt - startedAt) }
         }, usage);
     }
@@ -225,6 +229,7 @@ export async function recommendDependencies(
             artifactId: entry.artifactId,
             version: entry.version,
             versionManaged: entry.versionManaged,
+            ...(entry.newestVersion === undefined ? {} : { newestVersion: entry.newestVersion }),
             scope: pick.scope,
             presence: entry.presence,
             ...(entry.presentVersion === undefined ? {} : { presentVersion: entry.presentVersion }),
@@ -252,6 +257,7 @@ export async function recommendDependencies(
         unverifiedSuggestions: retrieval.unverifiedSuggestions,
         searched,
         warnings,
+        ...(retrieval.slowRequests.length === 0 ? {} : { slowRequests: retrieval.slowRequests }),
         timings: { planMs, searchMs, rankMs: Math.round(rankDoneAt - searchDoneAt), totalMs: Math.round(rankDoneAt - startedAt) }
     }, usage);
 }

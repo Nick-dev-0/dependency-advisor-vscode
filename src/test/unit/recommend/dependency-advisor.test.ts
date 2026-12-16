@@ -122,6 +122,54 @@ suite('Dependency advisor', () => {
         assert.ok(!result.recommendations[0].snippet.includes('<version>'));
     });
 
+    test('names the newest release when the project manages an older version', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+        const context = fullContext([{ groupId: 'org.apache.commons', artifactId: 'commons-csv', version: '1.10.0' }]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, context, 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.strictEqual(result.recommendations[0].newestVersion, '1.12.0');
+    });
+
+    test('does not add a newest release when the version shown is the newest', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.ok(!('newestVersion' in result.recommendations[0]));
+    });
+
+    test('reports Maven Central requests that were slow', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+        let now = 0;
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW, retrieval: { timer: () => (now += 5000) } }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.deepStrictEqual(result.slowRequests?.map((request) => request.label).sort(), ['Lookup of org.apache.commons:commons-csv', 'Search for "csv parser"']);
+    });
+
+    test('reports slow requests when nothing was found', async () => {
+        const provider = new FakeChatProvider([plan()]);
+        let now = 0;
+
+        const result = await recommendDependencies({ provider, search: new FakeArtifactSearch(), now: () => NOW, retrieval: { timer: () => (now += 5000) } }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'no-candidates');
+        assert.strictEqual(result.slowRequests?.length, 2);
+    });
+
+    test('leaves slow requests out when every request was quick', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.ok(!('slowRequests' in result));
+    });
+
     test('marks a recommendation that the project already has transitively', async () => {
         const provider = new FakeChatProvider([plan(), ranking([pickOf('c1', { reason: 'Already here.' })])]);
         const transitive: MavenDependencyTreeNode[] = [{ groupId: 'org.apache.commons', artifactId: 'commons-csv', version: '1.9.0', type: 'jar', scope: 'compile' }];

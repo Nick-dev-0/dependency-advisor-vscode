@@ -6,6 +6,7 @@ import { prepareChatProvider } from '../ai/chat-provider-factory';
 import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
+import { MavenMetadataClient } from '../maven/maven-metadata-client';
 import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
 import type { MavenProjectContext } from '../models/maven-project-context';
 import type { ArtifactSearch } from '../recommend/candidate-retrieval';
@@ -16,7 +17,8 @@ import { normalizeQuestion } from '../recommend/recommendation-prompts';
 import { describeSummarySize, resolveSummaryLimit } from '../recommend/summary-limit';
 import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, formatResultForOutput, formatRunStartedForOutput } from './recommendation-display';
 
-const RECOMMENDATION_SEARCH_TIMEOUT_MS = 120_000;
+// The recommendation passes its own, much shorter deadlines. This only applies to a request that does not.
+const RECOMMENDATION_SEARCH_TIMEOUT_MS = 30_000;
 const MAX_CLARIFICATION_ROUNDS = 3;
 const TITLE = 'Dependency Advisor: Recommend Dependencies';
 const AI_SETTINGS_PREFIX = 'dependencyAdvisor.ai';
@@ -42,10 +44,13 @@ interface RecommendationQuickPickItem extends vscode.QuickPickItem {
 
 export function createSearch(): ArtifactSearch {
     const service = new MavenCentralArtifactService();
+    const metadata = new MavenMetadataClient();
 
     return {
-        searchArtifacts: (query, options) => service.searchArtifacts(query, { ...options, timeoutMs: RECOMMENDATION_SEARCH_TIMEOUT_MS }),
-        searchArtifactVersions: (groupId, artifactId, options) => service.searchArtifactVersions(groupId, artifactId, { ...options, timeoutMs: RECOMMENDATION_SEARCH_TIMEOUT_MS })
+        searchArtifacts: (query, options) => service.searchArtifacts(query, { timeoutMs: RECOMMENDATION_SEARCH_TIMEOUT_MS, ...options }),
+        searchArtifactVersions: (groupId, artifactId, options) => service.searchArtifactVersions(groupId, artifactId, { timeoutMs: RECOMMENDATION_SEARCH_TIMEOUT_MS, ...options }),
+        readArtifactMetadata: (groupId, artifactId, options) => metadata.readMetadata(groupId, artifactId, options),
+        readArtifactPackaging: (groupId, artifactId, version, options) => metadata.readPackaging(groupId, artifactId, version, options)
     };
 }
 

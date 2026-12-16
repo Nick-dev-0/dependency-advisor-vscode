@@ -2,7 +2,8 @@ import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { isProviderError } from '../../../ai/chat-provider';
 import { isValidCoordinatePart, isValidVersionText, retrieveCandidates, sanitizeSearchTerm } from '../../../recommend/candidate-retrieval';
-import { artifact, FakeArtifactSearch, release } from './fake-artifact-search';
+import type { ArtifactMetadata, ArtifactSearch, LookupOptions } from '../../../recommend/candidate-retrieval';
+import { artifact, FakeArtifactSearch, FakeMetadataSearch, metadata, release } from './fake-artifact-search';
 
 suite('Search term cleaning', () => {
     test('removes characters that have a meaning in Maven Central queries', () => {
@@ -295,5 +296,259 @@ suite('Candidate retrieval', () => {
 
         assert.deepStrictEqual(result.candidates, []);
         assert.ok(result.warnings.some((warning) => warning.includes('newest stable version is not valid')));
+    });
+});
+
+suite('Candidate retrieval with metadata', () => {
+    const lastUpdated = Date.UTC(2026, 11, 9, 6, 17, 45);
+
+    test('resolves a suggested artifact from its metadata without searching', async () => {
+        const search = new FakeMetadataSearch({}, {}, {
+            'org.xerial:sqlite-jdbc': metadata(['3.49.1.0', '3.53.4.0', '3.55.0.0'], { lastUpdated })
+        });
+
+        const result = await retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'org.xerial', artifactId: 'sqlite-jdbc' }] });
+
+        assert.deepStrictEqual(result.candidates, [{ groupId: 'org.xerial', artifactId: 'sqlite-jdbc', version: '3.55.0.0', timestamp: lastUpdated, versionCount: 3 }]);
+        assert.deepStrictEqual(search.queries, []);
+        assert.deepStrictEqual(result.unverifiedSuggestions, []);
+    });
+
+    test('treats a suggestion that has no metadata as unknown and does not search for it', async () => {
+        const search = new FakeMetadataSearch({}, {}, { 'x:y': null });
+
+        const result = await retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'x', artifactId: 'y' }] });
+
+        assert.deepStrictEqual(result.candidates, []);
+        assert.deepStrictEqual(result.unverifiedSuggestions, ['x:y']);
+        assert.deepStrictEqual(search.queries, []);
+        assert.strictEqual(result.failedSearches, 0);
+    });
+
+    test('falls back to the search index when the metadata cannot be read, and does not ask for it again', async () => {
+        const rateLimited = Object.assign(new Error('HTTP 429'), { statusCode: 429 });
+        const search = new FakeMetadataSearch(
+            { 'g:"x" AND a:"y"': [artifact('x', 'y', '2.0.0')] },
+            {},
+            { 'x:y': rateLimited }
+        );
+
+        const result = await retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'x', artifactId: 'y' }] });
+
+        assert.deepStrictEqual(result.candidates.map((candidate) => candidate.version), ['2.0.0']);
+        assert.deepStrictEqual(search.metadataLookups, ['x:y']);
+        assert.strictEqual(result.failedSearches, 0);
+    });
+
+    test('prefers the metadata over a stale search index for a searched artifact', async () => {
+        const search = new FakeMetadataSearch(
+            { 'sqlite jdbc': [artifact('org.xerial', 'sqlite-jdbc', '3.49.1.0', { timestamp: Date.UTC(2025, 1, 19), versionCount: 99 })] },
+            {},
+            { 'org.xerial:sqlite-jdbc': metadata(['3.49.1.0', '3.55.0.0'], { lastUpdated }) }
+        );
+
+        const result = await retrieveCandidates(search, { searchTerms: ['sqlite jdbc'], suggestedArtifacts: [] });
+
+        assert.deepStrictEqual(result.candidates, [{ groupId: 'org.xerial', artifactId: 'sqlite-jdbc', version: '3.55.0.0', packaging: 'jar', timestamp: lastUpdated, versionCount: 2 }]);
+    });
+
+    test('takes the newest stable release when the last published version is a pre-release, and gives no time for it', async () => {
+        const search = new FakeMetadataSearch({}, {}, {
+            'g:a': metadata(['1.0.0', '1.1.0', '2.0.0-beta1'], { release: '2.0.0-beta1', latest: '2.0.0-beta1' })
+        });
+
+        const result = await retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'g', artifactId: 'a' }] });
+
+        assert.strictEqual(result.candidates[0].version, '1.1.0');
+        assert.strictEqual(result.candidates[0].timestamp, undefined);
+        assert.strictEqual(result.candidates[0].versionCount, 3);
+    });
+
+    test('uses the search index time when it belongs to the chosen version', async () => {
+        const search = new FakeMetadataSearch(
+            { 'lib': [artifact('g', 'a', '1.1.0', { timestamp: 4242 })] },
+            {},
+            { 'g:a': metadata(['1.0.0', '1.1.0', '2.0.0-beta1'], { release: '2.0.0-beta1' }) }
+        );
+
+        const result = await retrieveCandidates(search, { searchTerms: ['lib'], suggestedArtifacts: [] });
+
+        assert.strictEqual(result.candidates[0].timestamp, 4242);
+    });
+
+    test('does not give a stale search index time to a different version', async () => {
+        const search = new FakeMetadataSearch(
+            { 'lib': [artifact('g', 'a', '1.0.0', { timestamp: 4242 })] },
+            {},
+            { 'g:a': metadata(['1.0.0', '1.1.0', '2.0.0-rc1'], { release: '2.0.0-rc1' }) }
+        );
+
+        const result = await retrieveCandidates(search, { searchTerms: ['lib'], suggestedArtifacts: [] });
+
+        assert.strictEqual(result.candidates[0].version, '1.1.0');
+        assert.strictEqual(result.candidates[0].timestamp, undefined);
+    });
+
+    test('ignores versions that are not valid Maven versions', async () => {
+        const search = new FakeMetadataSearch({}, {}, {
+            'g:a': metadata(['1.0.0', '9.9 <script>'], { release: '9.9 <script>', latest: '9.9 <script>' })
+        });
+
+        const result = await retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'g', artifactId: 'a' }] });
+
+        assert.strictEqual(result.candidates[0].version, '1.0.0');
+    });
+
+    test('uses the search index data when the metadata has no versions at all', async () => {
+        const search = new FakeMetadataSearch(
+            { 'lib': [artifact('g', 'a', '1.0.0')] },
+            {},
+            { 'g:a': { versions: [] } }
+        );
+
+        const result = await retrieveCandidates(search, { searchTerms: ['lib'], suggestedArtifacts: [] });
+
+        assert.strictEqual(result.candidates[0].version, '1.0.0');
+        assert.strictEqual(result.candidates[0].versionCount, 12);
+    });
+
+    test('reports artifacts without a stable release in one warning', async () => {
+        const names = ['one', 'two', 'three'];
+        const search = new FakeMetadataSearch(
+            { 'lib': names.map((name) => artifact('g', name, '1.0.0-rc1')) },
+            {},
+            Object.fromEntries(names.map((name) => [`g:${name}`, metadata(['1.0.0-rc1', '0.9.0-beta'])]))
+        );
+
+        const result = await retrieveCandidates(search, { searchTerms: ['lib'], suggestedArtifacts: [] });
+
+        assert.deepStrictEqual(result.candidates, []);
+        assert.deepStrictEqual(result.warnings, ['3 artifacts were left out because they have no stable release, such as g:one and g:two.']);
+        assert.deepStrictEqual(search.versionLookups, []);
+    });
+
+    test('names a single artifact without a stable release', async () => {
+        const search = new FakeMetadataSearch({}, {}, { 'g:one': metadata(['1.0.0-rc1']) });
+
+        const result = await retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'g', artifactId: 'one' }] });
+
+        assert.deepStrictEqual(result.warnings, ['g:one was left out because it has no stable release.']);
+    });
+
+    test('leaves out a suggested artifact whose packaging is pom and keeps one whose packaging cannot be read', async () => {
+        const search = new FakeMetadataSearch({}, {}, {
+            'g:bom': metadata(['1.0.0']),
+            'g:lib': metadata(['2.0.0']),
+            'g:odd': metadata(['3.0.0'])
+        }, {
+            'g:bom:1.0.0': 'pom',
+            'g:lib:2.0.0': 'jar',
+            'g:odd:3.0.0': new Error('offline')
+        });
+
+        const result = await retrieveCandidates(search, {
+            searchTerms: [],
+            suggestedArtifacts: [{ groupId: 'g', artifactId: 'bom' }, { groupId: 'g', artifactId: 'lib' }, { groupId: 'g', artifactId: 'odd' }]
+        });
+
+        assert.deepStrictEqual(result.candidates.map((candidate) => `${candidate.artifactId}:${candidate.packaging}`), ['lib:jar', 'odd:undefined']);
+    });
+
+    test('does not read the packaging of an artifact that the search index already described', async () => {
+        const search = new FakeMetadataSearch({ 'lib': [artifact('g', 'a', '1.0.0')] }, {}, { 'g:a': metadata(['1.0.0']) });
+
+        await retrieveCandidates(search, { searchTerms: ['lib'], suggestedArtifacts: [] });
+
+        assert.deepStrictEqual(search.packagingLookups, []);
+    });
+
+    test('looks up all suggested artifacts at the same time', async () => {
+        const slow = async (): Promise<ArtifactMetadata | null> => {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            return metadata(['1.0.0']);
+        };
+        const names = ['a', 'b', 'c', 'd', 'e'];
+        const search = new FakeMetadataSearch({}, {}, Object.fromEntries(names.map((name) => [`g:${name}`, slow])));
+
+        const result = await retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: names.map((name) => ({ groupId: 'g', artifactId: name })) });
+
+        assert.strictEqual(result.candidates.length, 5);
+        assert.strictEqual(search.maxInFlight, 5);
+    });
+
+    test('starts a second attempt when a lookup is slow and reports the slow request', async () => {
+        const hangs = (callNumber: number, options: LookupOptions | undefined): Promise<ArtifactMetadata | null> => callNumber === 1
+            ? new Promise((_, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+            : Promise.resolve(metadata(['1.0.0']));
+        const search = new FakeMetadataSearch({}, {}, { 'g:a': hangs });
+        const times = [0, 4200];
+
+        const result = await retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'g', artifactId: 'a' }] }, {
+            metadataHedgeMs: 10,
+            timer: () => times.shift() ?? 4200
+        });
+
+        assert.strictEqual(result.candidates.length, 1);
+        assert.deepStrictEqual(search.metadataLookups, ['g:a', 'g:a']);
+        assert.deepStrictEqual(result.slowRequests, [{ label: 'Metadata of g:a', ms: 4200, attempts: 2, failed: false }]);
+    });
+
+    test('does not report requests that were quick', async () => {
+        const search = new FakeMetadataSearch({}, {}, { 'g:a': metadata(['1.0.0']) });
+
+        const result = await retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'g', artifactId: 'a' }] });
+
+        assert.deepStrictEqual(result.slowRequests, []);
+    });
+
+    test('gives up on a search that hangs, keeps the others and reports the slow one', async () => {
+        let stuckCalls = 0;
+        const search: ArtifactSearch = {
+            searchArtifacts: async (query, options) => {
+                if (query === 'works') {
+                    return { totalResults: 1, start: 0, artifacts: [artifact('g', 'a', '1.0.0')] };
+                }
+
+                stuckCalls++;
+
+                return await new Promise((_, reject) => {
+                    const timeout = setTimeout(() => reject(new Error(`timed out after ${options?.timeoutMs}ms`)), options?.timeoutMs);
+
+                    options?.signal?.addEventListener('abort', () => {
+                        clearTimeout(timeout);
+                        reject(new Error('aborted'));
+                    });
+                });
+            },
+            searchArtifactVersions: async () => ({ totalResults: 0, start: 0, versions: [] })
+        };
+        let now = 0;
+
+        const result = await retrieveCandidates(search, { searchTerms: ['stuck', 'works'], suggestedArtifacts: [] }, {
+            searchDeadlineMs: 40,
+            searchHedgeMs: 10,
+            timer: () => (now += 5000)
+        });
+
+        assert.deepStrictEqual(result.candidates.map((candidate) => candidate.artifactId), ['a']);
+        assert.strictEqual(result.failedSearches, 1);
+        assert.strictEqual(stuckCalls, 2);
+        assert.ok(result.warnings[0].includes('"stuck"') && result.warnings[0].includes('timed out'));
+        assert.ok(result.slowRequests.length >= 1);
+    });
+
+    test('stops when the request is cancelled while a lookup is running', async () => {
+        const controller = new AbortController();
+        const search = new FakeMetadataSearch({}, {}, {
+            'g:a': async () => {
+                controller.abort();
+                return metadata(['1.0.0']);
+            }
+        });
+
+        await assert.rejects(
+            retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'g', artifactId: 'a' }] }, { signal: controller.signal }),
+            (error: unknown) => isProviderError(error) && error.kind === 'cancelled'
+        );
     });
 });

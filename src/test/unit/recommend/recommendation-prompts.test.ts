@@ -33,6 +33,14 @@ suite('Candidate description', () => {
         );
     });
 
+    test('says which release is the newest when the project manages an older version', () => {
+        assert.strictEqual(
+            formatCandidate(facts({ versionManaged: true, newestVersion: '1.4.0', lastReleased: '2026-12-09', monthsSinceRelease: 0, versionCount: 99 })),
+            'c1 org.lib:a, version 1.2.0 (version managed by the project), newest release 1.4.0 released 2026-12-09 (0 months ago), 99 releases, not in the project'
+        );
+        assert.ok(formatCandidate(facts({ versionManaged: true, newestVersion: '1.4.0' })).includes(', newest release 1.4.0,'));
+    });
+
     test('says when the version is managed by the project', () => {
         assert.ok(formatCandidate(facts({ versionManaged: true })).includes('version 1.2.0 (version managed by the project)'));
     });

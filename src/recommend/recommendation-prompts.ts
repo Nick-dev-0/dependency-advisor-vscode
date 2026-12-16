@@ -67,8 +67,12 @@ export function formatCandidate(facts: CandidateFacts): string {
         `version ${facts.version}${facts.versionManaged ? ' (version managed by the project)' : ''}`
     ];
 
-    if (facts.lastReleased !== undefined) {
-        parts.push(`last released ${facts.lastReleased}${facts.monthsSinceRelease === undefined ? '' : ` (${facts.monthsSinceRelease} months ago)`}`);
+    const released = facts.lastReleased === undefined ? '' : `${facts.lastReleased}${facts.monthsSinceRelease === undefined ? '' : ` (${facts.monthsSinceRelease} months ago)`}`;
+
+    if (facts.newestVersion !== undefined) {
+        parts.push(`newest release ${facts.newestVersion}${released === '' ? '' : ` released ${released}`}`);
+    } else if (released !== '') {
+        parts.push(`last released ${released}`);
     }
 
     if (facts.versionCount !== undefined) {

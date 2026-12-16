@@ -12,6 +12,8 @@ export interface CandidateFacts {
     artifactId: string;
     version: string;
     versionManaged: boolean;
+    // Set when the version shown is not the newest release, which happens when the project manages the version.
+    newestVersion?: string;
     presence: CandidatePresence;
     presentVersion?: string;
     transitiveVia?: string;
@@ -47,6 +49,10 @@ export function buildCandidateFacts(candidates: readonly RetrievedCandidate[], p
             versionManaged: managedVersion !== undefined,
             presence: presence.status
         };
+
+        if (facts.version !== candidate.version) {
+            facts.newestVersion = candidate.version;
+        }
 
         if (presence.status === 'direct' && presence.version !== undefined) {
             facts.presentVersion = presence.version;

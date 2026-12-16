@@ -103,6 +103,23 @@ suite('Result view', () => {
         { groupId: 'com.opencsv', artifactId: 'opencsv', version: '5.9', recommended: false }
     ];
 
+    test('names the newest release on the card when the project manages an older version', () => {
+        const result: AdvisorResult = {
+            kind: 'recommendations',
+            summary: 'Use it.',
+            recommendations: [recommendation({ versionManaged: true, version: '3.53.4.0', newestVersion: '3.55.0.0', lastReleased: '2026-12-09', monthsSinceRelease: 0, versionCount: 99 })],
+            considered,
+            unverifiedSuggestions: [],
+            warnings: []
+        };
+
+        const view = createResultView(result);
+
+        assert.ok(view.kind === 'recommendations');
+        assert.strictEqual(view.cards[0].versionLine, '3.53.4.0 managed by the project');
+        assert.ok(view.cards[0].facts.includes('Newest release 3.55.0.0 on 2026-12-09 (0 months ago), 99 releases'));
+    });
+
     test('builds a card for every recommendation', () => {
         const result: AdvisorResult = {
             kind: 'recommendations',
