@@ -122,14 +122,14 @@ suite('Result view', () => {
             index: 0,
             title: 'org.apache.commons:commons-csv',
             confidence: 'high confidence',
-            versionLine: '1.12.0, latest stable release',
+            versionLine: '1.12.0 latest stable release',
             facts: ['not in the project', 'Last release 2024-08-02 (5 months ago), 25 releases', 'Scope compile'],
             reason: 'Small and focused.',
             tradeoffs: 'No bean mapping.',
             snippet: '<dependency>\n</dependency>'
         });
         assert.strictEqual(view.cards[1].index, 1);
-        assert.strictEqual(view.cards[1].versionLine, '1.12.0, version managed by the project');
+        assert.strictEqual(view.cards[1].versionLine, '1.12.0 managed by the project');
         assert.strictEqual(view.cards[1].confidence, 'low confidence');
         assert.ok(!('tradeoffs' in view.cards[1]));
         assert.deepStrictEqual(view.cards[1].facts, ['already a direct dependency at 1.0', 'Scope test']);
@@ -177,4 +177,47 @@ suite('Result view', () => {
         });
         assert.ok(!('notFound' in createResultView({ kind: 'no-candidates', message: 'x', unverifiedSuggestions: [], warnings: [] })));
     });
+
+suite('Result view details', () => {
+    const base = { summary: 's', recommendations: [], considered: [], unverifiedSuggestions: [], warnings: [] };
+
+    test('puts no comma between the version and how it was chosen', () => {
+        const view = createResultView({ ...base, kind: 'recommendations', recommendations: [recommendation(), recommendation({ versionManaged: true })] });
+
+        assert.ok(view.kind === 'recommendations');
+        assert.ok(view.cards.every((card) => !card.versionLine.includes(',')));
+    });
+
+    test('shows what was searched and how long each step took', () => {
+        const view = createResultView({
+            ...base,
+            kind: 'recommendations',
+            searched: { terms: ['sqlite', 'embedded database'], suggested: ['org.xerial:sqlite-jdbc'] },
+            timings: { planMs: 2100, searchMs: 3400, rankMs: 4000, totalMs: 9500 }
+        });
+
+        assert.ok(view.kind === 'recommendations');
+        assert.deepStrictEqual(view.searched, ['Search terms. sqlite, embedded database', 'Suggested by the model. org.xerial:sqlite-jdbc']);
+        assert.strictEqual(view.timing, 'Time taken. 9.5 s in total, 2.1 s planning, 3.4 s on Maven Central, 4.0 s ranking');
+    });
+
+    test('shows the time for a clarification and for an empty search', () => {
+        const clarification = createResultView({ kind: 'clarification', message: 'More?', timings: { planMs: 1500, totalMs: 1500 } });
+        const empty = createResultView({ kind: 'no-candidates', message: 'None.', unverifiedSuggestions: [], warnings: [], searched: { terms: ['x1'], suggested: [] }, timings: { planMs: 1000, searchMs: 500, totalMs: 1500 } });
+
+        assert.ok(clarification.kind === 'clarification');
+        assert.strictEqual(clarification.timing, 'Time taken. 1.5 s in total, 1.5 s planning');
+        assert.ok(empty.kind === 'no-candidates');
+        assert.deepStrictEqual(empty.searched, ['Search terms. x1']);
+        assert.strictEqual(empty.timing, 'Time taken. 1.5 s in total, 1.0 s planning, 0.5 s on Maven Central');
+    });
+
+    test('leaves the lines out when nothing was searched or timed', () => {
+        const view = createResultView({ ...base, kind: 'recommendations', searched: { terms: [], suggested: [] } });
+
+        assert.ok(view.kind === 'recommendations');
+        assert.ok(!('searched' in view));
+        assert.ok(!('timing' in view));
+    });
+});
 });

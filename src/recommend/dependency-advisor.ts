@@ -45,6 +45,18 @@ export interface ConsideredArtifact {
     recommended: boolean;
 }
 
+export interface SearchedFor {
+    terms: string[];
+    suggested: string[];
+}
+
+export interface AdvisorTimings {
+    planMs: number;
+    searchMs?: number;
+    rankMs?: number;
+    totalMs: number;
+}
+
 export type AdvisorResult =
     | {
         kind: 'recommendations';
@@ -52,16 +64,27 @@ export type AdvisorResult =
         recommendations: Recommendation[];
         considered: ConsideredArtifact[];
         unverifiedSuggestions: string[];
+        searched?: SearchedFor;
         warnings: string[];
+        timings?: AdvisorTimings;
         usage?: ChatUsage;
     }
-    | { kind: 'clarification'; message: string; usage?: ChatUsage }
-    | { kind: 'no-candidates'; message: string; unverifiedSuggestions: string[]; warnings: string[]; usage?: ChatUsage };
+    | { kind: 'clarification'; message: string; timings?: AdvisorTimings; usage?: ChatUsage }
+    | {
+        kind: 'no-candidates';
+        message: string;
+        unverifiedSuggestions: string[];
+        searched?: SearchedFor;
+        warnings: string[];
+        timings?: AdvisorTimings;
+        usage?: ChatUsage;
+    };
 
 export interface AdvisorDependencies {
     provider: ChatProvider;
     search: ArtifactSearch;
     now?: () => number;
+    timer?: () => number;
     maxOutputTokens?: number;
     maxSummaryDependencies?: number;
     retrieval?: Omit<RetrievalOptions, 'signal'>;
@@ -110,6 +133,8 @@ export async function recommendDependencies(
     }
 
     const now = dependencies.now ?? Date.now;
+    const timer = dependencies.timer ?? (() => performance.now());
+    const startedAt = timer();
     const maxOutputTokens = dependencies.maxOutputTokens ?? DEFAULT_ADVISOR_MAX_OUTPUT_TOKENS;
     const projectSummary = formatProjectSummary(createProjectSummary(
         projectContext,
@@ -128,17 +153,26 @@ export async function recommendDependencies(
 
     usage = addUsage(usage, planResult.usage);
 
+    const planDoneAt = timer();
+    const planMs = Math.round(planDoneAt - startedAt);
     const plan = planResult.value;
     const hasSearch = plan.searchTerms.length > 0 || plan.suggestedArtifacts.length > 0;
 
     if (plan.clarification !== undefined || !hasSearch) {
         return withUsage({
             kind: 'clarification' as const,
-            message: plan.clarification ?? 'The request could not be turned into a search. Try describing what the dependency should do.'
+            message: plan.clarification ?? 'The request could not be turned into a search. Try describing what the dependency should do.',
+            timings: { planMs, totalMs: planMs }
         }, usage);
     }
 
+    const searched: SearchedFor = {
+        terms: plan.searchTerms,
+        suggested: plan.suggestedArtifacts.map((artifact) => `${artifact.groupId}:${artifact.artifactId}`)
+    };
     const retrieval = await retrieveCandidates(dependencies.search, plan, { ...dependencies.retrieval, ...signalOption });
+    const searchDoneAt = timer();
+    const searchMs = Math.round(searchDoneAt - planDoneAt);
 
     if (retrieval.totalSearches > 0 && retrieval.failedSearches === retrieval.totalSearches) {
         throw new AdvisorError(`Maven Central could not be searched. ${retrieval.warnings[0] ?? ''}`.trim());
@@ -149,7 +183,9 @@ export async function recommendDependencies(
             kind: 'no-candidates' as const,
             message: 'No suitable artifacts were found on Maven Central for this request. Try different words.',
             unverifiedSuggestions: retrieval.unverifiedSuggestions,
-            warnings: retrieval.warnings
+            searched,
+            warnings: retrieval.warnings,
+            timings: { planMs, searchMs, totalMs: Math.round(searchDoneAt - startedAt) }
         }, usage);
     }
 
@@ -167,6 +203,8 @@ export async function recommendDependencies(
     });
 
     usage = addUsage(usage, rankingResult.usage);
+
+    const rankDoneAt = timer();
 
     const warnings = [...retrieval.warnings];
 
@@ -212,6 +250,8 @@ export async function recommendDependencies(
             recommended: pickedIds.has(entry.id)
         })),
         unverifiedSuggestions: retrieval.unverifiedSuggestions,
-        warnings
+        searched,
+        warnings,
+        timings: { planMs, searchMs, rankMs: Math.round(rankDoneAt - searchDoneAt), totalMs: Math.round(rankDoneAt - startedAt) }
     }, usage);
 }

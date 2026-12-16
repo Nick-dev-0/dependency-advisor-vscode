@@ -3,7 +3,7 @@ import type { ChatUsage } from '../ai/chat-provider';
 import { describeProviderError } from '../ai/provider-messages';
 import { StructuredOutputError } from '../ai/structured-output';
 import { AdvisorError } from '../recommend/dependency-advisor';
-import type { AdvisorResult, ConsideredArtifact, Recommendation } from '../recommend/dependency-advisor';
+import type { AdvisorResult, AdvisorTimings, ConsideredArtifact, Recommendation, SearchedFor } from '../recommend/dependency-advisor';
 
 export function describePresence(recommendation: Recommendation): string {
     switch (recommendation.presence) {
@@ -57,6 +57,40 @@ export function describeConsidered(considered: readonly ConsideredArtifact[]): s
     return `Considered ${considered.length} ${considered.length === 1 ? 'artifact' : 'artifacts'} from Maven Central.`;
 }
 
+function formatSeconds(milliseconds: number): string {
+    return `${(milliseconds / 1000).toFixed(1)} s`;
+}
+
+export function describeTimings(timings: AdvisorTimings | undefined): string | undefined {
+    if (timings === undefined) {
+        return undefined;
+    }
+
+    const parts = [
+        `${formatSeconds(timings.totalMs)} in total`,
+        `${formatSeconds(timings.planMs)} planning`,
+        ...(timings.searchMs === undefined ? [] : [`${formatSeconds(timings.searchMs)} on Maven Central`]),
+        ...(timings.rankMs === undefined ? [] : [`${formatSeconds(timings.rankMs)} ranking`])
+    ];
+
+    return `Time taken. ${parts.join(', ')}`;
+}
+
+export function describeSearch(searched: SearchedFor | undefined): string[] {
+    if (searched === undefined) {
+        return [];
+    }
+
+    return [
+        ...(searched.terms.length === 0 ? [] : [`Search terms. ${searched.terms.join(', ')}`]),
+        ...(searched.suggested.length === 0 ? [] : [`Suggested by the model. ${searched.suggested.join(', ')}`])
+    ];
+}
+
+export function formatRunStartedForOutput(question: string): string[] {
+    return ['', `Recommend Dependencies is working on "${question}". This can take up to a minute, and the results will appear here when it finishes.`];
+}
+
 function describeUnverified(unverifiedSuggestions: readonly string[]): string[] {
     return unverifiedSuggestions.length === 0 ? [] : [`Not found on Maven Central. ${unverifiedSuggestions.join(', ')}`];
 }
@@ -73,6 +107,7 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
     } else if (result.kind === 'no-candidates') {
         lines.push(result.message);
         lines.push(...describeUnverified(result.unverifiedSuggestions));
+        lines.push(...describeSearch(result.searched));
         lines.push(...result.warnings.map((warning) => `Warning. ${warning}`));
     } else {
         lines.push(`Summary. ${result.summary}`);
@@ -108,7 +143,14 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
         }
 
         lines.push(...describeUnverified(result.unverifiedSuggestions));
+        lines.push(...describeSearch(result.searched));
         lines.push(...result.warnings.map((warning) => `Warning. ${warning}`));
+    }
+
+    const timing = describeTimings(result.timings);
+
+    if (timing !== undefined) {
+        lines.push(timing);
     }
 
     const usage = formatUsage(result.usage);

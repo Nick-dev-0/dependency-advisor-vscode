@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { ProviderError } from '../../../ai/chat-provider';
 import { StructuredOutputError } from '../../../ai/structured-output';
-import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, describePresence, describeRelease, formatResultForOutput, formatUsage } from '../../../commands/recommendation-display';
+import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, describeSearch, describeTimings, formatRunStartedForOutput, describePresence, describeRelease, formatResultForOutput, formatUsage } from '../../../commands/recommendation-display';
 import { AdvisorError } from '../../../recommend/dependency-advisor';
 import type { AdvisorResult, Recommendation } from '../../../recommend/dependency-advisor';
 
@@ -176,4 +176,66 @@ suite('Recommendation display', () => {
             assert.ok(!text.includes(':'), text);
         }
     });
+
+suite('Search and timing lines', () => {
+    test('describes the search terms and the artifacts the model suggested', () => {
+        assert.deepStrictEqual(describeSearch({ terms: ['sqlite', 'h2 database'], suggested: ['org.xerial:sqlite-jdbc', 'com.h2database:h2'] }), [
+            'Search terms. sqlite, h2 database',
+            'Suggested by the model. org.xerial:sqlite-jdbc, com.h2database:h2'
+        ]);
+    });
+
+    test('leaves out the half that is empty and says nothing when there is nothing', () => {
+        assert.deepStrictEqual(describeSearch({ terms: ['sqlite'], suggested: [] }), ['Search terms. sqlite']);
+        assert.deepStrictEqual(describeSearch({ terms: [], suggested: ['a:b'] }), ['Suggested by the model. a:b']);
+        assert.deepStrictEqual(describeSearch({ terms: [], suggested: [] }), []);
+        assert.deepStrictEqual(describeSearch(undefined), []);
+    });
+
+    test('describes how long each step took in seconds', () => {
+        assert.strictEqual(describeTimings({ planMs: 2140, searchMs: 3449, rankMs: 4051, totalMs: 9640 }), 'Time taken. 9.6 s in total, 2.1 s planning, 3.4 s on Maven Central, 4.1 s ranking');
+        assert.strictEqual(describeTimings({ planMs: 0, totalMs: 0 }), 'Time taken. 0.0 s in total, 0.0 s planning');
+        assert.strictEqual(describeTimings(undefined), undefined);
+    });
+
+    test('writes the search and the time to the output, in a fixed order', () => {
+        const lines = formatResultForOutput('q', {
+            kind: 'recommendations',
+            summary: 's',
+            recommendations: [recommendation()],
+            considered: [{ groupId: 'a', artifactId: 'b', version: '1', recommended: true }],
+            unverifiedSuggestions: ['x:y'],
+            searched: { terms: ['t1'], suggested: ['a:b'] },
+            warnings: ['w'],
+            timings: { planMs: 1000, searchMs: 2000, rankMs: 3000, totalMs: 6000 },
+            usage: { inputTokens: 5, outputTokens: 6 }
+        });
+        const tail = lines.slice(lines.indexOf('Considered 1 artifact from Maven Central.'));
+
+        assert.deepStrictEqual(tail, [
+            'Considered 1 artifact from Maven Central.',
+            'Not found on Maven Central. x:y',
+            'Search terms. t1',
+            'Suggested by the model. a:b',
+            'Warning. w',
+            'Time taken. 6.0 s in total, 1.0 s planning, 2.0 s on Maven Central, 3.0 s ranking',
+            'Token use: 5 input, 6 output'
+        ]);
+    });
+
+    test('writes the search for an empty result and the time for a clarification', () => {
+        const empty = formatResultForOutput('q', { kind: 'no-candidates', message: 'None.', unverifiedSuggestions: [], searched: { terms: ['t'], suggested: [] }, warnings: [], timings: { planMs: 1, searchMs: 2, totalMs: 3 } });
+        const clarification = formatResultForOutput('q', { kind: 'clarification', message: 'More?', timings: { planMs: 1000, totalMs: 1000 } });
+
+        assert.deepStrictEqual(empty.slice(2), ['None.', 'Search terms. t', 'Time taken. 0.0 s in total, 0.0 s planning, 0.0 s on Maven Central']);
+        assert.deepStrictEqual(clarification.slice(2), ['The model needs more detail. More?', 'Time taken. 1.0 s in total, 1.0 s planning']);
+    });
+
+    test('tells the Output channel that a request can take a minute', () => {
+        const lines = formatRunStartedForOutput('parse CSV files');
+
+        assert.deepStrictEqual(lines, ['', 'Recommend Dependencies is working on "parse CSV files". This can take up to a minute, and the results will appear here when it finishes.']);
+        assert.ok(!/[:;]| - /.test(lines[1]));
+    });
+});
 });

@@ -5,7 +5,7 @@ import { findAiProvider } from '../ai/ai-providers';
 import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
 import { chooseProject, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
-import { describeAdvisorError, formatResultForOutput } from '../commands/recommendation-display';
+import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
 import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
 import { recommendDependencies } from '../recommend/dependency-advisor';
@@ -76,6 +76,8 @@ function createActions(options: PanelOptions): PanelActions {
             const summaryLimit = readSummaryLimit();
             const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
             const projectNote = describeSummarySize(summary, formatProjectSummary(summary));
+
+            formatRunStartedForOutput(question).forEach((line) => outputChannel.appendLine(line));
 
             try {
                 const result = await raceWithAbort(

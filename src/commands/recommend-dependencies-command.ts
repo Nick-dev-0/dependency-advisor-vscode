@@ -14,7 +14,7 @@ import { recommendDependencies } from '../recommend/dependency-advisor';
 import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
 import { describeSummarySize, resolveSummaryLimit } from '../recommend/summary-limit';
-import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, formatResultForOutput } from './recommendation-display';
+import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, formatResultForOutput, formatRunStartedForOutput } from './recommendation-display';
 
 const RECOMMENDATION_SEARCH_TIMEOUT_MS = 120_000;
 const MAX_CLARIFICATION_ROUNDS = 3;
@@ -158,6 +158,8 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
     for (let round = 0; question !== undefined && round <= MAX_CLARIFICATION_ROUNDS; round++) {
         const currentQuestion: string = question;
+
+        formatRunStartedForOutput(normalizeQuestion(currentQuestion)).forEach((line) => outputChannel.appendLine(line));
 
         const result = await vscode.window.withProgress(
             { location: vscode.ProgressLocation.Notification, title: 'Dependency Advisor: Finding dependencies. This can take a minute.', cancellable: true },
