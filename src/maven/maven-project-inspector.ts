@@ -49,7 +49,6 @@ async function requestMavenAnalysisApproval(): Promise<MavenAnalysisApprovalChoi
         {
             title: 'Prepare Maven Project Context',
             placeHolder: 'Choose how to prepare this workspace...',
-            ignoreFocusOut: true,
             matchOnDescription: true,
             matchOnDetail: true
         }
