@@ -1,0 +1,177 @@
+import * as vscode from 'vscode';
+import { ProviderError, isProviderError } from '../ai/chat-provider';
+import { prepareChatProvider } from '../ai/chat-provider-factory';
+import { findAiProvider } from '../ai/ai-providers';
+import type { AiSetupDependencies } from '../ai/ai-setup';
+import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
+import { chooseProject, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
+import { describeAdvisorError, formatResultForOutput } from '../commands/recommendation-display';
+import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
+import { raceWithAbort } from '../recommend/concurrency';
+import { recommendDependencies } from '../recommend/dependency-advisor';
+import { describeSummarySize } from '../recommend/summary-limit';
+import { PanelController } from './panel-controller';
+import type { PanelActions, PanelCommand, RecommendOutcome } from './panel-controller';
+import { createNonce, createPanelHtml } from './panel-html';
+import { createAiStatusView } from './panel-view';
+
+export const PANEL_VIEW_ID = 'dependencyAdvisor.panel';
+
+export interface PanelOptions {
+    projectContextStore: MavenProjectContextStore;
+    ensureProjectContext: () => Promise<boolean>;
+    ai: AiSetupDependencies;
+    outputChannel: vscode.OutputChannel;
+    secretsChanged: (listener: () => void) => vscode.Disposable;
+}
+
+const COMMANDS: Record<PanelCommand, string> = {
+    setUp: 'dependency-advisor.setUpAiProvider',
+    removeKey: 'dependency-advisor.removeAiApiKey',
+    testConnection: 'dependency-advisor.testAiConnection',
+    openSettings: 'dependency-advisor.openAiSettings'
+};
+
+function createActions(options: PanelOptions): PanelActions {
+    const { ai, outputChannel } = options;
+
+    return {
+        async readStatus() {
+            const settings = ai.configuration.read();
+            const provider = findAiProvider(settings.provider ?? 'openai');
+            const hasStoredKey = provider === undefined ? false : await ai.keys.has(provider.id);
+
+            return createAiStatusView({ settings, hasStoredKey });
+        },
+        async runCommand(command) {
+            await vscode.commands.executeCommand(COMMANDS[command]);
+        },
+        async recommend(question, signal): Promise<RecommendOutcome> {
+            const prepared = await prepareChatProvider(ai.configuration.read(), ai.keys);
+
+            if (!prepared.ok) {
+                return { kind: 'not-ready', message: prepared.problems.join(' ') };
+            }
+
+            const { provider, connection } = prepared.prepared;
+
+            if (!await ensureConsent(ai, connection.host, connection.isLocal, connection.provider.requiresApiKey)) {
+                return { kind: 'declined' };
+            }
+
+            if (!await options.ensureProjectContext()) {
+                return { kind: 'failed', message: 'The Maven project could not be inspected. See the Dependency Advisor Output channel for details.' };
+            }
+
+            const projectContext = await chooseProject(options.projectContextStore);
+
+            if (projectContext === undefined) {
+                return { kind: 'declined' };
+            }
+
+            if (signal.aborted) {
+                return { kind: 'cancelled' };
+            }
+
+            const summaryLimit = readSummaryLimit();
+            const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
+            const projectNote = describeSummarySize(summary, formatProjectSummary(summary));
+
+            try {
+                const result = await raceWithAbort(
+                    recommendDependencies({ provider, search: createSearch(), maxSummaryDependencies: summaryLimit }, projectContext, question, signal),
+                    signal,
+                    () => new ProviderError('cancelled', 'The request was cancelled.')
+                );
+
+                outputChannel.appendLine('');
+                formatResultForOutput(question, result, projectNote).forEach((line) => outputChannel.appendLine(line));
+
+                return { kind: 'result', result, projectNote };
+            } catch (error) {
+                if (isProviderError(error) && error.kind === 'cancelled') {
+                    return { kind: 'cancelled' };
+                }
+
+                const message = describeAdvisorError(error);
+
+                outputChannel.appendLine(`Recommend Dependencies failed. ${message}`);
+
+                return { kind: 'failed', message };
+            }
+        },
+        async copy(snippet, artifactId) {
+            await vscode.env.clipboard.writeText(snippet);
+            void vscode.window.showInformationMessage(`Dependency Advisor: The Maven dependency for ${artifactId} was copied to the clipboard.`);
+        }
+    };
+}
+
+class DependencyAdvisorPanelProvider implements vscode.WebviewViewProvider {
+    private controller: PanelController | undefined;
+
+    public constructor(private readonly extensionUri: vscode.Uri, private readonly options: PanelOptions) {}
+
+    public resolveWebviewView(webviewView: vscode.WebviewView): void {
+        const mediaRoot = vscode.Uri.joinPath(this.extensionUri, 'media');
+        const { webview } = webviewView;
+
+        webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
+
+        const nonce = createNonce();
+
+        webview.html = createPanelHtml({
+            cspSource: webview.cspSource,
+            nonce,
+            scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, 'panel.js')).toString(),
+            styleUri: webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, 'panel.css')).toString()
+        });
+
+        this.controller?.dispose();
+
+        const controller = new PanelController(createActions(this.options), {
+            post: (message) => {
+                void webview.postMessage(message);
+            }
+        });
+
+        this.controller = controller;
+
+        const refresh = (): void => {
+            void controller.refresh();
+        };
+
+        const subscriptions = [
+            webview.onDidReceiveMessage((message: unknown) => {
+                void controller.handle(message);
+            }),
+            webviewView.onDidChangeVisibility(() => {
+                if (webviewView.visible) {
+                    refresh();
+                }
+            }),
+            vscode.workspace.onDidChangeConfiguration((event) => {
+                if (event.affectsConfiguration('dependencyAdvisor.ai')) {
+                    refresh();
+                }
+            }),
+            this.options.secretsChanged(refresh)
+        ];
+
+        webviewView.onDidDispose(() => {
+            controller.dispose();
+            subscriptions.forEach((subscription) => subscription.dispose());
+        });
+    }
+}
+
+export function registerDependencyAdvisorPanel(context: vscode.ExtensionContext, options: PanelOptions): void {
+    const provider = new DependencyAdvisorPanelProvider(context.extensionUri, options);
+
+    context.subscriptions.push(
+        vscode.window.registerWebviewViewProvider(PANEL_VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: true } }),
+        vscode.commands.registerCommand('dependency-advisor.showPanel', async () => {
+            await vscode.commands.executeCommand('workbench.view.extension.dependencyAdvisor');
+        })
+    );
+}

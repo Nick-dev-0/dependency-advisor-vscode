@@ -6,6 +6,7 @@ import { MavenProjectContextStore } from './maven/maven-project-context-store';
 import { clearJarIndexCache } from './maven/jar-index-cache';
 import { registerAiSetupCommands } from './ai/vscode-ai-setup';
 import { registerRecommendDependenciesCommand } from './commands/recommend-dependencies-command';
+import { registerDependencyAdvisorPanel } from './panel/vscode-panel';
 
 function isPomUri(uri: vscode.Uri): boolean {
     return uri.scheme === 'file'
@@ -132,6 +133,14 @@ export function activate(context: vscode.ExtensionContext): void {
         ensureProjectContext: () => runProjectInspection(false, false),
         ai: aiDependencies,
         outputChannel
+    });
+
+    registerDependencyAdvisorPanel(context, {
+        projectContextStore,
+        ensureProjectContext: () => runProjectInspection(false, false),
+        ai: aiDependencies,
+        outputChannel,
+        secretsChanged: (listener) => context.secrets.onDidChange(() => listener())
     });
 
     const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {

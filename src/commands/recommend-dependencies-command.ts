@@ -21,7 +21,7 @@ const MAX_CLARIFICATION_ROUNDS = 3;
 const TITLE = 'Dependency Advisor: Recommend Dependencies';
 const AI_SETTINGS_PREFIX = 'dependencyAdvisor.ai';
 
-function readSummaryLimit(): number {
+export function readSummaryLimit(): number {
     return resolveSummaryLimit(vscode.workspace.getConfiguration(AI_SETTINGS_PREFIX).get<unknown>('maxDependenciesInSummary'));
 }
 
@@ -40,7 +40,7 @@ interface RecommendationQuickPickItem extends vscode.QuickPickItem {
     recommendation: Recommendation;
 }
 
-function createSearch(): ArtifactSearch {
+export function createSearch(): ArtifactSearch {
     const service = new MavenCentralArtifactService();
 
     return {
@@ -49,7 +49,7 @@ function createSearch(): ArtifactSearch {
     };
 }
 
-async function chooseProject(projectContextStore: MavenProjectContextStore): Promise<MavenProjectContext | undefined> {
+export async function chooseProject(projectContextStore: MavenProjectContextStore): Promise<MavenProjectContext | undefined> {
     const projectContexts = [...projectContextStore.getAll().entries()];
 
     if (projectContexts.length === 0) {
@@ -70,7 +70,7 @@ async function chooseProject(projectContextStore: MavenProjectContextStore): Pro
     return (await vscode.window.showQuickPick(items, { title: TITLE, placeHolder: 'Choose the Maven project', ignoreFocusOut: true }))?.projectContext;
 }
 
-async function ensureConsent(ai: AiSetupDependencies, host: string, isLocal: boolean, apiKeyRequired: boolean): Promise<boolean> {
+export async function ensureConsent(ai: AiSetupDependencies, host: string, isLocal: boolean, apiKeyRequired: boolean): Promise<boolean> {
     if (ai.consent.has(host)) {
         return true;
     }

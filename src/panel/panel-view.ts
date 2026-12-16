@@ -1,0 +1,96 @@
+import type { AiSettings } from '../ai/ai-connection';
+import { resolveAiConnection } from '../ai/ai-connection';
+import { describePresence, describeRelease, formatUsage } from '../commands/recommendation-display';
+import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
+import type { AiStatusView, PanelResultView, ResultCardView } from './panel-protocol';
+import { MAX_PANEL_CARDS } from './panel-protocol';
+
+export interface AiStatusInput {
+    settings: AiSettings;
+    hasStoredKey: boolean;
+}
+
+export function createAiStatusView(input: AiStatusInput): AiStatusView {
+    const resolved = resolveAiConnection(input.settings);
+
+    if (!resolved.ok) {
+        const configured = (input.settings.model ?? '').trim() !== '';
+
+        return {
+            ready: false,
+            headline: configured ? 'The AI settings need attention.' : 'The AI provider is not set up yet.',
+            details: configured ? resolved.problems : ['Choose a provider, a model and, if it needs one, an API key.'],
+            setUpLabel: configured ? 'Fix the setup' : 'Set up',
+            canTest: false,
+            canRemoveKey: input.hasStoredKey
+        };
+    }
+
+    const { connection } = resolved;
+    const missingKey = connection.provider.requiresApiKey && !input.hasStoredKey;
+    const keyLine = input.hasStoredKey
+        ? 'An API key is stored on this computer.'
+        : connection.provider.requiresApiKey ? 'No API key is stored yet.' : 'This server does not need an API key.';
+    const destination = connection.isLocal
+        ? `Requests go to ${connection.host}, which is on your own computer.`
+        : `Requests go straight to ${connection.host}.`;
+
+    return {
+        ready: !missingKey,
+        headline: `${connection.provider.label}, model ${connection.model}`,
+        details: [keyLine, destination],
+        setUpLabel: missingKey ? 'Add the API key' : 'Change provider',
+        canTest: !missingKey,
+        canRemoveKey: input.hasStoredKey
+    };
+}
+
+function createCard(recommendation: Recommendation, index: number): ResultCardView {
+    const release = describeRelease(recommendation);
+    const versionKind = recommendation.versionManaged ? 'version managed by the project' : 'latest stable release';
+
+    return {
+        index,
+        title: `${recommendation.groupId}:${recommendation.artifactId}`,
+        confidence: `${recommendation.confidence} confidence`,
+        versionLine: `${recommendation.version}, ${versionKind}`,
+        facts: [describePresence(recommendation), ...(release === undefined ? [] : [release]), `Scope ${recommendation.scope}`],
+        reason: recommendation.reason,
+        ...(recommendation.tradeoffs === undefined ? {} : { tradeoffs: recommendation.tradeoffs }),
+        snippet: recommendation.snippet
+    };
+}
+
+function notFoundLine(unverifiedSuggestions: readonly string[]): { notFound?: string } {
+    return unverifiedSuggestions.length === 0 ? {} : { notFound: unverifiedSuggestions.join(', ') };
+}
+
+export function createResultView(result: AdvisorResult, projectNote?: string): PanelResultView {
+    const common = {
+        ...(projectNote === undefined ? {} : { projectNote }),
+        ...(formatUsage(result.usage) === undefined ? {} : { usage: formatUsage(result.usage) as string })
+    };
+
+    if (result.kind === 'clarification') {
+        return { kind: 'clarification', message: result.message, ...common };
+    }
+
+    if (result.kind === 'no-candidates') {
+        return { kind: 'no-candidates', message: result.message, ...notFoundLine(result.unverifiedSuggestions), warnings: result.warnings, ...common };
+    }
+
+    const notRecommended = result.considered
+        .filter((artifact) => !artifact.recommended)
+        .map((artifact) => `${artifact.groupId}:${artifact.artifactId} ${artifact.version}`);
+
+    return {
+        kind: 'recommendations',
+        summary: result.summary,
+        cards: result.recommendations.slice(0, MAX_PANEL_CARDS).map(createCard),
+        considered: `Considered ${result.considered.length} ${result.considered.length === 1 ? 'artifact' : 'artifacts'} from Maven Central.`,
+        ...(notRecommended.length === 0 ? {} : { notRecommended: notRecommended.join(', ') }),
+        ...notFoundLine(result.unverifiedSuggestions),
+        warnings: result.warnings,
+        ...common
+    };
+}

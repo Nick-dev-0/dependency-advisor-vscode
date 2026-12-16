@@ -48,8 +48,30 @@
             {
                 "command": "dependency-advisor.openAiSettings",
                 "title": "Dependency Advisor: Open AI Settings"
+            },
+            {
+                "command": "dependency-advisor.showPanel",
+                "title": "Dependency Advisor: Show Panel"
             }
         ],
+        "viewsContainers": {
+            "activitybar": [
+                {
+                    "id": "dependencyAdvisor",
+                    "title": "Dependency Advisor",
+                    "icon": "media/icon.svg"
+                }
+            ]
+        },
+        "views": {
+            "dependencyAdvisor": [
+                {
+                    "type": "webview",
+                    "id": "dependencyAdvisor.panel",
+                    "name": "Recommendations"
+                }
+            ]
+        },
         "configuration": {
             "title": "Dependency Advisor",
             "properties": {
