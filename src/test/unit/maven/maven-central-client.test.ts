@@ -183,6 +183,33 @@ suite('MavenCentralSearchClient', () => {
         await assert.rejects(() => client.search('guice', { timeoutMs: 25 }), /timed out after 25ms/);
     });
 
+    test('search stops when the caller cancels and says so', async () => {
+        const controller = new AbortController();
+        const client = new MavenCentralSearchClient((_input, init) => new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        }));
+        const pending = client.search('guice', { signal: controller.signal });
+
+        controller.abort();
+
+        await assert.rejects(pending, /cancelled/);
+    });
+
+    test('search does not start when the caller has already cancelled', async () => {
+        const controller = new AbortController();
+        let calls = 0;
+        const client = new MavenCentralSearchClient(async (_input, init) => {
+            calls++;
+            init?.signal?.throwIfAborted();
+            return createJsonResponse(sampleResponse);
+        });
+
+        controller.abort();
+
+        await assert.rejects(client.search('guice', { signal: controller.signal }), /cancelled/);
+        assert.ok(calls <= 1);
+    });
+
     test('search reports invalid JSON', async () => {
         const client = new MavenCentralSearchClient(async () => new Response('{ invalid JSON', {
             status: 200,

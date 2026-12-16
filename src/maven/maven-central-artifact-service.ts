@@ -6,6 +6,7 @@ export interface MavenCentralArtifactSearchOptions {
     rows?: number;
     start?: number;
     timeoutMs?: number;
+    signal?: AbortSignal;
 }
 
 export class MavenCentralArtifactService {

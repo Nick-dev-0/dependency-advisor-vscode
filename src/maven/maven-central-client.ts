@@ -9,6 +9,7 @@ export interface MavenCentralSearchOptions {
     start?: number;
     core?: 'gav';
     timeoutMs?: number;
+    signal?: AbortSignal;
 }
 
 export class MavenCentralSearchError extends Error {
@@ -105,6 +106,8 @@ export class MavenCentralSearchClient {
             url.searchParams.set('core', options.core);
         }
 
+        const timeoutSignal = AbortSignal.timeout(timeoutMs);
+        const requestSignal = options.signal === undefined ? timeoutSignal : AbortSignal.any([options.signal, timeoutSignal]);
         let httpResponse: Response;
 
         try {
@@ -113,9 +116,13 @@ export class MavenCentralSearchClient {
                 headers: {
                     Accept: 'application/json'
                 },
-                signal: AbortSignal.timeout(timeoutMs)
+                signal: requestSignal
             });
         } catch (error: unknown) {
+            if (options.signal?.aborted) {
+                throw new MavenCentralSearchError('Maven Central search was cancelled.');
+            }
+
             if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
                 throw new MavenCentralSearchError(`Maven Central search request timed out after ${timeoutMs}ms.`);
             }
@@ -140,6 +147,10 @@ export class MavenCentralSearchClient {
         try {
             responseBody = await httpResponse.json();
         } catch (error: unknown) {
+            if (options.signal?.aborted) {
+                throw new MavenCentralSearchError('Maven Central search was cancelled.');
+            }
+
             if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
                 throw new MavenCentralSearchError(`Maven Central search request timed out after ${timeoutMs}ms.`);
             }

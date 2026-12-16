@@ -2,20 +2,46 @@ import { ProviderError } from '../ai/chat-provider';
 import type { MavenCentralArtifact, MavenCentralArtifactSearchResult } from '../models/maven-central-artifact';
 import type { MavenCentralArtifactVersionSearchResult } from '../models/maven-central-artifact-version';
 import { mapWithConcurrency } from './concurrency';
+import { runHedged } from './hedged-request';
 import { isPreReleaseVersion, pickNewestStableVersion } from './version-utils';
 
 export const DEFAULT_MAX_CANDIDATES = 12;
 export const DEFAULT_ROWS_PER_SEARCH = 8;
-export const DEFAULT_SEARCH_CONCURRENCY = 3;
+export const DEFAULT_SEARCH_CONCURRENCY = 4;
+export const DEFAULT_METADATA_CONCURRENCY = 12;
+// Maven Central usually answers within a fraction of a second, so a request that takes longer is treated as stuck.
+export const DEFAULT_SEARCH_DEADLINE_MS = 10_000;
+export const DEFAULT_SEARCH_HEDGE_MS = 4_000;
+export const DEFAULT_METADATA_DEADLINE_MS = 8_000;
+export const DEFAULT_METADATA_HEDGE_MS = 2_000;
+export const SLOW_REQUEST_MS = 3_000;
 
 const MAX_SEARCH_TERM_LENGTH = 60;
+const MAX_REPORTED_SLOW_REQUESTS = 5;
 const VERSION_LOOKUP_ROWS = 100;
 const COORDINATE_PART = /^[A-Za-z0-9_.-]{1,100}$/;
 const VERSION_TEXT = /^[A-Za-z0-9_.+~-]{1,100}$/;
 
+export interface LookupOptions {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+}
+
+export interface ArtifactMetadata {
+    release?: string;
+    latest?: string;
+    versions: string[];
+    lastUpdated?: number;
+}
+
 export interface ArtifactSearch {
-    searchArtifacts(query: string, options?: { rows?: number; start?: number }): Promise<MavenCentralArtifactSearchResult>;
-    searchArtifactVersions(groupId: string, artifactId: string, options?: { rows?: number; start?: number }): Promise<MavenCentralArtifactVersionSearchResult>;
+    searchArtifacts(query: string, options?: LookupOptions & { rows?: number; start?: number }): Promise<MavenCentralArtifactSearchResult>;
+    searchArtifactVersions(groupId: string, artifactId: string, options?: LookupOptions & { rows?: number; start?: number }): Promise<MavenCentralArtifactVersionSearchResult>;
+    // Optional. Reads the plain metadata file of an artifact, which is much quicker and more current than the search index.
+    // Resolves to undefined when the artifact does not exist.
+    readArtifactMetadata?(groupId: string, artifactId: string, options?: LookupOptions): Promise<ArtifactMetadata | undefined>;
+    // Optional. Reads the packaging of one released version, so parent and BOM artifacts can be left out.
+    readArtifactPackaging?(groupId: string, artifactId: string, version: string, options?: LookupOptions): Promise<string | undefined>;
 }
 
 export interface SuggestedArtifact {
@@ -32,6 +58,12 @@ export interface RetrievalOptions {
     maxCandidates?: number;
     rowsPerSearch?: number;
     concurrency?: number;
+    metadataConcurrency?: number;
+    searchDeadlineMs?: number;
+    searchHedgeMs?: number;
+    metadataDeadlineMs?: number;
+    metadataHedgeMs?: number;
+    timer?: () => number;
     signal?: AbortSignal;
 }
 
@@ -44,12 +76,21 @@ export interface RetrievedCandidate {
     versionCount?: number;
 }
 
+export interface SlowRequest {
+    label: string;
+    ms: number;
+    // Missing when the request failed.
+    attempts?: number;
+    failed: boolean;
+}
+
 export interface RetrievalResult {
     candidates: RetrievedCandidate[];
     unverifiedSuggestions: string[];
     warnings: string[];
     failedSearches: number;
     totalSearches: number;
+    slowRequests: SlowRequest[];
 }
 
 export function sanitizeSearchTerm(term: string): string | undefined {
@@ -70,6 +111,14 @@ function describeFailure(error: unknown): string {
     return error instanceof Error ? error.message : 'unknown error';
 }
 
+
+function isRetryable(error: unknown): boolean {
+    const statusCode = typeof error === 'object' && error !== null ? (error as { statusCode?: unknown }).statusCode : undefined;
+
+    // A stuck or broken connection is worth another try. An answer such as 429 or 404 would only repeat.
+    return typeof statusCode !== 'number' || statusCode >= 500;
+}
+
 type SearchTask =
     | { kind: 'term'; term: string }
     | { kind: 'suggested'; artifact: SuggestedArtifact };
@@ -77,7 +126,28 @@ type SearchTask =
 interface TaskOutcome {
     task: SearchTask;
     artifacts: MavenCentralArtifact[];
+    metadata?: ArtifactMetadata;
+    notFound?: boolean;
+    metadataFailed?: boolean;
     failure?: string;
+}
+
+interface FoundArtifact {
+    artifact: MavenCentralArtifact;
+    metadata?: ArtifactMetadata;
+    metadataFailed?: boolean;
+}
+
+interface ResolvedCandidate {
+    candidate?: RetrievedCandidate;
+    warning?: string;
+    withoutStableRelease?: string;
+}
+
+interface ChosenRelease {
+    version?: string;
+    timestamp?: number;
+    versionCount: number;
 }
 
 function throwIfCancelled(signal: AbortSignal | undefined): void {
@@ -86,10 +156,53 @@ function throwIfCancelled(signal: AbortSignal | undefined): void {
     }
 }
 
+// The newest stable release from the metadata file, and the time it was published when that is known for certain.
+function chooseRelease(metadata: ArtifactMetadata, artifact: MavenCentralArtifact): ChosenRelease | undefined {
+    const versions = metadata.versions.filter(isValidVersionText);
+    const lastDeployed = metadata.release ?? metadata.latest;
+
+    if (versions.length === 0 && lastDeployed === undefined) {
+        return undefined;
+    }
+
+    const usableLast = lastDeployed !== undefined && isValidVersionText(lastDeployed) && !isPreReleaseVersion(lastDeployed) ? lastDeployed : undefined;
+    const version = usableLast ?? pickNewestStableVersion(versions.map((entry) => ({ version: entry })));
+    const versionCount = Math.max(metadata.versions.length, 1);
+
+    if (version === undefined) {
+        return { versionCount };
+    }
+
+    // The metadata file is rewritten whenever something is published, so its time belongs to the last published version only.
+    const timestamp = version === lastDeployed && metadata.lastUpdated !== undefined
+        ? metadata.lastUpdated
+        : artifact.latestVersion === version ? artifact.timestamp : undefined;
+
+    return { version, versionCount, ...(timestamp === undefined ? {} : { timestamp }) };
+}
+
+function describeWithoutStableRelease(names: readonly string[]): string | undefined {
+    if (names.length === 0) {
+        return undefined;
+    }
+
+    if (names.length === 1) {
+        return `${names[0]} was left out because it has no stable release.`;
+    }
+
+    return `${names.length} artifacts were left out because they have no stable release, such as ${names[0]} and ${names[1]}.`;
+}
+
 export async function retrieveCandidates(search: ArtifactSearch, plan: RetrievalPlan, options: RetrievalOptions = {}): Promise<RetrievalResult> {
     const maxCandidates = options.maxCandidates ?? DEFAULT_MAX_CANDIDATES;
     const rows = options.rowsPerSearch ?? DEFAULT_ROWS_PER_SEARCH;
+    const searchDeadlineMs = options.searchDeadlineMs ?? DEFAULT_SEARCH_DEADLINE_MS;
+    const searchHedgeMs = options.searchHedgeMs ?? DEFAULT_SEARCH_HEDGE_MS;
+    const metadataDeadlineMs = options.metadataDeadlineMs ?? DEFAULT_METADATA_DEADLINE_MS;
+    const metadataHedgeMs = options.metadataHedgeMs ?? DEFAULT_METADATA_HEDGE_MS;
+    const timer = options.timer ?? (() => performance.now());
     const warnings: string[] = [];
+    const slowRequests: SlowRequest[] = [];
 
     const terms = [...new Set(plan.searchTerms.map(sanitizeSearchTerm).filter((term): term is string => term !== undefined))];
     const suggestions = plan.suggestedArtifacts.filter((artifact) => isValidCoordinatePart(artifact.groupId) && isValidCoordinatePart(artifact.artifactId));
@@ -99,30 +212,91 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
         ...terms.map((term): SearchTask => ({ kind: 'term', term }))
     ];
 
-    const outcomes = await mapWithConcurrency(tasks, options.concurrency ?? DEFAULT_SEARCH_CONCURRENCY, async (task): Promise<TaskOutcome> => {
+    // A second attempt starts when the first one is slow, and the first answer wins.
+    const timed = async <T>(label: string, kind: 'search' | 'metadata', call: (signal: AbortSignal, timeoutMs: number) => Promise<T>): Promise<T> => {
+        const timeoutMs = kind === 'search' ? searchDeadlineMs : metadataDeadlineMs;
+        const startedAt = timer();
+        const note = (attempts: number | undefined): void => {
+            const ms = Math.round(timer() - startedAt);
+
+            if (ms >= SLOW_REQUEST_MS) {
+                slowRequests.push({ label, ms, failed: attempts === undefined, ...(attempts === undefined ? {} : { attempts }) });
+            }
+        };
+
+        try {
+            const { value, attempts } = await runHedged((signal) => call(signal, timeoutMs), {
+                hedgeAfterMs: kind === 'search' ? searchHedgeMs : metadataHedgeMs,
+                shouldRetry: isRetryable,
+                ...(options.signal === undefined ? {} : { signal: options.signal })
+            });
+
+            note(attempts);
+
+            return value;
+        } catch (error) {
+            note(undefined);
+            throw error;
+        }
+    };
+
+    const readMetadata = search.readArtifactMetadata?.bind(search);
+    const readPackaging = search.readArtifactPackaging?.bind(search);
+
+    const lookUpSuggestion = async (artifact: SuggestedArtifact): Promise<TaskOutcome> => {
+        const task: SearchTask = { kind: 'suggested', artifact };
+        const name = `${artifact.groupId}:${artifact.artifactId}`;
+        let metadataFailed = false;
+
+        if (readMetadata !== undefined) {
+            try {
+                const metadata = await timed(`Metadata of ${name}`, 'metadata', (signal, timeoutMs) => readMetadata(artifact.groupId, artifact.artifactId, { timeoutMs, signal }));
+
+                return metadata === undefined ? { task, artifacts: [], notFound: true } : { task, artifacts: [], metadata };
+            } catch {
+                throwIfCancelled(options.signal);
+                metadataFailed = true;
+            }
+        }
+
+        const query = `g:"${artifact.groupId}" AND a:"${artifact.artifactId}"`;
+        const result = await timed(`Lookup of ${name}`, 'search', (signal, timeoutMs) => search.searchArtifacts(query, { rows: 1, timeoutMs, signal }));
+
+        return { task, artifacts: result.artifacts, ...(metadataFailed ? { metadataFailed } : {}) };
+    };
+
+    const runTask = async (task: SearchTask): Promise<TaskOutcome> => {
         throwIfCancelled(options.signal);
 
         try {
             if (task.kind === 'suggested') {
-                const query = `g:"${task.artifact.groupId}" AND a:"${task.artifact.artifactId}"`;
-                const result = await search.searchArtifacts(query, { rows: 1 });
-
-                return { task, artifacts: result.artifacts };
+                return await lookUpSuggestion(task.artifact);
             }
 
-            const result = await search.searchArtifacts(task.term, { rows });
+            const result = await timed(`Search for "${task.term}"`, 'search', (signal, timeoutMs) => search.searchArtifacts(task.term, { rows, timeoutMs, signal }));
 
             return { task, artifacts: result.artifacts };
         } catch (error) {
             return { task, artifacts: [], failure: describeFailure(error) };
         }
-    });
+    };
+
+    const suggestedTasks = tasks.filter((task) => task.kind === 'suggested');
+    const termTasks = tasks.filter((task) => task.kind === 'term');
+    const suggestedConcurrency = readMetadata === undefined ? options.concurrency ?? DEFAULT_SEARCH_CONCURRENCY : options.metadataConcurrency ?? DEFAULT_METADATA_CONCURRENCY;
+
+    // Both groups run at the same time, so a slow search never holds up the quick metadata lookups.
+    const [suggestedOutcomes, termOutcomes] = await Promise.all([
+        mapWithConcurrency(suggestedTasks, suggestedConcurrency, runTask),
+        mapWithConcurrency(termTasks, options.concurrency ?? DEFAULT_SEARCH_CONCURRENCY, runTask)
+    ]);
+    const outcomes = [...suggestedOutcomes, ...termOutcomes];
 
     throwIfCancelled(options.signal);
 
     const failedSearches = outcomes.filter((outcome) => outcome.failure !== undefined).length;
     const unverifiedSuggestions: string[] = [];
-    const found = new Map<string, MavenCentralArtifact>();
+    const found = new Map<string, FoundArtifact>();
 
     for (const outcome of outcomes) {
         if (outcome.failure !== undefined) {
@@ -134,14 +308,26 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
 
         if (outcome.task.kind === 'suggested') {
             const { groupId, artifactId } = outcome.task.artifact;
-            const exact = outcome.artifacts.find((artifact) => artifact.groupId === groupId && artifact.artifactId === artifactId);
+            const key = `${groupId}:${artifactId}`;
 
-            if (exact === undefined) {
-                unverifiedSuggestions.push(`${groupId}:${artifactId}`);
+            if (outcome.notFound === true) {
+                unverifiedSuggestions.push(key);
                 continue;
             }
 
-            found.set(`${groupId}:${artifactId}`, exact);
+            if (outcome.metadata !== undefined) {
+                found.set(key, { artifact: { groupId, artifactId }, metadata: outcome.metadata });
+                continue;
+            }
+
+            const exact = outcome.artifacts.find((artifact) => artifact.groupId === groupId && artifact.artifactId === artifactId);
+
+            if (exact === undefined) {
+                unverifiedSuggestions.push(key);
+                continue;
+            }
+
+            found.set(key, { artifact: exact, ...(outcome.metadataFailed === true ? { metadataFailed: true } : {}) });
             continue;
         }
 
@@ -149,14 +335,14 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
             const key = `${artifact.groupId}:${artifact.artifactId}`;
 
             if (!found.has(key)) {
-                found.set(key, artifact);
+                found.set(key, { artifact });
             }
         }
     }
 
     // Names and versions go into a prompt, so anything that could not be a real Maven name is dropped
     // before it gets there. Maven Central already limits these characters, so this is a second line of defence.
-    const wellFormed = [...found.values()].filter((artifact) =>
+    const wellFormed = [...found.values()].filter(({ artifact }) =>
         isValidCoordinatePart(artifact.groupId)
         && isValidCoordinatePart(artifact.artifactId)
         && (artifact.latestVersion === undefined || isValidVersionText(artifact.latestVersion))
@@ -168,53 +354,112 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
     }
 
     const usable = wellFormed
-        .filter((artifact) => artifact.latestVersion !== undefined && artifact.packaging !== 'pom')
+        .filter((entry) => (entry.artifact.latestVersion !== undefined || entry.metadata !== undefined) && entry.artifact.packaging !== 'pom')
         .slice(0, maxCandidates);
 
-    const resolved = await mapWithConcurrency(usable, options.concurrency ?? DEFAULT_SEARCH_CONCURRENCY, async (artifact): Promise<RetrievedCandidate | undefined> => {
+    const resolve = async (entry: FoundArtifact): Promise<ResolvedCandidate> => {
         throwIfCancelled(options.signal);
 
-        const latest = artifact.latestVersion as string;
-        let version: string | undefined = isPreReleaseVersion(latest) ? undefined : latest;
-        let timestamp = artifact.timestamp;
+        const { artifact } = entry;
+        const name = `${artifact.groupId}:${artifact.artifactId}`;
+        let metadata = entry.metadata;
 
-        if (version === undefined) {
+        if (metadata === undefined && entry.metadataFailed !== true && readMetadata !== undefined) {
             try {
-                const versions = await search.searchArtifactVersions(artifact.groupId, artifact.artifactId, { rows: VERSION_LOOKUP_ROWS });
-
-                version = pickNewestStableVersion(versions.versions);
-                timestamp = versions.versions.find((release) => release.version === version)?.timestamp;
-            } catch (error) {
-                warnings.push(`The versions of ${artifact.groupId}:${artifact.artifactId} could not be loaded. ${describeFailure(error)}`);
-                return undefined;
+                metadata = await timed(`Metadata of ${name}`, 'metadata', (signal, timeoutMs) => readMetadata(artifact.groupId, artifact.artifactId, { timeoutMs, signal }));
+            } catch {
+                throwIfCancelled(options.signal);
             }
+        }
+
+        const chosen = metadata === undefined ? undefined : chooseRelease(metadata, artifact);
+        let version: string | undefined;
+        let timestamp: number | undefined;
+        let versionCount = artifact.versionCount;
+
+        if (chosen !== undefined) {
+            if (chosen.version === undefined) {
+                return { withoutStableRelease: name };
+            }
+
+            version = chosen.version;
+            timestamp = chosen.timestamp;
+            versionCount = chosen.versionCount;
+        } else {
+            const latest = artifact.latestVersion;
+
+            if (latest === undefined) {
+                return {};
+            }
+
+            version = isPreReleaseVersion(latest) ? undefined : latest;
+            timestamp = artifact.timestamp;
 
             if (version === undefined) {
-                warnings.push(`${artifact.groupId}:${artifact.artifactId} was left out because it has no stable release.`);
-                return undefined;
+                try {
+                    const versions = await timed(`Versions of ${name}`, 'search', (signal, timeoutMs) => search.searchArtifactVersions(artifact.groupId, artifact.artifactId, { rows: VERSION_LOOKUP_ROWS, timeoutMs, signal }));
+
+                    version = pickNewestStableVersion(versions.versions);
+                    timestamp = versions.versions.find((release) => release.version === version)?.timestamp;
+                } catch (error) {
+                    throwIfCancelled(options.signal);
+
+                    return { warning: `The versions of ${name} could not be loaded. ${describeFailure(error)}` };
+                }
+
+                if (version === undefined) {
+                    return { withoutStableRelease: name };
+                }
+
+                if (!isValidVersionText(version)) {
+                    return { warning: `${name} was left out because its newest stable version is not valid.` };
+                }
+            }
+        }
+
+        let packaging = artifact.packaging;
+
+        if (packaging === undefined && readPackaging !== undefined) {
+            try {
+                packaging = await timed(`Packaging of ${name}`, 'metadata', (signal, timeoutMs) => readPackaging(artifact.groupId, artifact.artifactId, version as string, { timeoutMs, signal }));
+            } catch {
+                throwIfCancelled(options.signal);
             }
 
-            if (!isValidVersionText(version)) {
-                warnings.push(`${artifact.groupId}:${artifact.artifactId} was left out because its newest stable version is not valid.`);
-                return undefined;
+            if (packaging === 'pom') {
+                return {};
             }
         }
 
         return {
-            groupId: artifact.groupId,
-            artifactId: artifact.artifactId,
-            version,
-            ...(artifact.packaging === undefined ? {} : { packaging: artifact.packaging }),
-            ...(timestamp === undefined ? {} : { timestamp }),
-            ...(artifact.versionCount === undefined ? {} : { versionCount: artifact.versionCount })
+            candidate: {
+                groupId: artifact.groupId,
+                artifactId: artifact.artifactId,
+                version,
+                ...(packaging === undefined ? {} : { packaging }),
+                ...(timestamp === undefined ? {} : { timestamp }),
+                ...(versionCount === undefined ? {} : { versionCount })
+            }
         };
-    });
+    };
+
+    const resolved = await mapWithConcurrency(usable, options.metadataConcurrency ?? DEFAULT_METADATA_CONCURRENCY, resolve);
+    const withoutStableRelease = resolved.flatMap((entry) => entry.withoutStableRelease === undefined ? [] : [entry.withoutStableRelease]);
+
+    warnings.push(...resolved.flatMap((entry) => entry.warning === undefined ? [] : [entry.warning]));
+
+    const stableWarning = describeWithoutStableRelease(withoutStableRelease);
+
+    if (stableWarning !== undefined) {
+        warnings.push(stableWarning);
+    }
 
     return {
-        candidates: resolved.filter((candidate): candidate is RetrievedCandidate => candidate !== undefined),
+        candidates: resolved.flatMap((entry) => entry.candidate === undefined ? [] : [entry.candidate]),
         unverifiedSuggestions,
         warnings,
         failedSearches,
-        totalSearches: tasks.length
+        totalSearches: tasks.length,
+        slowRequests: [...slowRequests].sort((left, right) => right.ms - left.ms).slice(0, MAX_REPORTED_SLOW_REQUESTS)
     };
 }
