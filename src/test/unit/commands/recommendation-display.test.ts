@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { ProviderError } from '../../../ai/chat-provider';
 import { StructuredOutputError } from '../../../ai/structured-output';
-import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, describeSearch, describeTimings, formatRunStartedForOutput, describePresence, describeRelease, formatResultForOutput, formatUsage } from '../../../commands/recommendation-display';
+import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, describeSearch, describeTimings, formatRunStartedForOutput, describePresence, describeRelease, describeSlowRequests, formatResultForOutput, formatUsage } from '../../../commands/recommendation-display';
 import { AdvisorError } from '../../../recommend/dependency-advisor';
 import type { AdvisorResult, Recommendation } from '../../../recommend/dependency-advisor';
 
@@ -35,6 +35,46 @@ suite('Recommendation display', () => {
         assert.strictEqual(describeRelease(recommendation({ lastReleased: '2024-08-02', monthsSinceRelease: 5, versionCount: 25 })), 'Last release 2024-08-02 (5 months ago), 25 releases');
         assert.strictEqual(describeRelease(recommendation({ lastReleased: '2024-08-02' })), 'Last release 2024-08-02');
         assert.strictEqual(describeRelease(recommendation()), undefined);
+    });
+
+    test('names the newest release when it differs from the version shown', () => {
+        assert.strictEqual(
+            describeRelease(recommendation({ newestVersion: '1.4.0', lastReleased: '2026-12-09', monthsSinceRelease: 0, versionCount: 99 })),
+            'Newest release 1.4.0 on 2026-12-09 (0 months ago), 99 releases'
+        );
+        assert.strictEqual(describeRelease(recommendation({ newestVersion: '1.4.0' })), 'Newest release 1.4.0');
+    });
+
+    test('describes slow requests', () => {
+        assert.deepStrictEqual(describeSlowRequests([
+            { label: 'Search for "embedded database"', ms: 31200, attempts: 2, failed: false },
+            { label: 'Metadata of g:a', ms: 4100, attempts: 1, failed: false },
+            { label: 'Lookup of g:b', ms: 62000, failed: true }
+        ]), [
+            'Slow request. Search for "embedded database" took 31.2 s and a second attempt was needed.',
+            'Slow request. Metadata of g:a took 4.1 s.',
+            'Slow request. Lookup of g:b took 62.0 s and failed.'
+        ]);
+        assert.deepStrictEqual(describeSlowRequests(undefined), []);
+    });
+
+    test('writes slow requests to the output before the time taken', () => {
+        const slowRequests = [{ label: 'Metadata of g:a', ms: 4100, attempts: 2, failed: false }];
+        const found: AdvisorResult = {
+            kind: 'recommendations', summary: 'Use it.', recommendations: [recommendation()], considered: [], unverifiedSuggestions: [],
+            warnings: ['A warning.'], slowRequests, timings: { planMs: 1000, totalMs: 5000 }
+        };
+        const empty: AdvisorResult = {
+            kind: 'no-candidates', message: 'Nothing.', unverifiedSuggestions: [], warnings: [], slowRequests, timings: { planMs: 1000, totalMs: 5000 }
+        };
+
+        for (const result of [found, empty]) {
+            const lines = formatResultForOutput('q', result);
+            const slow = lines.indexOf('Slow request. Metadata of g:a took 4.1 s and a second attempt was needed.');
+
+            assert.ok(slow > 0);
+            assert.ok(lines[slow + 1].startsWith('Time taken.'));
+        }
     });
 
     test('builds the pick list entry', () => {

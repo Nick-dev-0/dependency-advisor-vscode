@@ -71,6 +71,24 @@ suite('Candidate facts', () => {
         assert.strictEqual(facts.version, '2.15.0');
     });
 
+    test('names the newest release when the project manages a different version', () => {
+        const project = createProject([], [{ groupId: 'org.lib', artifactId: 'a', version: '3.1.0' }]);
+
+        const [facts] = buildCandidateFacts([candidate('a', '3.2.0')], createMavenProjectContext(project), NOW);
+
+        assert.strictEqual(facts.newestVersion, '3.2.0');
+    });
+
+    test('does not repeat the version when the managed version is the newest', () => {
+        const project = createProject([], [{ groupId: 'org.lib', artifactId: 'a', version: '3.2.0' }]);
+
+        const [managed] = buildCandidateFacts([candidate('a', '3.2.0')], createMavenProjectContext(project), NOW);
+        const [unmanaged] = buildCandidateFacts([candidate('a', '3.2.0')], createMavenProjectContext(createProject()), NOW);
+
+        assert.ok(!('newestVersion' in managed));
+        assert.ok(!('newestVersion' in unmanaged));
+    });
+
     test('falls back to the original POM for managed versions when there is no effective POM', () => {
         const project = createProject([], [{ groupId: 'org.lib', artifactId: 'a', version: '3.1.0' }]);
 
