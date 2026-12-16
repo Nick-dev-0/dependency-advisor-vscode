@@ -16,6 +16,7 @@ export interface OpenAiChatProviderOptions {
     model: string;
     apiKey?: string;
     dialect: OpenAiDialect;
+    reasoningEffort?: string;
     timeoutMs?: number;
     maxResponseBytes?: number;
     fetchImplementation?: typeof fetch;
@@ -114,6 +115,7 @@ export class OpenAiChatProvider implements ChatProvider {
     private readonly model: string;
     private readonly apiKey: string | undefined;
     private readonly dialect: OpenAiDialect;
+    private readonly reasoningEffort: string | undefined;
     private readonly timeoutMs: number;
     private readonly maxResponseBytes: number;
     private readonly fetchImplementation: typeof fetch;
@@ -126,6 +128,7 @@ export class OpenAiChatProvider implements ChatProvider {
         this.model = options.model;
         this.apiKey = options.apiKey === undefined || options.apiKey === '' ? undefined : options.apiKey;
         this.dialect = options.dialect;
+        this.reasoningEffort = options.reasoningEffort === undefined || options.reasoningEffort === '' ? undefined : options.reasoningEffort;
         this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
         this.maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
         this.fetchImplementation = options.fetchImplementation ?? fetch;
@@ -180,6 +183,10 @@ export class OpenAiChatProvider implements ChatProvider {
 
         if (request.temperature !== undefined) {
             body.temperature = request.temperature;
+        }
+
+        if (this.reasoningEffort !== undefined) {
+            body.reasoning_effort = this.reasoningEffort;
         }
 
         if (request.maxOutputTokens !== undefined) {
@@ -253,8 +260,11 @@ export class OpenAiChatProvider implements ChatProvider {
     private createHttpError(status: number, body: string): ProviderError {
         const { kind, summary } = classifyStatus(status);
         const detail = extractErrorDetail(body, this.apiKey);
+        const effortHint = kind === 'invalid-request' && this.reasoningEffort !== undefined && /reason/i.test(detail)
+            ? ' If this model does not support a reasoning effort, clear the reasoning effort setting.'
+            : '';
 
-        return new ProviderError(kind, `${summary} (HTTP ${status}).${detail === '' ? '' : ` ${detail}`}`, { status });
+        return new ProviderError(kind, `${summary} (HTTP ${status}).${detail === '' ? '' : ` ${detail}`}${effortHint}`, { status });
     }
 
     private parseResponse(body: string): ChatResponse {

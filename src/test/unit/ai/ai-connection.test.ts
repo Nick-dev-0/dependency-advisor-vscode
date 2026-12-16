@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
-import { MAX_MODEL_NAME_LENGTH, parseBaseUrl, resolveAiConnection, validateModelName } from '../../../ai/ai-connection';
+import { MAX_MODEL_NAME_LENGTH, parseBaseUrl, parseReasoningEffort, resolveAiConnection, validateModelName } from '../../../ai/ai-connection';
 
 suite('AI base URL', () => {
     test('accepts an https address and removes trailing slashes', () => {
@@ -131,5 +131,41 @@ suite('AI connection', () => {
 
         assert.ok(!result.ok);
         assert.strictEqual(result.problems.length, 2);
+    });
+});
+
+suite('AI reasoning effort', () => {
+    test('treats an empty value as not set', () => {
+        for (const value of [undefined, '', '   ']) {
+            assert.deepStrictEqual(parseReasoningEffort(value), { ok: true });
+        }
+    });
+
+    test('accepts a single word and makes it lower case', () => {
+        assert.deepStrictEqual(parseReasoningEffort(' Medium '), { ok: true, value: 'medium' });
+        assert.deepStrictEqual(parseReasoningEffort('none'), { ok: true, value: 'none' });
+        assert.deepStrictEqual(parseReasoningEffort('x-high'), { ok: true, value: 'x-high' });
+    });
+
+    test('rejects values that are not a single short word', () => {
+        for (const value of ['very high', 'high\nmedium', '1high', 'high"}', 'x'.repeat(21), 'a;b']) {
+            assert.strictEqual(parseReasoningEffort(value).ok, false, JSON.stringify(value));
+        }
+    });
+
+    test('is part of the connection only when it is set', () => {
+        const withEffort = resolveAiConnection({ provider: 'openai', model: 'm', reasoningEffort: 'LOW' });
+        const without = resolveAiConnection({ provider: 'openai', model: 'm', reasoningEffort: '' });
+
+        assert.ok(withEffort.ok && without.ok);
+        assert.strictEqual(withEffort.connection.reasoningEffort, 'low');
+        assert.ok(!('reasoningEffort' in without.connection));
+    });
+
+    test('reports a problem when the value is not valid', () => {
+        const result = resolveAiConnection({ provider: 'openai', model: 'm', reasoningEffort: 'very high' });
+
+        assert.ok(!result.ok);
+        assert.ok(result.problems.some((problem) => problem.startsWith('The reasoning effort must be a single word')));
     });
 });

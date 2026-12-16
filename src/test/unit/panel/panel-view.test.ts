@@ -220,4 +220,14 @@ suite('Result view details', () => {
         assert.ok(!('timing' in view));
     });
 });
+
+suite('AI status view reasoning effort', () => {
+    test('mentions the reasoning effort only when it is set', () => {
+        const withEffort = createAiStatusView({ settings: { provider: 'openai', model: 'm', reasoningEffort: 'Low' }, hasStoredKey: true });
+        const without = createAiStatusView({ settings: { provider: 'openai', model: 'm' }, hasStoredKey: true });
+
+        assert.ok(withEffort.details.includes('Reasoning effort is set to low.'));
+        assert.ok(!without.details.some((line) => line.includes('Reasoning effort')));
+    });
+});
 });

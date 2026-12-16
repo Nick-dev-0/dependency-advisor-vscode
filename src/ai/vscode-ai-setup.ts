@@ -17,7 +17,8 @@ function createConfigurationStore(): AiConfigurationStore {
             return {
                 provider: configuration.get<string>('provider'),
                 model: configuration.get<string>('model'),
-                baseUrl: configuration.get<string>('baseUrl')
+                baseUrl: configuration.get<string>('baseUrl'),
+                reasoningEffort: configuration.get<string>('reasoningEffort')
             };
         },
         async write(values: AiConfigurationValues): Promise<void> {

@@ -23,6 +23,7 @@ export function createChatProvider(connection: AiConnection, apiKey: string | un
         baseUrl: connection.baseUrl,
         model: connection.model,
         dialect: connection.provider.id === 'openai' ? 'openai' : 'compatible',
+        ...(connection.reasoningEffort === undefined ? {} : { reasoningEffort: connection.reasoningEffort }),
         ...(apiKey === undefined ? {} : { apiKey }),
         ...options
     });
