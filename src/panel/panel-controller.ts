@@ -140,6 +140,8 @@ export class PanelController {
 
         this.busy = true;
         this.copyTargets = [];
+        // The old cards go away together with their copy targets, so no button is left that does nothing.
+        this.host.post({ type: 'clearResults' });
 
         const controller = new AbortController();
 

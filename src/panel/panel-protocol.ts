@@ -95,6 +95,7 @@ export type PanelResultView =
 export type PanelMessage =
     | { type: 'state'; status: AiStatusView; busy: boolean; canStartOver: boolean }
     | { type: 'reset' }
+    | { type: 'clearResults' }
     | { type: 'result'; result: PanelResultView }
     | { type: 'problem'; message: string }
     | { type: 'note'; message: string };

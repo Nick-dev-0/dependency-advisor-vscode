@@ -142,11 +142,11 @@ suite('Panel controller', () => {
         await harness.controller.handle({ type: 'ask', question: '  parse\n\nCSV   files ' });
 
         assert.deepStrictEqual(harness.questions, ['parse CSV files']);
-        assert.deepStrictEqual(harness.types(), ['state', 'result', 'state']);
-        assert.deepStrictEqual((harness.posted[0] as { busy: boolean }).busy, true);
-        assert.deepStrictEqual((harness.posted[2] as { busy: boolean }).busy, false);
+        assert.deepStrictEqual(harness.types(), ['clearResults', 'state', 'result', 'state']);
+        assert.deepStrictEqual((harness.posted[1] as { busy: boolean }).busy, true);
+        assert.deepStrictEqual((harness.posted[3] as { busy: boolean }).busy, false);
 
-        const result = harness.posted[1] as Extract<PanelMessage, { type: 'result' }>;
+        const result = harness.posted[2] as Extract<PanelMessage, { type: 'result' }>;
 
         assert.strictEqual(result.result.kind, 'recommendations');
     });
@@ -238,7 +238,7 @@ suite('Panel controller', () => {
         harness.recommendImplementation = async () => ({ kind: 'declined' });
         await harness.controller.handle({ type: 'ask', question: 'one' });
 
-        assert.deepStrictEqual(harness.types(), ['state', 'state']);
+        assert.deepStrictEqual(harness.types(), ['clearResults', 'state', 'state']);
     });
 
     test('recovers when the request throws', async () => {
@@ -430,5 +430,29 @@ suite('Panel conversation', () => {
         await running;
 
         assert.ok(!posted.some((message) => message.type === 'reset'));
+    });
+});
+
+suite('Panel results', () => {
+    test('clears the previous results before a new request runs', async () => {
+        const harness = new Harness();
+        let postedBeforeRequest: string[] = [];
+
+        harness.recommendImplementation = async () => {
+            postedBeforeRequest = harness.types();
+
+            return { kind: 'cancelled' };
+        };
+        await harness.controller.handle({ type: 'ask', question: 'parse csv' });
+
+        assert.ok(postedBeforeRequest.includes('clearResults'));
+    });
+
+    test('keeps the previous results when the question is empty', async () => {
+        const harness = new Harness();
+
+        await harness.controller.handle({ type: 'ask', question: '   ' });
+
+        assert.ok(!harness.types().includes('clearResults'));
     });
 });
