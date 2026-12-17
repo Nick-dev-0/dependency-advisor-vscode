@@ -11,7 +11,10 @@ export const DEFAULT_SEARCH_CONCURRENCY = 4;
 export const DEFAULT_METADATA_CONCURRENCY = 12;
 // Maven Central usually answers within a fraction of a second, so a request that takes longer is treated as stuck.
 export const DEFAULT_SEARCH_DEADLINE_MS = 10_000;
-export const DEFAULT_SEARCH_HEDGE_MS = 4_000;
+// The second attempt has to start well before the grace period ends, or it never gets a chance to answer.
+export const DEFAULT_SEARCH_HEDGE_MS = 1_000;
+// How long a search may keep running once every other lookup has finished and there are results to work with.
+export const DEFAULT_SEARCH_GRACE_MS = 3_000;
 export const DEFAULT_METADATA_DEADLINE_MS = 8_000;
 export const DEFAULT_METADATA_HEDGE_MS = 2_000;
 export const SLOW_REQUEST_MS = 3_000;
@@ -61,6 +64,7 @@ export interface RetrievalOptions {
     metadataConcurrency?: number;
     searchDeadlineMs?: number;
     searchHedgeMs?: number;
+    searchGraceMs?: number;
     metadataDeadlineMs?: number;
     metadataHedgeMs?: number;
     timer?: () => number;
@@ -130,7 +134,10 @@ interface TaskOutcome {
     notFound?: boolean;
     metadataFailed?: boolean;
     failure?: string;
+    skipped?: boolean;
 }
+
+class SkippedSearchError extends Error {}
 
 interface FoundArtifact {
     artifact: MavenCentralArtifact;
@@ -198,6 +205,7 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
     const rows = options.rowsPerSearch ?? DEFAULT_ROWS_PER_SEARCH;
     const searchDeadlineMs = options.searchDeadlineMs ?? DEFAULT_SEARCH_DEADLINE_MS;
     const searchHedgeMs = options.searchHedgeMs ?? DEFAULT_SEARCH_HEDGE_MS;
+    const searchGraceMs = options.searchGraceMs ?? DEFAULT_SEARCH_GRACE_MS;
     const metadataDeadlineMs = options.metadataDeadlineMs ?? DEFAULT_METADATA_DEADLINE_MS;
     const metadataHedgeMs = options.metadataHedgeMs ?? DEFAULT_METADATA_HEDGE_MS;
     const timer = options.timer ?? (() => performance.now());
@@ -213,7 +221,7 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
     ];
 
     // A second attempt starts when the first one is slow, and the first answer wins.
-    const timed = async <T>(label: string, kind: 'search' | 'metadata', call: (signal: AbortSignal, timeoutMs: number) => Promise<T>): Promise<T> => {
+    const timed = async <T>(label: string, kind: 'search' | 'metadata', call: (signal: AbortSignal, timeoutMs: number) => Promise<T>, signal = options.signal): Promise<T> => {
         const timeoutMs = kind === 'search' ? searchDeadlineMs : metadataDeadlineMs;
         const startedAt = timer();
         const note = (attempts: number | undefined): void => {
@@ -228,7 +236,7 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
             const { value, attempts } = await runHedged((signal) => call(signal, timeoutMs), {
                 hedgeAfterMs: kind === 'search' ? searchHedgeMs : metadataHedgeMs,
                 shouldRetry: isRetryable,
-                ...(options.signal === undefined ? {} : { signal: options.signal })
+                ...(signal === undefined ? {} : { signal })
             });
 
             note(attempts);
@@ -240,11 +248,39 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
         }
     };
 
+    // Once the only lookups left are searches, and something has been found, the searches get a short grace period.
+    // Every lookup that starts or finishes restarts the period.
+    const searching = new Map<SearchTask, AbortController>();
+    let activeTasks = 0;
+    let somethingFound = false;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const restartGracePeriod = (): void => {
+        clearTimeout(graceTimer);
+
+        if (!somethingFound || searching.size === 0 || searching.size !== activeTasks) {
+            return;
+        }
+
+        graceTimer = setTimeout(() => {
+            searching.forEach((controller) => controller.abort(new SkippedSearchError()));
+        }, searchGraceMs);
+    };
+
+    const searchIndex = async (task: SearchTask, label: string, query: string, rowCount: number): Promise<MavenCentralArtifactSearchResult> => {
+        const controller = new AbortController();
+        const signal = options.signal === undefined ? controller.signal : AbortSignal.any([options.signal, controller.signal]);
+
+        searching.set(task, controller);
+        restartGracePeriod();
+
+        return timed(label, 'search', (attemptSignal, timeoutMs) => search.searchArtifacts(query, { rows: rowCount, timeoutMs, signal: attemptSignal }), signal);
+    };
+
     const readMetadata = search.readArtifactMetadata?.bind(search);
     const readPackaging = search.readArtifactPackaging?.bind(search);
 
-    const lookUpSuggestion = async (artifact: SuggestedArtifact): Promise<TaskOutcome> => {
-        const task: SearchTask = { kind: 'suggested', artifact };
+    const lookUpSuggestion = async (task: SearchTask, artifact: SuggestedArtifact): Promise<TaskOutcome> => {
         const name = `${artifact.groupId}:${artifact.artifactId}`;
         let metadataFailed = false;
 
@@ -260,24 +296,29 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
         }
 
         const query = `g:"${artifact.groupId}" AND a:"${artifact.artifactId}"`;
-        const result = await timed(`Lookup of ${name}`, 'search', (signal, timeoutMs) => search.searchArtifacts(query, { rows: 1, timeoutMs, signal }));
+        const result = await searchIndex(task, `Lookup of ${name}`, query, 1);
 
         return { task, artifacts: result.artifacts, ...(metadataFailed ? { metadataFailed } : {}) };
     };
 
     const runTask = async (task: SearchTask): Promise<TaskOutcome> => {
         throwIfCancelled(options.signal);
+        activeTasks++;
 
         try {
-            if (task.kind === 'suggested') {
-                return await lookUpSuggestion(task.artifact);
-            }
+            const outcome = task.kind === 'suggested'
+                ? await lookUpSuggestion(task, task.artifact)
+                : { task, artifacts: (await searchIndex(task, `Search for "${task.term}"`, task.term, rows)).artifacts };
 
-            const result = await timed(`Search for "${task.term}"`, 'search', (signal, timeoutMs) => search.searchArtifacts(task.term, { rows, timeoutMs, signal }));
+            somethingFound ||= outcome.artifacts.length > 0 || ('metadata' in outcome && outcome.metadata !== undefined);
 
-            return { task, artifacts: result.artifacts };
+            return outcome;
         } catch (error) {
-            return { task, artifacts: [], failure: describeFailure(error) };
+            return { task, artifacts: [], failure: describeFailure(error), ...(error instanceof SkippedSearchError ? { skipped: true } : {}) };
+        } finally {
+            activeTasks--;
+            searching.delete(task);
+            restartGracePeriod();
         }
     };
 
@@ -300,9 +341,13 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
 
     for (const outcome of outcomes) {
         if (outcome.failure !== undefined) {
-            warnings.push(outcome.task.kind === 'term'
-                ? `The Maven Central search for "${outcome.task.term}" failed. ${outcome.failure}`
-                : `The Maven Central lookup for ${outcome.task.artifact.groupId}:${outcome.task.artifact.artifactId} failed. ${outcome.failure}`);
+            const what = outcome.task.kind === 'term'
+                ? `The Maven Central search for "${outcome.task.term}"`
+                : `The Maven Central lookup for ${outcome.task.artifact.groupId}:${outcome.task.artifact.artifactId}`;
+
+            warnings.push(outcome.skipped === true
+                ? `${what} was skipped because it was taking too long.`
+                : `${what} failed. ${outcome.failure}`);
             continue;
         }
 
