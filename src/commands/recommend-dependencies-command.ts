@@ -15,6 +15,7 @@ import { recommendDependencies } from '../recommend/dependency-advisor';
 import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
 import { describeSummarySize, resolveSummaryLimit } from '../recommend/summary-limit';
+import { runWithClarifications } from './clarification-loop';
 import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, formatResultForOutput, formatRunStartedForOutput } from './recommendation-display';
 
 // The recommendation passes its own, much shorter deadlines. This only applies to a request that does not.
@@ -159,11 +160,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
     const summaryLimit = readSummaryLimit();
     const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
     const summarySize = describeSummarySize(summary, formatProjectSummary(summary));
-    let question = await askQuestion(`What do you need a dependency for? ${summarySize}`);
-
-    for (let round = 0; question !== undefined && round <= MAX_CLARIFICATION_ROUNDS; round++) {
-        const currentQuestion: string = question;
-
+    const runOnce = async (currentQuestion: string): Promise<string | undefined> => {
         formatRunStartedForOutput(normalizeQuestion(currentQuestion)).forEach((line) => outputChannel.appendLine(line));
 
         const result = await vscode.window.withProgress(
@@ -194,20 +191,19 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
         );
 
         if (result === undefined) {
-            return;
+            return undefined;
         }
 
         outputChannel.appendLine('');
         formatResultForOutput(normalizeQuestion(currentQuestion), result, summarySize).forEach((line) => outputChannel.appendLine(line));
 
         if (result.kind === 'clarification') {
-            question = await askQuestion(result.message, currentQuestion);
-            continue;
+            return result.message;
         }
 
         if (result.kind === 'no-candidates') {
             void vscode.window.showInformationMessage(`Dependency Advisor: ${result.message}`);
-            return;
+            return undefined;
         }
 
         if (result.warnings.length > 0) {
@@ -215,8 +211,18 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
         }
 
         await showRecommendations(result);
-        return;
-    }
+        return undefined;
+    };
+
+    const firstQuestion = await askQuestion(`What do you need a dependency for? ${summarySize}`);
+
+    await runWithClarifications(firstQuestion, MAX_CLARIFICATION_ROUNDS, {
+        run: runOnce,
+        ask: askQuestion,
+        giveUp: () => {
+            void vscode.window.showInformationMessage('The model still needs more detail. Run the command again and describe what you need a bit more specifically.');
+        }
+    });
 }
 
 export function registerRecommendDependenciesCommand(context: vscode.ExtensionContext, options: RecommendDependenciesOptions): void {
