@@ -56,6 +56,7 @@ export function createPanelHtml(options: PanelHtmlOptions): string {
         <div class="button-row">
             <button id="ask-button" type="button" disabled>Find dependencies</button>
             <button id="cancel-button" type="button" class="secondary" hidden>Cancel</button>
+            <button id="start-over" type="button" class="secondary" hidden>Start over</button>
         </div>
         <p id="busy-text" class="muted" hidden>Reading the project and asking the model. This can take a minute.</p>
     </section>

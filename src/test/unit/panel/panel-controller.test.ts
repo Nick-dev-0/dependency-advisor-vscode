@@ -73,7 +73,7 @@ suite('Panel controller', () => {
 
         await harness.controller.handle({ type: 'ready' });
 
-        assert.deepStrictEqual(harness.posted, [{ type: 'state', status: STATUS, busy: false }]);
+        assert.deepStrictEqual(harness.posted, [{ type: 'state', status: STATUS, busy: false, canStartOver: false }]);
     });
 
     test('reports a problem when the status cannot be read', async () => {
@@ -331,5 +331,104 @@ suite('Panel controller', () => {
         assert.deepStrictEqual(harness.commands, []);
         assert.deepStrictEqual(harness.questions, []);
         assert.deepStrictEqual(harness.posted, []);
+    });
+});
+
+suite('Panel conversation', () => {
+    const clarification: RecommendOutcome = { kind: 'result', result: { kind: 'clarification', message: 'Unit or integration?' }, projectNote: 'n' };
+
+    function create(outcomes: RecommendOutcome[]) {
+        const posted: PanelMessage[] = [];
+        const histories: unknown[] = [];
+        const controller = new PanelController({
+            readStatus: async () => STATUS,
+            runCommand: async () => undefined,
+            recommend: async (_question, _signal, conversation) => {
+                histories.push(conversation.historyFor('g:demo'));
+
+                return outcomes.shift() as RecommendOutcome;
+            },
+            copy: async () => undefined
+        }, { post: (message) => posted.push(message) });
+        const ask = (question: string): Promise<void> => controller.handle({ type: 'ask', question });
+        const canStartOver = (): boolean => {
+            const last = posted[posted.length - 1];
+
+            return last.type === 'state' && last.canStartOver;
+        };
+
+        return { posted, histories, controller, ask, canStartOver };
+    }
+
+    test('sends the earlier exchange with the reply to a question', async () => {
+        const panel = create([clarification, clarification]);
+
+        await panel.ask('i want to test');
+        assert.strictEqual(panel.canStartOver(), true);
+        await panel.ask('unit');
+
+        assert.deepStrictEqual(panel.histories, [[], [{ question: 'i want to test', reply: 'Unit or integration?' }]]);
+    });
+
+    test('forgets after a recommendation', async () => {
+        const panel = create([clarification, { kind: 'result', result: RESULT, projectNote: 'n' }, clarification]);
+
+        await panel.ask('a');
+        await panel.ask('b');
+        assert.strictEqual(panel.canStartOver(), false);
+        await panel.ask('c');
+
+        assert.deepStrictEqual(panel.histories[2], []);
+    });
+
+    test('forgets after a cancellation', async () => {
+        const panel = create([clarification, { kind: 'cancelled' }, clarification]);
+
+        await panel.ask('a');
+        await panel.ask('b');
+        await panel.ask('c');
+
+        assert.deepStrictEqual(panel.histories[2], []);
+    });
+
+    test('keeps the conversation through a failure and does not add the failure to it', async () => {
+        const panel = create([clarification, { kind: 'failed', message: 'Timed out.' }, clarification]);
+
+        await panel.ask('a');
+        await panel.ask('b');
+        await panel.ask('c');
+
+        assert.deepStrictEqual(panel.histories[2], [{ question: 'a', reply: 'Unit or integration?' }]);
+    });
+
+    test('forgets and resets the page on start over', async () => {
+        const panel = create([clarification, clarification]);
+
+        await panel.ask('a');
+        await panel.controller.handle({ type: 'startOver' });
+        assert.ok(panel.posted.some((message) => message.type === 'reset'));
+        assert.strictEqual(panel.canStartOver(), false);
+        await panel.ask('b');
+
+        assert.deepStrictEqual(panel.histories[1], []);
+    });
+
+    test('ignores start over while a request is running', async () => {
+        const posted: PanelMessage[] = [];
+        let finish: (outcome: RecommendOutcome) => void = () => undefined;
+        const controller = new PanelController({
+            readStatus: async () => STATUS,
+            runCommand: async () => undefined,
+            recommend: () => new Promise((resolve) => { finish = resolve; }),
+            copy: async () => undefined
+        }, { post: (message) => posted.push(message) });
+        const running = controller.handle({ type: 'ask', question: 'a' });
+
+        await nextTick();
+        await controller.handle({ type: 'startOver' });
+        finish(clarification);
+        await running;
+
+        assert.ok(!posted.some((message) => message.type === 'reset'));
     });
 });
