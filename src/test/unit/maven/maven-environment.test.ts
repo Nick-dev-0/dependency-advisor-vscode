@@ -21,6 +21,11 @@ async function createMavenWrapper(directory: string): Promise<string> {
 
     await mkdir(propertiesDirectory, { recursive: true });
     await writeFile(executable, '');
+
+    if (process.platform !== 'win32') {
+        await chmod(executable, 0o755);
+    }
+
     await writeFile(path.join(propertiesDirectory, 'maven-wrapper.properties'), 'distributionUrl=https://example.invalid/apache-maven-3.9.16-bin.zip');
 
     return executable;
