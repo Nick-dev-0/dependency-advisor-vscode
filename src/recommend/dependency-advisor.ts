@@ -6,6 +6,7 @@ import { buildCandidateFacts } from './candidate-facts';
 import type { CandidateFacts } from './candidate-facts';
 import { retrieveCandidates } from './candidate-retrieval';
 import type { ArtifactSearch, RetrievalOptions, SlowRequest } from './candidate-retrieval';
+import type { Exchange } from './conversation';
 import { createCandidateNames, replaceCandidateIds } from './model-text';
 import { createPlanMessages, createRankingMessages, normalizeQuestion } from './recommendation-prompts';
 import { createRankingValidator, RANKING_SCHEMA, SEARCH_PLAN_SCHEMA, validateSearchPlan } from './recommendation-schemas';
@@ -90,6 +91,7 @@ export interface AdvisorDependencies {
     timer?: () => number;
     maxOutputTokens?: number;
     maxSummaryDependencies?: number;
+    history?: readonly Exchange[];
     retrieval?: Omit<RetrievalOptions, 'signal'>;
 }
 
@@ -147,7 +149,7 @@ export async function recommendDependencies(
     let usage: ChatUsage | undefined;
 
     const planResult = await requestStructured(dependencies.provider, {
-        messages: createPlanMessages(projectSummary, normalizedQuestion),
+        messages: createPlanMessages(projectSummary, normalizedQuestion, dependencies.history),
         jsonSchema: SEARCH_PLAN_SCHEMA,
         validate: validateSearchPlan,
         maxOutputTokens,
@@ -199,7 +201,7 @@ export async function recommendDependencies(
     const withNames = (text: string): string => replaceCandidateIds(text, candidateNames);
 
     const rankingResult = await requestStructured(dependencies.provider, {
-        messages: createRankingMessages(projectSummary, normalizedQuestion, facts),
+        messages: createRankingMessages(projectSummary, normalizedQuestion, facts, dependencies.history),
         jsonSchema: RANKING_SCHEMA,
         validate: createRankingValidator(new Set(factsById.keys())),
         maxOutputTokens,

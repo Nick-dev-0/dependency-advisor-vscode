@@ -79,6 +79,26 @@ suite('Prompts', () => {
         assert.ok(instructions.includes('"clarification"'));
     });
 
+    test('the plan prompt carries the earlier exchange ahead of the new request', () => {
+        const messages = createPlanMessages('s', 'unit', [{ question: 'i want to test my java code', reply: 'Unit or\nintegration?' }]);
+
+        assert.strictEqual(messages[1].content, 'Project\ns\n\nEarlier in this conversation\nThe person wrote. i want to test my java code\nYou replied. Unit or integration?\n\nRequest\nunit');
+        assert.ok(messages[0].content.includes('read them together as one request'));
+        assert.ok(messages[0].content.includes('ignore them completely'));
+    });
+
+    test('the prompts say nothing about earlier messages when there are none', () => {
+        assert.ok(!createPlanMessages('s', 'q')[0].content.includes('Earlier messages'));
+        assert.ok(!createRankingMessages('s', 'q', [facts()])[0].content.includes('Earlier messages'));
+    });
+
+    test('the ranking prompt carries the earlier exchange too', () => {
+        const messages = createRankingMessages('s', 'unit', [facts()], [{ question: 'testing', reply: 'Which kind?' }]);
+
+        assert.ok(messages[1].content.includes('The person wrote. testing\nYou replied. Which kind?'));
+        assert.ok(messages[0].content.includes('Use them to understand a short request'));
+    });
+
     test('the ranking prompt lists every candidate and asks for a choice by id', () => {
         const messages = createRankingMessages('summary text', 'parse csv', [facts({ id: 'c1' }), facts({ id: 'c2', artifactId: 'b' })]);
 

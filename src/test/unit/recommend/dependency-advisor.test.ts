@@ -102,6 +102,17 @@ suite('Dependency advisor', () => {
         assert.ok(rankingPrompt.includes('c2 com.opencsv:opencsv, version 5.9'));
     });
 
+    test('gives both model calls the earlier exchange', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+        const history = [{ question: 'i need to read files', reply: 'What kind of files?' }];
+
+        await recommendDependencies({ provider, search: createSearch(), now: () => NOW, history }, fullContext(), 'csv');
+
+        for (const request of provider.requests) {
+            assert.ok(request.messages[1].content.includes('You replied. What kind of files?'));
+        }
+    });
+
     test('asks for structured replies from the model', async () => {
         const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
 

@@ -11,6 +11,7 @@ import type { MavenProjectContextStore } from '../maven/maven-project-context-st
 import type { MavenProjectContext } from '../models/maven-project-context';
 import type { ArtifactSearch } from '../recommend/candidate-retrieval';
 import { raceWithAbort } from '../recommend/concurrency';
+import { Conversation } from '../recommend/conversation';
 import { recommendDependencies } from '../recommend/dependency-advisor';
 import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
@@ -90,12 +91,15 @@ export async function ensureConsent(ai: AiSetupDependencies, host: string, isLoc
     return accepted;
 }
 
-async function askQuestion(prompt: string, initialValue?: string): Promise<string | undefined> {
+export function conversationKey(projectContext: MavenProjectContext): string {
+    return `${projectContext.originalProject.groupId ?? ''}:${projectContext.originalProject.artifactId}`;
+}
+
+async function askQuestion(prompt: string): Promise<string | undefined> {
     return await vscode.window.showInputBox({
         title: TITLE,
         prompt,
         placeHolder: 'For example: parse CSV files, or retry failed HTTP calls',
-        value: initialValue,
         ignoreFocusOut: true,
         validateInput: (value) => normalizeQuestion(value) === '' ? 'Describe what you need a dependency for.' : undefined
     });
@@ -160,6 +164,8 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
     const summaryLimit = readSummaryLimit();
     const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
     const summarySize = describeSummarySize(summary, formatProjectSummary(summary));
+    // Lasts for this run of the command only, so closing a prompt forgets it.
+    const conversation = new Conversation();
     const runOnce = async (currentQuestion: string): Promise<string | undefined> => {
         formatRunStartedForOutput(normalizeQuestion(currentQuestion)).forEach((line) => outputChannel.appendLine(line));
 
@@ -171,7 +177,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
                 try {
                     return await raceWithAbort(
-                        recommendDependencies({ provider, search, maxSummaryDependencies: summaryLimit }, projectContext, currentQuestion, controller.signal),
+                        recommendDependencies({ provider, search, maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)) }, projectContext, currentQuestion, controller.signal),
                         controller.signal,
                         () => new ProviderError('cancelled', 'The request was cancelled.')
                     );
@@ -194,6 +200,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
             return undefined;
         }
 
+        conversation.record(normalizeQuestion(currentQuestion), result);
         outputChannel.appendLine('');
         formatResultForOutput(normalizeQuestion(currentQuestion), result, summarySize).forEach((line) => outputChannel.appendLine(line));
 
@@ -218,7 +225,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
     await runWithClarifications(firstQuestion, MAX_CLARIFICATION_ROUNDS, {
         run: runOnce,
-        ask: askQuestion,
+        ask: (followUp) => askQuestion(followUp),
         giveUp: () => {
             void vscode.window.showInformationMessage('The model still needs more detail. Run the command again and describe what you need a bit more specifically.');
         }

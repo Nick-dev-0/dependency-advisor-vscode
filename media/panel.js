@@ -14,6 +14,7 @@
         question: byId('question'),
         ask: byId('ask-button'),
         cancel: byId('cancel-button'),
+        startOver: byId('start-over'),
         busyText: byId('busy-text'),
         message: byId('message'),
         results: byId('results')
@@ -21,6 +22,7 @@
 
     let ready = false;
     let busy = false;
+    let canStartOver = false;
 
     // Everything that comes from the extension is shown as plain text. Nothing is ever
     // written as HTML, so text from the model or from Maven Central cannot add markup.
@@ -42,6 +44,7 @@
         elements.ask.disabled = !ready || busy;
         elements.ask.hidden = busy;
         elements.cancel.hidden = !busy;
+        elements.startOver.hidden = busy || !canStartOver;
         elements.busyText.hidden = !busy;
         elements.question.readOnly = busy;
         elements.setUp.disabled = busy;
@@ -59,9 +62,10 @@
         elements.message.hidden = true;
     }
 
-    function renderState(status, isBusy) {
+    function renderState(status, isBusy, hasConversation) {
         ready = status.ready;
         busy = isBusy;
+        canStartOver = hasConversation === true;
 
         elements.headline.textContent = status.headline;
         elements.details.replaceChildren(...status.details.map((line) => create('li', undefined, line)));
@@ -173,6 +177,8 @@
     elements.ask.addEventListener('click', submitQuestion);
     elements.cancel.addEventListener('click', () => vscode.postMessage({ type: 'cancel' }));
 
+    elements.startOver.addEventListener('click', () => vscode.postMessage({ type: 'startOver' }));
+
     elements.question.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
@@ -188,10 +194,19 @@
         }
 
         if (message.type === 'state') {
-            renderState(message.status, message.busy);
+            renderState(message.status, message.busy, message.canStartOver);
         } else if (message.type === 'result') {
             clearMessage();
             renderResult(message.result);
+
+            // A question from the model is answered in the same box, so the box is emptied for the reply.
+            if (message.result.kind === 'clarification') {
+                elements.question.value = '';
+            }
+        } else if (message.type === 'reset') {
+            clearMessage();
+            elements.results.replaceChildren();
+            elements.question.value = '';
         } else if (message.type === 'problem') {
             showMessage(message.message, true);
         } else if (message.type === 'note') {

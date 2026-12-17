@@ -1,6 +1,7 @@
 import type { ChatMessage } from '../ai/chat-provider';
 import { describeReleaseAge } from './candidate-facts';
 import type { CandidateFacts } from './candidate-facts';
+import type { Exchange } from './conversation';
 import { MAX_RECOMMENDATIONS, MAX_SEARCH_TERMS, MAX_SUGGESTED_ARTIFACTS } from './recommendation-schemas';
 
 export const MAX_QUESTION_LENGTH = 1000;
@@ -42,10 +43,26 @@ export function normalizeQuestion(question: string): string {
     return question.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_QUESTION_LENGTH).trim();
 }
 
-export function createPlanMessages(projectSummary: string, question: string): ChatMessage[] {
+const PLAN_HISTORY_INSTRUCTIONS = ' Earlier messages from this conversation are included. If the request answers or adds to them, read them together as one request. If the request is about something else, ignore them completely. You have already replied once, so do not ask another question when a reasonable assumption would let you continue.';
+const RANKING_HISTORY_INSTRUCTIONS = ' Earlier messages from this conversation are included. Use them to understand a short request, and ignore them if the request is about something else.';
+
+function formatHistory(history: readonly Exchange[]): string {
+    if (history.length === 0) {
+        return '';
+    }
+
+    const lines = history.flatMap((exchange) => [
+        `The person wrote. ${normalizeQuestion(exchange.question)}`,
+        `You replied. ${normalizeQuestion(exchange.reply)}`
+    ]);
+
+    return `Earlier in this conversation\n${lines.join('\n')}\n\n`;
+}
+
+export function createPlanMessages(projectSummary: string, question: string, history: readonly Exchange[] = []): ChatMessage[] {
     return [
-        { role: 'system', content: PLAN_INSTRUCTIONS },
-        { role: 'user', content: `Project\n${projectSummary}\n\nRequest\n${question}` }
+        { role: 'system', content: history.length === 0 ? PLAN_INSTRUCTIONS : PLAN_INSTRUCTIONS + PLAN_HISTORY_INSTRUCTIONS },
+        { role: 'user', content: `Project\n${projectSummary}\n\n${formatHistory(history)}Request\n${question}` }
     ];
 }
 
@@ -85,9 +102,9 @@ export function formatCandidate(facts: CandidateFacts): string {
     return parts.join(', ');
 }
 
-export function createRankingMessages(projectSummary: string, question: string, candidates: readonly CandidateFacts[]): ChatMessage[] {
+export function createRankingMessages(projectSummary: string, question: string, candidates: readonly CandidateFacts[], history: readonly Exchange[] = []): ChatMessage[] {
     return [
-        { role: 'system', content: RANKING_INSTRUCTIONS },
-        { role: 'user', content: `Project\n${projectSummary}\n\nRequest\n${question}\n\nCandidates\n${candidates.map(formatCandidate).join('\n')}` }
+        { role: 'system', content: history.length === 0 ? RANKING_INSTRUCTIONS : RANKING_INSTRUCTIONS + RANKING_HISTORY_INSTRUCTIONS },
+        { role: 'user', content: `Project\n${projectSummary}\n\n${formatHistory(history)}Request\n${question}\n\nCandidates\n${candidates.map(formatCandidate).join('\n')}` }
     ];
 }
