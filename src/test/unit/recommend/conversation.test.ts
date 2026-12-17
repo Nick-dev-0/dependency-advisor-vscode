@@ -44,6 +44,14 @@ suite('Conversation', () => {
         assert.deepStrictEqual(conversation.historyFor('g:demo'), [{ question: 'x', reply: 'None of these fit.' }]);
     });
 
+    test('remembers that the project already covered the request', () => {
+        const conversation = start();
+
+        conversation.record('testing', { kind: 'covered', artifacts: [{ groupId: 'org.junit.jupiter', artifactId: 'junit-jupiter', presence: 'transitive' }], note: 'JUnit runs tests.' });
+
+        assert.deepStrictEqual(conversation.historyFor('g:demo'), [{ question: 'testing', reply: 'The project already covers this with org.junit.jupiter:junit-jupiter. JUnit runs tests.' }]);
+    });
+
     test('forgets everything once there is a recommendation', () => {
         const conversation = start();
 

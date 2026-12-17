@@ -2,6 +2,7 @@ import { createProjectSummary, formatProjectSummary } from '../ai/project-summar
 import type { ChatProvider, ChatUsage } from '../ai/chat-provider';
 import { requestStructured } from '../ai/structured-output';
 import type { MavenProjectContext } from '../models/maven-project-context';
+import { findArtifactInProjectContext } from '../maven/maven-project-context-lookup';
 import { buildCandidateFacts } from './candidate-facts';
 import type { CandidateFacts } from './candidate-facts';
 import { retrieveCandidates } from './candidate-retrieval';
@@ -40,6 +41,15 @@ export interface Recommendation {
     snippet: string;
 }
 
+// An artifact that is already in the project and covers the request.
+export interface CoveringArtifact {
+    groupId: string;
+    artifactId: string;
+    presence: 'direct' | 'transitive';
+    presentVersion?: string;
+    transitiveVia?: string;
+}
+
 export interface ConsideredArtifact {
     groupId: string;
     artifactId: string;
@@ -73,6 +83,7 @@ export type AdvisorResult =
         usage?: ChatUsage;
     }
     | { kind: 'clarification'; message: string; timings?: AdvisorTimings; usage?: ChatUsage }
+    | { kind: 'covered'; artifacts: CoveringArtifact[]; note?: string; timings?: AdvisorTimings; usage?: ChatUsage }
     | {
         kind: 'no-candidates';
         message: string;
@@ -93,6 +104,25 @@ export interface AdvisorDependencies {
     maxSummaryDependencies?: number;
     history?: readonly Exchange[];
     retrieval?: Omit<RetrievalOptions, 'signal'>;
+}
+
+// Only artifacts that can be found in the project are kept, so the model cannot claim coverage that does not exist.
+function findCoveringArtifacts(claimed: readonly { groupId: string; artifactId: string }[], projectContext: MavenProjectContext): CoveringArtifact[] {
+    return claimed.flatMap(({ groupId, artifactId }): CoveringArtifact[] => {
+        const presence = findArtifactInProjectContext({ groupId, artifactId }, projectContext);
+
+        if (presence.status === 'direct') {
+            return [{ groupId, artifactId, presence: 'direct', ...(presence.version === undefined ? {} : { presentVersion: presence.version }) }];
+        }
+
+        if (presence.status === 'transitive') {
+            const entry = presence.paths[0]?.dependencyPath[0];
+
+            return [{ groupId, artifactId, presence: 'transitive', ...(entry === undefined ? {} : { transitiveVia: `${entry.groupId}:${entry.artifactId}` }) }];
+        }
+
+        return [];
+    });
 }
 
 function escapeXml(value: string): string {
@@ -160,7 +190,24 @@ export async function recommendDependencies(
 
     const planDoneAt = timer();
     const planMs = Math.round(planDoneAt - startedAt);
-    const plan = planResult.value;
+    let plan = planResult.value;
+    const claimed = plan.coveredBy ?? [];
+    const covering = findCoveringArtifacts(claimed, projectContext);
+
+    if (covering.length > 0) {
+        return withUsage({
+            kind: 'covered' as const,
+            artifacts: covering,
+            ...(plan.coveredNote === undefined ? {} : { note: plan.coveredNote }),
+            timings: { planMs, totalMs: planMs }
+        }, usage);
+    }
+
+    // None of the claimed artifacts is in the project, so they are treated as ordinary suggestions and looked up.
+    if (claimed.length > 0 && plan.searchTerms.length === 0 && plan.suggestedArtifacts.length === 0) {
+        plan = { searchTerms: [], suggestedArtifacts: claimed };
+    }
+
     const hasSearch = plan.searchTerms.length > 0 || plan.suggestedArtifacts.length > 0;
 
     if (plan.clarification !== undefined || !hasSearch) {

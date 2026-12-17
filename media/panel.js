@@ -153,6 +153,28 @@
             nodes.push(...result.cards.map(renderCard));
         } else if (result.kind === 'clarification') {
             nodes.push(create('p', 'summary', 'The model needs more detail. ' + result.message));
+        } else if (result.kind === 'covered') {
+            nodes.push(create('p', 'summary', result.headline));
+
+            if (result.note) {
+                nodes.push(create('p', undefined, result.note));
+            }
+
+            const list = create('ul', 'facts');
+
+            list.replaceChildren(...result.items.map((item) => create('li', undefined, item)));
+            nodes.push(list);
+
+            const alternatives = create('button', 'secondary', 'Show alternatives');
+
+            alternatives.type = 'button';
+            alternatives.addEventListener('click', () => {
+                if (ready && !busy) {
+                    clearMessage();
+                    vscode.postMessage({ type: 'ask', question: result.alternativesQuestion });
+                }
+            });
+            nodes.push(alternatives);
         } else {
             nodes.push(create('p', 'summary', result.message));
         }
@@ -200,7 +222,7 @@
             renderResult(message.result);
 
             // A question from the model is answered in the same box, so the box is emptied for the reply.
-            if (message.result.kind === 'clarification') {
+            if (message.result.kind === 'clarification' || message.result.kind === 'covered') {
                 elements.question.value = '';
             }
         } else if (message.type === 'reset') {

@@ -5,9 +5,12 @@ import { StructuredOutputError } from '../ai/structured-output';
 import { describeReleaseAge } from '../recommend/candidate-facts';
 import { AdvisorError } from '../recommend/dependency-advisor';
 import type { SlowRequest } from '../recommend/candidate-retrieval';
-import type { AdvisorResult, AdvisorTimings, ConsideredArtifact, Recommendation, SearchedFor } from '../recommend/dependency-advisor';
+import type { AdvisorResult, AdvisorTimings, ConsideredArtifact, CoveringArtifact, Recommendation, SearchedFor } from '../recommend/dependency-advisor';
 
-export function describePresence(recommendation: Recommendation): string {
+export const COVERED_HEADLINE = 'You can already do this with what your project has.';
+export const ALTERNATIVES_QUESTION = 'Show me other libraries I could use for this instead';
+
+export function describePresence(recommendation: Pick<Recommendation, 'presentVersion' | 'transitiveVia'> & { presence: Recommendation['presence'] }): string {
     switch (recommendation.presence) {
         case 'direct':
             return recommendation.presentVersion === undefined ? 'already a direct dependency' : `already a direct dependency at ${recommendation.presentVersion}`;
@@ -18,6 +21,10 @@ export function describePresence(recommendation: Recommendation): string {
         default:
             return 'presence in the project is unknown';
     }
+}
+
+export function describeCoveringArtifact(artifact: CoveringArtifact): string {
+    return `${artifact.groupId}:${artifact.artifactId}, ${describePresence(artifact)}`;
 }
 
 export function describeRelease(recommendation: Recommendation): string | undefined {
@@ -123,6 +130,14 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
 
     if (result.kind === 'clarification') {
         lines.push(`The model needs more detail. ${result.message}`);
+    } else if (result.kind === 'covered') {
+        lines.push(COVERED_HEADLINE);
+
+        if (result.note !== undefined) {
+            lines.push(result.note);
+        }
+
+        lines.push(...result.artifacts.map((artifact) => `   ${describeCoveringArtifact(artifact)}`));
     } else if (result.kind === 'no-candidates') {
         lines.push(result.message);
         lines.push(...describeUnverified(result.unverifiedSuggestions));

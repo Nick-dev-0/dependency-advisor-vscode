@@ -498,3 +498,72 @@ suite('Dependency snippet', () => {
         assert.deepStrictEqual(result.timings, { planMs: 1000, searchMs: 700, totalMs: 1700 });
     });
 });
+
+suite('Dependency advisor when the project already covers the request', () => {
+    const junit = { groupId: 'org.junit.jupiter', artifactId: 'junit-jupiter' };
+    const withJunit = () => fullContext([], [{ ...junit, version: '5.11.0', type: 'jar', scope: 'test', children: [] }]);
+    const covered = (coveredBy: unknown[], extra: Record<string, unknown> = {}): string =>
+        plan({ searchTerms: [], suggestedArtifacts: [], coveredBy, coveredNote: 'JUnit 5 runs unit tests.', ...extra });
+
+    test('answers from the project when a claimed artifact arrives transitively, without searching', async () => {
+        const provider = new FakeChatProvider([covered([junit])]);
+        const search = createSearch();
+
+        const result = await recommendDependencies({ provider, search, now: () => NOW, timer: () => 0 }, withJunit(), 'i want to test my java code');
+
+        assert.deepStrictEqual(result, {
+            kind: 'covered',
+            artifacts: [{ ...junit, presence: 'transitive', transitiveVia: 'org.web:starter' }],
+            note: 'JUnit 5 runs unit tests.',
+            timings: { planMs: 0, totalMs: 0 }
+        });
+        assert.deepStrictEqual(search.queries, []);
+        assert.strictEqual(provider.requests.length, 1);
+    });
+
+    test('recognises a direct dependency', async () => {
+        const provider = new FakeChatProvider([covered([{ groupId: 'org.web', artifactId: 'starter' }])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, fullContext(), 'a web app');
+
+        assert.ok(result.kind === 'covered');
+        assert.deepStrictEqual(result.artifacts, [{ groupId: 'org.web', artifactId: 'starter', presence: 'direct', presentVersion: '1.0.0' }]);
+    });
+
+    test('shows only the claims that are true', async () => {
+        const provider = new FakeChatProvider([covered([junit, { groupId: 'org.made', artifactId: 'up' }])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, withJunit(), 'testing');
+
+        assert.ok(result.kind === 'covered');
+        assert.deepStrictEqual(result.artifacts.map((artifact) => artifact.artifactId), ['junit-jupiter']);
+    });
+
+    test('looks the artifact up instead when the claim is false', async () => {
+        const provider = new FakeChatProvider([covered([{ groupId: 'org.apache.commons', artifactId: 'commons-csv' }]), ranking([pickOf('c1')])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.strictEqual(result.recommendations[0].presence, 'not-found');
+    });
+
+    test('does not believe a claim that cannot be checked', async () => {
+        const provider = new FakeChatProvider([covered([junit])]);
+        const context = createMavenProjectContext(createProject());
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, context, 'testing');
+
+        assert.strictEqual(result.kind, 'no-candidates');
+    });
+
+    test('still searches with the plan\'s own terms when the claim is false', async () => {
+        const provider = new FakeChatProvider([plan({ coveredBy: [junit] }), ranking([pickOf('c1')])]);
+        const search = createSearch();
+
+        await recommendDependencies({ provider, search, now: () => NOW }, fullContext(), 'parse csv');
+
+        assert.ok(search.queries.includes('csv parser'));
+        assert.ok(!search.queries.some((query) => query.includes('junit')));
+    });
+});

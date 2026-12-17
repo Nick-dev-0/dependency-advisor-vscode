@@ -176,6 +176,23 @@ suite('Result view', () => {
         assert.ok(!('usage' in view));
     });
 
+    test('shows what the project already has', () => {
+        assert.deepStrictEqual(createResultView({
+            kind: 'covered',
+            note: 'JUnit runs tests.',
+            artifacts: [
+                { groupId: 'org.junit.jupiter', artifactId: 'junit-jupiter', presence: 'transitive', transitiveVia: 'org.web:starter' },
+                { groupId: 'g', artifactId: 'direct', presence: 'direct', presentVersion: '2.0' }
+            ]
+        }), {
+            kind: 'covered',
+            headline: 'You can already do this with what your project has.',
+            note: 'JUnit runs tests.',
+            items: ['org.junit.jupiter:junit-jupiter, already included through org.web:starter', 'g:direct, already a direct dependency at 2.0'],
+            alternativesQuestion: 'Show me other libraries I could use for this instead'
+        });
+    });
+
     test('shows a clarification', () => {
         assert.deepStrictEqual(createResultView({ kind: 'clarification', message: 'What kind of files?', usage: { inputTokens: 9, outputTokens: 1 } }, 'note'), {
             kind: 'clarification',

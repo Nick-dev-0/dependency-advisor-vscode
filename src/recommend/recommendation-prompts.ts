@@ -14,7 +14,10 @@ const PLAN_INSTRUCTIONS = [
     `Give 1 to ${MAX_SEARCH_TERMS} search terms of one or two plain keywords each, for example "csv parser". Maven Central matches every word, so long terms find nothing.`,
     `Also list up to ${MAX_SUGGESTED_ARTIFACTS} well known artifacts that you are sure exist on Maven Central, as groupId and artifactId, preferably one for each approach. Never guess a version.`,
     'Each name will be checked against Maven Central, and names that do not exist are discarded.',
-    'If the request is too vague to search for, or is not about adding a dependency, leave both lists empty and put one short question in "clarification". Otherwise set "clarification" to null.'
+    'If libraries the project already has fully cover the request, name them in "coveredBy" as groupId and artifactId, including ones that usually arrive through a starter the project uses, say how they cover it in one short sentence in "coveredNote", and leave both search lists empty. The names will be checked against the project.',
+    'Leave "coveredBy" empty and "coveredNote" null when the project covers only part of the request, or when the person asks for alternatives, for something new or for another library.',
+    'When a request is broad but has an obvious most common meaning, go with that meaning and do not ask. For example, testing Java code usually means unit testing.',
+    'Only when you cannot tell what the person wants to do, or the request is not about a dependency at all, leave the lists empty and put one short question in "clarification". Otherwise set "clarification" to null.'
 ].join(' ');
 
 const RANKING_INSTRUCTIONS = [

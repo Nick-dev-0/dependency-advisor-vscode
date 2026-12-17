@@ -14,6 +14,9 @@ function replyToRemember(result: AdvisorResult): string | undefined {
         case 'clarification':
         case 'no-candidates':
             return result.message;
+        case 'covered':
+            // Kept, so that a reply such as "show me something else" still makes sense.
+            return `The project already covers this with ${result.artifacts.map((artifact) => `${artifact.groupId}:${artifact.artifactId}`).join(', ')}.${result.note === undefined ? '' : ` ${result.note}`}`;
         case 'recommendations':
             return result.recommendations.length > 0 ? undefined : result.summary;
     }

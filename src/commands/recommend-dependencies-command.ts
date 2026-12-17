@@ -17,7 +17,7 @@ import type { AdvisorResult, Recommendation } from '../recommend/dependency-advi
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
 import { describeSummarySize, resolveSummaryLimit } from '../recommend/summary-limit';
 import { runWithClarifications } from './clarification-loop';
-import { createRecommendationQuickPickData, describeAdvisorError, describeConsidered, formatResultForOutput, formatRunStartedForOutput } from './recommendation-display';
+import { ALTERNATIVES_QUESTION, COVERED_HEADLINE, describeCoveringArtifact, createRecommendationQuickPickData, describeAdvisorError, describeConsidered, formatResultForOutput, formatRunStartedForOutput } from './recommendation-display';
 
 // The recommendation passes its own, much shorter deadlines. This only applies to a request that does not.
 const RECOMMENDATION_SEARCH_TIMEOUT_MS = 30_000;
@@ -166,7 +166,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
     const summarySize = describeSummarySize(summary, formatProjectSummary(summary));
     // Lasts for this run of the command only, so closing a prompt forgets it.
     const conversation = new Conversation();
-    const runOnce = async (currentQuestion: string): Promise<string | undefined> => {
+    const runOnce: (currentQuestion: string) => Promise<string | undefined> = async (currentQuestion): Promise<string | undefined> => {
         formatRunStartedForOutput(normalizeQuestion(currentQuestion)).forEach((line) => outputChannel.appendLine(line));
 
         const result = await vscode.window.withProgress(
@@ -206,6 +206,13 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
         if (result.kind === 'clarification') {
             return result.message;
+        }
+
+        if (result.kind === 'covered') {
+            const names = result.artifacts.map(describeCoveringArtifact).join('. ');
+            const choice = await vscode.window.showInformationMessage(`${COVERED_HEADLINE} ${names}.`, 'Show alternatives');
+
+            return choice === undefined ? undefined : await runOnce(ALTERNATIVES_QUESTION);
         }
 
         if (result.kind === 'no-candidates') {

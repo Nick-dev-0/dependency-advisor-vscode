@@ -102,6 +102,19 @@ suite('Search plan validation', () => {
         }
     });
 
+    test('keeps the artifacts that are said to cover the request, without repeats or unusable names', () => {
+        const junit = { groupId: 'org.junit.jupiter', artifactId: 'junit-jupiter' };
+        const result = validateSearchPlan({ searchTerms: [], suggestedArtifacts: [], coveredBy: [junit, junit, 'x', { groupId: 'a b', artifactId: 'c' }], coveredNote: ' It runs\ntests. ' });
+
+        assert.deepStrictEqual(result, { ok: true, value: { searchTerms: [], suggestedArtifacts: [], coveredBy: [junit], coveredNote: 'It runs tests.' } });
+    });
+
+    test('drops the note when nothing is named as covering the request', () => {
+        const result = validateSearchPlan({ searchTerms: ['a b'], suggestedArtifacts: [], coveredBy: [], coveredNote: 'Covered.' });
+
+        assert.deepStrictEqual(result, { ok: true, value: { searchTerms: ['a b'], suggestedArtifacts: [] } });
+    });
+
     test('accepts a missing clarification', () => {
         assert.ok(validateSearchPlan({ searchTerms: ['a b'], suggestedArtifacts: [] }).ok);
     });

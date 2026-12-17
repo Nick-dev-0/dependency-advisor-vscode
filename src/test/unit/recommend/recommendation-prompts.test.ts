@@ -99,6 +99,14 @@ suite('Prompts', () => {
         assert.ok(messages[0].content.includes('Use them to understand a short request'));
     });
 
+    test('the plan prompt lets the model say that the project already covers the request', () => {
+        const instructions = createPlanMessages('s', 'q')[0].content;
+
+        assert.ok(instructions.includes('"coveredBy"'));
+        assert.ok(instructions.includes('checked against the project'));
+        assert.ok(instructions.includes('asks for alternatives'));
+    });
+
     test('the ranking prompt lists every candidate and asks for a choice by id', () => {
         const messages = createRankingMessages('summary text', 'parse csv', [facts({ id: 'c1' }), facts({ id: 'c2', artifactId: 'b' })]);
 

@@ -88,6 +88,7 @@ export type PanelResultView =
         usage?: string;
     }
     | { kind: 'clarification'; message: string; projectNote?: string; timing?: string; usage?: string }
+    | { kind: 'covered'; headline: string; note?: string; items: string[]; alternativesQuestion: string; projectNote?: string; timing?: string; usage?: string }
     | { kind: 'no-candidates'; message: string; notFound?: string; searched?: string[]; warnings: string[]; projectNote?: string; timing?: string; usage?: string };
 
 /** Messages the extension sends to the panel page. */
