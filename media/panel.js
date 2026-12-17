@@ -225,6 +225,8 @@
             if (message.result.kind === 'clarification' || message.result.kind === 'covered') {
                 elements.question.value = '';
             }
+        } else if (message.type === 'clearResults') {
+            elements.results.replaceChildren();
         } else if (message.type === 'reset') {
             clearMessage();
             elements.results.replaceChildren();
