@@ -34,13 +34,14 @@ suite('Recommendation display', () => {
     test('describes the last release when it is known', () => {
         assert.strictEqual(describeRelease(recommendation({ lastReleased: '2024-08-02', monthsSinceRelease: 5, versionCount: 25 })), 'Last release 2024-08-02 (5 months ago), 25 releases');
         assert.strictEqual(describeRelease(recommendation({ lastReleased: '2024-08-02' })), 'Last release 2024-08-02');
+        assert.strictEqual(describeRelease(recommendation({ lastReleased: '2026-11-10', monthsSinceRelease: 1 })), 'Last release 2026-11-10 (1 month ago)');
         assert.strictEqual(describeRelease(recommendation()), undefined);
     });
 
     test('names the newest release when it differs from the version shown', () => {
         assert.strictEqual(
             describeRelease(recommendation({ newestVersion: '1.4.0', lastReleased: '2026-12-09', monthsSinceRelease: 0, versionCount: 99 })),
-            'Newest release 1.4.0 on 2026-12-09 (0 months ago), 99 releases'
+            'Newest release 1.4.0 on 2026-12-09 (less than a month ago), 99 releases'
         );
         assert.strictEqual(describeRelease(recommendation({ newestVersion: '1.4.0' })), 'Newest release 1.4.0');
     });

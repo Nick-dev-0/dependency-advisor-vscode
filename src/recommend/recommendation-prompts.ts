@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../ai/chat-provider';
+import { describeReleaseAge } from './candidate-facts';
 import type { CandidateFacts } from './candidate-facts';
 import { MAX_RECOMMENDATIONS, MAX_SEARCH_TERMS, MAX_SUGGESTED_ARTIFACTS } from './recommendation-schemas';
 
@@ -67,7 +68,7 @@ export function formatCandidate(facts: CandidateFacts): string {
         `version ${facts.version}${facts.versionManaged ? ' (version managed by the project)' : ''}`
     ];
 
-    const released = facts.lastReleased === undefined ? '' : `${facts.lastReleased}${facts.monthsSinceRelease === undefined ? '' : ` (${facts.monthsSinceRelease} months ago)`}`;
+    const released = facts.lastReleased === undefined ? '' : `${facts.lastReleased}${facts.monthsSinceRelease === undefined ? '' : ` (${describeReleaseAge(facts.monthsSinceRelease)})`}`;
 
     if (facts.newestVersion !== undefined) {
         parts.push(`newest release ${facts.newestVersion}${released === '' ? '' : ` released ${released}`}`);

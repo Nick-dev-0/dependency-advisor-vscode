@@ -117,7 +117,7 @@ suite('Result view', () => {
 
         assert.ok(view.kind === 'recommendations');
         assert.strictEqual(view.cards[0].versionLine, '3.53.4.0 managed by the project');
-        assert.ok(view.cards[0].facts.includes('Newest release 3.55.0.0 on 2026-12-09 (0 months ago), 99 releases'));
+        assert.ok(view.cards[0].facts.includes('Newest release 3.55.0.0 on 2026-12-09 (less than a month ago), 99 releases'));
     });
 
     test('builds a card for every recommendation', () => {
