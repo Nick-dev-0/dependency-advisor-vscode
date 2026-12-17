@@ -4,21 +4,25 @@
 
 # Dependency Advisor
 
-Dependency Advisor is a Visual Studio Code extension for understanding the dependencies a software project already has and for discovering new ones. It currently supports Maven projects. It reads your POM files, builds Maven's effective view of the project, maps direct and transitive dependencies, checks the bytecode of the resolved JARs against your project's Java target, and searches Maven Central for artifacts and versions.
+Dependency Advisor is a Visual Studio Code extension for understanding the dependencies a software project already has and for discovering new ones. It currently supports Maven projects. It reads your POM files, builds Maven's effective view of the project, maps direct and transitive dependencies, checks the bytecode of the resolved JARs against your project's Java target, searches Maven Central for artifacts and versions, and can recommend dependencies from a plain description of what you need.
 
 The goal is to help developers of all experience levels make more informed decisions when adding and managing dependencies, by bringing project configuration, resolved dependency data and package information together in one place.
+
+The guiding idea is that the model proposes and ordinary code verifies. Every artifact that is recommended has been looked up on Maven Central, and every claim that the project already has something is checked against your real dependency tree.
 
 **This project is under active development.** Maven is the first supported ecosystem, with plans to expand to other build systems and package managers.
 
 ## Table of contents
 
 - [Features](#features)
+- [AI assisted recommendations](#ai-assisted-recommendations)
 - [Screenshots](#screenshots)
 - [Requirements](#requirements)
 - [Getting started](#getting-started)
 - [Commands and settings](#commands-and-settings)
 - [How a project inspection works](#how-a-project-inspection-works)
 - [Performance and the JAR inspection cache](#performance-and-the-jar-inspection-cache)
+- [Privacy and security](#privacy-and-security)
 - [Project structure](#project-structure)
 - [Testing](#testing)
 - [Planned work](#planned-work)
@@ -76,6 +80,50 @@ Search the public Maven Central Search API from inside VS Code.
 
 Inspection results are written to the **Dependency Advisor** Output channel. Progress is shown as a notification while Maven runs and while JARs are inspected.
 
+## AI assisted recommendations
+
+Describe what you need in your own words, for example `parse CSV files` or `store files in a local database`, and Dependency Advisor suggests Maven dependencies that fit your project. You bring your own AI provider. There is no Dependency Advisor server.
+
+### How it works
+
+1. **Plan.** The model reads a short summary of your project and your request, then proposes search terms and well known artifacts.
+2. **Retrieve.** Suggested artifacts are read from Maven Central's metadata files, and search terms go to the Maven Central search index. Up to 12 candidates are kept. Names that do not exist are discarded.
+3. **Check the facts.** Each candidate is compared with your project. It is marked as a direct dependency, a transitive dependency or not present, and the version your project already manages is used when there is one. The newest release, its date and the number of releases are shown.
+4. **Rank.** The model picks from the real candidates only, and its answer is validated before it is used.
+
+### What you get
+
+- Up to five recommendations with a reason, a downside when there is one, a confidence level, the scope and a copyable Maven snippet.
+- **"You can already do this."** When your project already covers the request, for example testing through `spring-boot-starter-test`, you are told so instead of being offered a duplicate. The claim is checked against your dependency tree, and a **Show alternatives** button searches for other options.
+- **Follow up questions.** If the request is too vague, the model asks one short question and remembers the last few exchanges until you get a recommendation. **Start over** in the panel forgets them.
+- A list of what was searched, what was considered but not recommended, warnings, and how long each step took.
+- Slow lookups are retried, and a search that is still stuck shortly after the others have finished is skipped and reported instead of holding everything up.
+
+### Where to use it
+
+- **The side panel.** Open the **Dependency Advisor** view in the Activity Bar. It shows your AI provider status, a question box and the results as cards with a **Copy dependency** button.
+- **The command.** Run **Dependency Advisor: Recommend Dependencies** from the Command Palette. Results appear in the Output channel and in a pick list that copies the snippet you choose.
+
+### Setting up an AI provider
+
+Run **Dependency Advisor: Set Up AI Provider**, or press **Set up** in the panel. You choose a provider, a model and, if the provider needs one, an API key. **Test connection** checks that it works.
+
+| Provider | Notes |
+| --- | --- |
+| OpenAI | Uses the OpenAI API with your own API key. |
+| OpenAI-compatible server | Any server that follows the OpenAI API, such as Ollama, LM Studio or OpenRouter. An API key is optional. A plain `http://` address is only allowed for a server on your own computer. |
+
+Maven analysis only runs after you approve the **Prepare Maven Project Context** prompt, because Maven can execute project plugins.
+
+## Screenshots
+
+Screenshots are coming soon.
+
+<!-- Add images to the images folder and reference them here, for example:
+![The Dependency Advisor side panel](images/panel.png)
+![A recommendation result](images/recommendation.png)
+-->
+
 ## Requirements
 
 - Visual Studio Code 1.145.0 or later.
@@ -83,6 +131,7 @@ Inspection results are written to the **Dependency Advisor** Output channel. Pro
 - Apache Maven installed, or a Maven Wrapper in the project, for effective POM, dependency tree and JAR analysis.
 - A JDK for Maven to run, and the project's dependencies available in your local Maven repository or downloadable.
 - An internet connection for Maven Central searches.
+- For AI assisted recommendations, an OpenAI API key or an OpenAI-compatible server such as Ollama or LM Studio.
 
 Basic POM parsing and Maven Central searches do not require running Maven locally.
 
@@ -95,11 +144,12 @@ npm install
 code .
 ```
 
-1. In VS Code, press `F5` to launch the Extension Development Host. Use `Ctrl + F5` instead when you want to time an inspection, because an attached debugger slows it down.
+1. In VS Code, press `Ctrl + F5` to launch the Extension Development Host without the debugger. Plain `F5` also works, but an attached debugger slows inspections down and can make AI requests appear to hang.
 2. Open a folder that contains a Maven project.
 3. Open a `pom.xml` to start an automatic inspection, or run **Dependency Advisor: Inspect Current Project** from the Command Palette (`Ctrl + Shift + P`).
 4. Approve Maven execution when asked.
 5. Read the results in the **Dependency Advisor** Output channel.
+6. To try recommendations, run **Dependency Advisor: Set Up AI Provider**, then open the Dependency Advisor view in the Activity Bar and describe what you need.
 
 ## Commands and settings
 
@@ -108,10 +158,23 @@ code .
 | **Dependency Advisor: Inspect Current Project** | Inspects the Maven projects in the open workspace. |
 | **Dependency Advisor: Search Maven Central** | Searches Maven Central for artifacts and published versions. |
 | **Dependency Advisor: Clear JAR Inspection Cache** | Deletes the stored JAR inspection results. |
+| **Dependency Advisor: Show Panel** | Opens the side panel. |
+| **Dependency Advisor: Recommend Dependencies** | Recommends dependencies for a request written in plain words. |
+| **Dependency Advisor: Set Up AI Provider** | Chooses the provider and model and stores the API key. |
+| **Dependency Advisor: Test AI Connection** | Checks that the configured provider answers. |
+| **Dependency Advisor: Remove AI API Key** | Deletes the stored API key. |
+| **Dependency Advisor: Open AI Settings** | Opens the AI settings. |
 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `dependencyAdvisor.showInspectionOutput` | `false` | Show the Output channel automatically after an inspection. |
+| `dependencyAdvisor.ai.provider` | `openai` | `openai` or `openai-compatible`. |
+| `dependencyAdvisor.ai.model` | empty | The model name, exactly as your provider lists it. |
+| `dependencyAdvisor.ai.baseUrl` | empty | Address of an OpenAI-compatible server, for example `http://localhost:11434/v1`. |
+| `dependencyAdvisor.ai.reasoningEffort` | empty | Optional reasoning effort such as `low` or `high`. Leave empty to use the model default. |
+| `dependencyAdvisor.ai.maxDependenciesInSummary` | `80` | The most direct dependencies shared with the model, from 0 to 500. |
+
+The AI settings are only read from your user settings, so a project cannot change where your requests go.
 
 ## How a project inspection works
 
@@ -144,12 +207,25 @@ How it works:
 
 Timings are from one development machine and vary between runs.
 
+## Privacy and security
+
+- **Your API key** is stored only in VS Code's encrypted secret storage. It is never written to settings, logs or the Output channel.
+- **What the model sees** is your request and a short summary of the project, which is its coordinates, Java target and direct dependencies with versions and scopes. Transitive dependencies are only counted. No file paths and no source code are sent. The summary size is shown with every request and can be limited with `maxDependenciesInSummary`.
+- **No middleman.** Requests go straight from your computer to the provider you chose. You are told where before the first request to each host.
+- **Settings cannot be hijacked.** AI settings use application scope, so a cloned project's `.vscode/settings.json` cannot redirect your key.
+- **Network hardening.** Plain `http://` is only allowed for loopback servers. Redirects are refused, replies are size limited, requests time out and provider errors are scrubbed so a key is never echoed.
+- **Untrusted text.** Names and versions from the network are validated before they reach a prompt, and the panel shows everything as plain text under a strict content security policy.
+- **Maven is never run without your approval.**
+
 ## Project structure
 
 ```text
 src/
   extension.ts                      Activation, commands, POM watching, inspection scheduling
-  commands/                         Maven Central search command and its helpers
+  commands/                         Maven Central search and Recommend Dependencies commands
+  ai/                               Provider abstraction, OpenAI client, key storage, consent, project summary
+  recommend/                        Plan, retrieve, facts and rank pipeline, prompts, conversation memory
+  panel/                            Side panel logic and the thin VS Code adapter
   maven/
     parser.ts                       POM parsing
     maven-environment.ts            Maven Wrapper / installed Maven detection
@@ -166,7 +242,9 @@ src/
     maven-central-*.ts              Maven Central client and services
   models/                           Shared types
   test/unit/                        Unit tests
+media/                              Side panel page, styles and icon
 images/                             Banner and screenshots used by this README
+.github/workflows/                  Continuous integration
 ```
 
 ## Testing
@@ -175,7 +253,7 @@ images/                             Banner and screenshots used by this README
 npm test
 ```
 
-This compiles the project, runs ESLint and runs the unit tests. To run the VS Code integration tests:
+This compiles the project, runs ESLint and runs the unit tests. The same command runs on Ubuntu and Windows for every pull request through GitHub Actions. To run the VS Code integration tests:
 
 ```bash
 npm run test:extension
@@ -193,12 +271,11 @@ npm run watch
 
 Dependency Advisor is being developed incrementally. Future improvements include:
 
-- Project-aware dependency recommendations based on existing project configuration.
-- AI-assisted dependency discovery using natural language requests and relevant project context.
-- Deeper artifact compatibility checks against the project's Java and Maven configuration.
-- Checking dependencies against known vulnerability databases such as OSV.
-- Investigating package health, release history and software supply-chain information.
-- Providing additional dependency details and recommendations before modifying project files.
+- Checking the bytecode level of recommended artifacts against the project's Java target.
+- Checking candidates and current dependencies against known vulnerability databases such as OSV.
+- Package health and supply chain information beyond release dates and release counts.
+- More AI providers, such as Anthropic.
+- Showing the exact change to the POM before any project file is modified.
 - Supporting other build systems and package ecosystems, such as Gradle and npm.
 - Exploring support for development environments beyond VS Code.
 
