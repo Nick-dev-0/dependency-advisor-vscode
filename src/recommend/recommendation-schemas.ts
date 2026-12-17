@@ -1,6 +1,6 @@
 import type { ChatJsonSchema } from '../ai/chat-provider';
 import type { ValidationResult } from '../ai/structured-output';
-import { isValidCoordinatePart } from './candidate-retrieval';
+import { isValidCoordinatePart, sanitizeSearchTerm } from './candidate-retrieval';
 import type { SuggestedArtifact } from './candidate-retrieval';
 
 export const MAX_SEARCH_TERMS = 4;
@@ -95,6 +95,21 @@ function cleanText(value: string): string {
     return singleLine.length > MAX_TEXT_LENGTH ? `${singleLine.slice(0, MAX_TEXT_LENGTH - 3)}...` : singleLine;
 }
 
+// Repeats are removed before a list is cut to its limit, so they cannot take the place of a different entry.
+function uniqueBy<T>(items: readonly T[], keyOf: (item: T) => string): T[] {
+    const seen = new Map<string, T>();
+
+    for (const item of items) {
+        const key = keyOf(item);
+
+        if (!seen.has(key)) {
+            seen.set(key, item);
+        }
+    }
+
+    return [...seen.values()];
+}
+
 export function validateSearchPlan(value: unknown): ValidationResult<SearchPlan> {
     if (!isRecord(value)) {
         return { ok: false, errors: ['The reply must be a JSON object.'] };
@@ -130,8 +145,11 @@ export function validateSearchPlan(value: unknown): ValidationResult<SearchPlan>
     return {
         ok: true,
         value: {
-            searchTerms: value.searchTerms.map((term) => term.trim()).filter((term) => term !== '').slice(0, MAX_SEARCH_TERMS),
-            suggestedArtifacts: suggestedArtifacts.slice(0, MAX_SUGGESTED_ARTIFACTS),
+            searchTerms: uniqueBy(
+                value.searchTerms.map((term) => term.trim()).filter((term) => term !== ''),
+                (term) => (sanitizeSearchTerm(term) ?? term).toLowerCase()
+            ).slice(0, MAX_SEARCH_TERMS),
+            suggestedArtifacts: uniqueBy(suggestedArtifacts, (artifact) => `${artifact.groupId}:${artifact.artifactId}`).slice(0, MAX_SUGGESTED_ARTIFACTS),
             ...(clarification === '' ? {} : { clarification })
         }
     };
