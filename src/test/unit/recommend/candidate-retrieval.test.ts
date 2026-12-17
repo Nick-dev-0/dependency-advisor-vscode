@@ -118,6 +118,27 @@ suite('Candidate retrieval', () => {
         assert.deepStrictEqual(result.candidates.map((candidate) => candidate.artifactId), ['a0', 'a1', 'a2', 'a3']);
     });
 
+    test('fills the place of an artifact without a stable release with the next one found', async () => {
+        const search = new FakeArtifactSearch(
+            { 'lib': [artifact('g', 'beta-only', '1.0.0-beta1'), artifact('g', 'b', '1.0'), artifact('g', 'c', '1.0'), artifact('g', 'd', '1.0')] },
+            { 'g:beta-only': [release('g', 'beta-only', '1.0.0-beta1')] }
+        );
+
+        const result = await retrieveCandidates(search, { searchTerms: ['lib'], suggestedArtifacts: [] }, { maxCandidates: 2 });
+
+        assert.deepStrictEqual(result.candidates.map((candidate) => candidate.artifactId), ['b', 'c']);
+    });
+
+    test('tries only one more round when artifacts keep being left out', async () => {
+        const names = ['a', 'b', 'c', 'd', 'e'];
+        const search = new FakeArtifactSearch({ 'lib': names.map((name) => artifact('g', name, '1.0.0-beta1')) });
+
+        const result = await retrieveCandidates(search, { searchTerms: ['lib'], suggestedArtifacts: [] }, { maxCandidates: 2 });
+
+        assert.deepStrictEqual(result.candidates, []);
+        assert.deepStrictEqual(search.versionLookups.sort(), ['g:a', 'g:b', 'g:c', 'g:d']);
+    });
+
     test('leaves out parent and BOM artifacts and artifacts without a version', async () => {
         const search = new FakeArtifactSearch({
             'bom': [

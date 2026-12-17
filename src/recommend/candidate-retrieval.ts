@@ -399,8 +399,7 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
     }
 
     const usable = wellFormed
-        .filter((entry) => (entry.artifact.latestVersion !== undefined || entry.metadata !== undefined) && entry.artifact.packaging !== 'pom')
-        .slice(0, maxCandidates);
+        .filter((entry) => (entry.artifact.latestVersion !== undefined || entry.metadata !== undefined) && entry.artifact.packaging !== 'pom');
 
     const resolve = async (entry: FoundArtifact): Promise<ResolvedCandidate> => {
         throwIfCancelled(options.signal);
@@ -488,7 +487,16 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
         };
     };
 
-    const resolved = await mapWithConcurrency(usable, options.metadataConcurrency ?? DEFAULT_METADATA_CONCURRENCY, resolve);
+    const resolveConcurrency = options.metadataConcurrency ?? DEFAULT_METADATA_CONCURRENCY;
+    const resolved = await mapWithConcurrency(usable.slice(0, maxCandidates), resolveConcurrency, resolve);
+    const missing = maxCandidates - resolved.filter((entry) => entry.candidate !== undefined).length;
+
+    // Some artifacts only turn out to be unusable once their versions are known. One more round fills their places,
+    // and there is only one so that a long run of unusable results cannot keep the person waiting.
+    if (missing > 0) {
+        resolved.push(...await mapWithConcurrency(usable.slice(maxCandidates, maxCandidates * 2), resolveConcurrency, resolve));
+    }
+
     const withoutStableRelease = resolved.flatMap((entry) => entry.withoutStableRelease === undefined ? [] : [entry.withoutStableRelease]);
 
     warnings.push(...resolved.flatMap((entry) => entry.warning === undefined ? [] : [entry.warning]));
@@ -500,7 +508,7 @@ export async function retrieveCandidates(search: ArtifactSearch, plan: Retrieval
     }
 
     return {
-        candidates: resolved.flatMap((entry) => entry.candidate === undefined ? [] : [entry.candidate]),
+        candidates: resolved.flatMap((entry) => entry.candidate === undefined ? [] : [entry.candidate]).slice(0, maxCandidates),
         unverifiedSuggestions,
         warnings,
         failedSearches,

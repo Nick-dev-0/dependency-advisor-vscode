@@ -49,6 +49,21 @@ suite('Search plan validation', () => {
         assert.strictEqual(result.value.searchTerms[0], 'one');
     });
 
+    test('does not let a repeated search term take the place of a different one', () => {
+        const result = validateSearchPlan({ searchTerms: ['spring', 'Spring', 'spring!', 'jdbc', 'mockito', 'junit'], suggestedArtifacts: [] });
+
+        assert.ok(result.ok);
+        assert.deepStrictEqual(result.value.searchTerms, ['spring', 'jdbc', 'mockito', 'junit']);
+    });
+
+    test('does not let a repeated suggestion take the place of a different one', () => {
+        const repeated = Array.from({ length: 6 }, () => ({ groupId: 'g', artifactId: 'same' }));
+        const result = validateSearchPlan({ searchTerms: [], suggestedArtifacts: [...repeated, { groupId: 'g', artifactId: 'other' }, { groupId: 'other', artifactId: 'same' }] });
+
+        assert.ok(result.ok);
+        assert.deepStrictEqual(result.value.suggestedArtifacts, [{ groupId: 'g', artifactId: 'same' }, { groupId: 'g', artifactId: 'other' }, { groupId: 'other', artifactId: 'same' }]);
+    });
+
     test('drops suggestions that cannot be real Maven coordinates', () => {
         const result = validateSearchPlan({
             searchTerms: [],
