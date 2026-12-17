@@ -2,7 +2,7 @@ export interface ClarificationSteps {
     // Runs one request. Resolves to the follow-up question of the model, or to undefined when nothing more is needed.
     run(question: string): Promise<string | undefined>;
     // Resolves to undefined when the person closes the prompt.
-    ask(followUp: string, previousQuestion: string): Promise<string | undefined>;
+    ask(followUp: string): Promise<string | undefined>;
     giveUp(): void;
 }
 
@@ -22,6 +22,6 @@ export async function runWithClarifications(firstQuestion: string | undefined, m
             return;
         }
 
-        question = await steps.ask(followUp, question);
+        question = await steps.ask(followUp);
     }
 }

@@ -1,4 +1,5 @@
 import type { AdvisorResult } from '../recommend/dependency-advisor';
+import { Conversation } from '../recommend/conversation';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
 import type { AiStatusView, PanelMessage } from './panel-protocol';
 import { parseWebviewMessage } from './panel-protocol';
@@ -16,7 +17,7 @@ export type RecommendOutcome =
 export interface PanelActions {
     readStatus(): Promise<AiStatusView>;
     runCommand(command: PanelCommand): Promise<void>;
-    recommend(question: string, signal: AbortSignal): Promise<RecommendOutcome>;
+    recommend(question: string, signal: AbortSignal, conversation: Conversation): Promise<RecommendOutcome>;
     copy(snippet: string, artifactId: string): Promise<void>;
 }
 
@@ -43,6 +44,7 @@ export class PanelController {
     private abortController: AbortController | undefined;
     private copyTargets: CopyTarget[] = [];
     private disposed = false;
+    private readonly conversation = new Conversation();
 
     public constructor(private readonly actions: PanelActions, private readonly host: PanelHost) {}
 
@@ -69,6 +71,9 @@ export class PanelController {
             case 'cancel':
                 this.abortController?.abort();
                 return;
+            case 'startOver':
+                await this.startOver();
+                return;
             case 'copy':
                 await this.copy(message.index);
                 return;
@@ -81,7 +86,7 @@ export class PanelController {
         }
 
         try {
-            this.host.post({ type: 'state', status: await this.actions.readStatus(), busy: this.busy });
+            this.host.post({ type: 'state', status: await this.actions.readStatus(), busy: this.busy, canStartOver: !this.conversation.isEmpty });
         } catch {
             this.host.post({ type: 'problem', message: 'The AI status could not be read.' });
         }
@@ -90,6 +95,17 @@ export class PanelController {
     public dispose(): void {
         this.disposed = true;
         this.abortController?.abort();
+    }
+
+    private async startOver(): Promise<void> {
+        if (this.busy) {
+            return;
+        }
+
+        this.conversation.clear();
+        this.copyTargets = [];
+        this.host.post({ type: 'reset' });
+        await this.refresh();
     }
 
     private async runCommand(command: PanelCommand): Promise<void> {
@@ -131,7 +147,14 @@ export class PanelController {
         await this.refresh();
 
         try {
-            const outcome = await this.actions.recommend(question, controller.signal);
+            const outcome = await this.actions.recommend(question, controller.signal, this.conversation);
+
+            // Failures are not recorded, because they say nothing about what the person needs.
+            if (outcome.kind === 'result') {
+                this.conversation.record(question, outcome.result);
+            } else if (outcome.kind === 'cancelled') {
+                this.conversation.clear();
+            }
 
             this.show(outcome);
         } catch {

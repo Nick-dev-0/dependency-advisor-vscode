@@ -13,9 +13,10 @@ export type WebviewMessage =
     | { type: 'openSettings' }
     | { type: 'ask'; question: string }
     | { type: 'cancel' }
+    | { type: 'startOver' }
     | { type: 'copy'; index: number };
 
-const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel'] as const;
+const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver'] as const;
 
 type SimpleMessageType = typeof SIMPLE_MESSAGES[number];
 
@@ -87,11 +88,13 @@ export type PanelResultView =
         usage?: string;
     }
     | { kind: 'clarification'; message: string; projectNote?: string; timing?: string; usage?: string }
+    | { kind: 'covered'; headline: string; note?: string; items: string[]; alternativesQuestion: string; projectNote?: string; timing?: string; usage?: string }
     | { kind: 'no-candidates'; message: string; notFound?: string; searched?: string[]; warnings: string[]; projectNote?: string; timing?: string; usage?: string };
 
 /** Messages the extension sends to the panel page. */
 export type PanelMessage =
-    | { type: 'state'; status: AiStatusView; busy: boolean }
+    | { type: 'state'; status: AiStatusView; busy: boolean; canStartOver: boolean }
+    | { type: 'reset' }
     | { type: 'result'; result: PanelResultView }
     | { type: 'problem'; message: string }
     | { type: 'note'; message: string };

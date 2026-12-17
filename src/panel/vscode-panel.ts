@@ -4,7 +4,7 @@ import { prepareChatProvider } from '../ai/chat-provider-factory';
 import { findAiProvider } from '../ai/ai-providers';
 import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
-import { chooseProject, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
+import { chooseProject, conversationKey, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
 import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
 import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
@@ -46,7 +46,7 @@ function createActions(options: PanelOptions): PanelActions {
         async runCommand(command) {
             await vscode.commands.executeCommand(COMMANDS[command]);
         },
-        async recommend(question, signal): Promise<RecommendOutcome> {
+        async recommend(question, signal, conversation): Promise<RecommendOutcome> {
             const prepared = await prepareChatProvider(ai.configuration.read(), ai.keys);
 
             if (!prepared.ok) {
@@ -81,7 +81,7 @@ function createActions(options: PanelOptions): PanelActions {
 
             try {
                 const result = await raceWithAbort(
-                    recommendDependencies({ provider, search: createSearch(), maxSummaryDependencies: summaryLimit }, projectContext, question, signal),
+                    recommendDependencies({ provider, search: createSearch(), maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)) }, projectContext, question, signal),
                     signal,
                     () => new ProviderError('cancelled', 'The request was cancelled.')
                 );

@@ -145,6 +145,14 @@ suite('Recommendation display', () => {
         assert.ok(lines.includes('   Version. managed by the project'));
     });
 
+    test('writes what the project already has to the output', () => {
+        assert.deepStrictEqual(formatResultForOutput('testing', { kind: 'covered', note: 'JUnit runs tests.', artifacts: [{ groupId: 'org.junit.jupiter', artifactId: 'junit-jupiter', presence: 'transitive', transitiveVia: 'org.web:starter' }] }).slice(2), [
+            'You can already do this with what your project has.',
+            'JUnit runs tests.',
+            '   org.junit.jupiter:junit-jupiter, already included through org.web:starter'
+        ]);
+    });
+
     test('writes clarifications and empty results to the output', () => {
         assert.deepStrictEqual(formatResultForOutput('files', { kind: 'clarification', message: 'What kind of files?' }), [
             'Recommend Dependencies',

@@ -1,6 +1,6 @@
 import type { AiSettings } from '../ai/ai-connection';
 import { resolveAiConnection } from '../ai/ai-connection';
-import { describePresence, describeRelease, describeSearch, describeTimings, formatUsage } from '../commands/recommendation-display';
+import { ALTERNATIVES_QUESTION, COVERED_HEADLINE, describeCoveringArtifact, describePresence, describeRelease, describeSearch, describeTimings, formatUsage } from '../commands/recommendation-display';
 import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
 import type { AiStatusView, PanelResultView, ResultCardView } from './panel-protocol';
 import { MAX_PANEL_CARDS } from './panel-protocol';
@@ -81,6 +81,17 @@ export function createResultView(result: AdvisorResult, projectNote?: string): P
 
     if (result.kind === 'clarification') {
         return { kind: 'clarification', message: result.message, ...common };
+    }
+
+    if (result.kind === 'covered') {
+        return {
+            kind: 'covered',
+            headline: COVERED_HEADLINE,
+            ...(result.note === undefined ? {} : { note: result.note }),
+            items: result.artifacts.map(describeCoveringArtifact),
+            alternativesQuestion: ALTERNATIVES_QUESTION,
+            ...common
+        };
     }
 
     if (result.kind === 'no-candidates') {

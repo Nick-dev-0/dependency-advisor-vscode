@@ -18,6 +18,9 @@ export interface SearchPlan {
     searchTerms: string[];
     suggestedArtifacts: SuggestedArtifact[];
     clarification?: string;
+    // Artifacts that the model believes already cover the request. They are checked against the project before use.
+    coveredBy?: SuggestedArtifact[];
+    coveredNote?: string;
 }
 
 export interface RankedPick {
@@ -38,7 +41,7 @@ export const SEARCH_PLAN_SCHEMA: ChatJsonSchema = {
     schema: {
         type: 'object',
         additionalProperties: false,
-        required: ['searchTerms', 'suggestedArtifacts', 'clarification'],
+        required: ['searchTerms', 'suggestedArtifacts', 'clarification', 'coveredBy', 'coveredNote'],
         properties: {
             searchTerms: { type: 'array', items: { type: 'string' } },
             suggestedArtifacts: {
@@ -53,7 +56,20 @@ export const SEARCH_PLAN_SCHEMA: ChatJsonSchema = {
                     }
                 }
             },
-            clarification: { type: ['string', 'null'] }
+            clarification: { type: ['string', 'null'] },
+            coveredBy: {
+                type: 'array',
+                items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['groupId', 'artifactId'],
+                    properties: {
+                        groupId: { type: 'string' },
+                        artifactId: { type: 'string' }
+                    }
+                }
+            },
+            coveredNote: { type: ['string', 'null'] }
         }
     }
 };
@@ -142,6 +158,21 @@ export function validateSearchPlan(value: unknown): ValidationResult<SearchPlan>
 
     const clarification = typeof value.clarification === 'string' ? cleanText(value.clarification) : '';
 
+    // These two are optional, because not every compatible server enforces the schema. Unusable entries are dropped.
+    const coveredBy = uniqueBy(
+        (Array.isArray(value.coveredBy) ? value.coveredBy as unknown[] : []).flatMap((entry): SuggestedArtifact[] => {
+            if (!isRecord(entry) || typeof entry.groupId !== 'string' || typeof entry.artifactId !== 'string') {
+                return [];
+            }
+
+            const artifact = { groupId: entry.groupId.trim(), artifactId: entry.artifactId.trim() };
+
+            return isValidCoordinatePart(artifact.groupId) && isValidCoordinatePart(artifact.artifactId) ? [artifact] : [];
+        }),
+        (artifact) => `${artifact.groupId}:${artifact.artifactId}`
+    ).slice(0, MAX_SUGGESTED_ARTIFACTS);
+    const coveredNote = typeof value.coveredNote === 'string' ? cleanText(value.coveredNote) : '';
+
     return {
         ok: true,
         value: {
@@ -150,7 +181,9 @@ export function validateSearchPlan(value: unknown): ValidationResult<SearchPlan>
                 (term) => (sanitizeSearchTerm(term) ?? term).toLowerCase()
             ).slice(0, MAX_SEARCH_TERMS),
             suggestedArtifacts: uniqueBy(suggestedArtifacts, (artifact) => `${artifact.groupId}:${artifact.artifactId}`).slice(0, MAX_SUGGESTED_ARTIFACTS),
-            ...(clarification === '' ? {} : { clarification })
+            ...(clarification === '' ? {} : { clarification }),
+            ...(coveredBy.length === 0 ? {} : { coveredBy }),
+            ...(coveredBy.length === 0 || coveredNote === '' ? {} : { coveredNote })
         }
     };
 }
