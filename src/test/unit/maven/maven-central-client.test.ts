@@ -71,6 +71,7 @@ suite('MavenCentralSearchClient', () => {
         assert.equal(requestedInit?.method, 'GET');
         assert.equal(new Headers(requestedInit?.headers).get('Accept'), 'application/json');
         assert.ok(requestedInit?.signal);
+        assert.strictEqual(requestedInit?.redirect, 'error');
     });
 
     test('search correctly encodes a coordinate query', async () => {

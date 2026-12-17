@@ -22,6 +22,15 @@ export interface CandidateFacts {
     versionCount?: number;
 }
 
+// Months are counted as whole periods of about 30 days, so zero can still fall in the previous calendar month.
+export function describeReleaseAge(months: number): string {
+    if (months === 0) {
+        return 'less than a month ago';
+    }
+
+    return months === 1 ? '1 month ago' : `${months} months ago`;
+}
+
 function findManagedVersion(candidate: RetrievedCandidate, projectContext: MavenProjectContext): string | undefined {
     const managedDependencies = (projectContext.effectiveProject ?? projectContext.originalProject).managedDependencies;
 

@@ -2,6 +2,7 @@ import { isProviderError } from '../ai/chat-provider';
 import type { ChatUsage } from '../ai/chat-provider';
 import { describeProviderError } from '../ai/provider-messages';
 import { StructuredOutputError } from '../ai/structured-output';
+import { describeReleaseAge } from '../recommend/candidate-facts';
 import { AdvisorError } from '../recommend/dependency-advisor';
 import type { SlowRequest } from '../recommend/candidate-retrieval';
 import type { AdvisorResult, AdvisorTimings, ConsideredArtifact, Recommendation, SearchedFor } from '../recommend/dependency-advisor';
@@ -20,7 +21,7 @@ export function describePresence(recommendation: Recommendation): string {
 }
 
 export function describeRelease(recommendation: Recommendation): string | undefined {
-    const age = recommendation.monthsSinceRelease === undefined ? '' : ` (${recommendation.monthsSinceRelease} months ago)`;
+    const age = recommendation.monthsSinceRelease === undefined ? '' : ` (${describeReleaseAge(recommendation.monthsSinceRelease)})`;
     const count = recommendation.versionCount === undefined ? '' : `, ${recommendation.versionCount} releases`;
 
     // When the project manages an older version, the date belongs to the newest release, so that version is named.

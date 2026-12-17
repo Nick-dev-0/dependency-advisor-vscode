@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { isProviderError } from '../../../ai/chat-provider';
-import { isValidCoordinatePart, isValidVersionText, retrieveCandidates, sanitizeSearchTerm } from '../../../recommend/candidate-retrieval';
+import { DEFAULT_SEARCH_GRACE_MS, DEFAULT_SEARCH_HEDGE_MS, isValidCoordinatePart, isValidVersionText, retrieveCandidates, sanitizeSearchTerm } from '../../../recommend/candidate-retrieval';
 import type { ArtifactMetadata, ArtifactSearch, LookupOptions } from '../../../recommend/candidate-retrieval';
 import { artifact, FakeArtifactSearch, FakeMetadataSearch, metadata, release } from './fake-artifact-search';
 
@@ -549,6 +549,146 @@ suite('Candidate retrieval with metadata', () => {
         await assert.rejects(
             retrieveCandidates(search, { searchTerms: [], suggestedArtifacts: [{ groupId: 'g', artifactId: 'a' }] }, { signal: controller.signal }),
             (error: unknown) => isProviderError(error) && error.kind === 'cancelled'
+        );
+    });
+});
+
+suite('Candidate retrieval with a stuck search', () => {
+    const wait = (ms: number, signal?: AbortSignal): Promise<void> => new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, ms);
+
+        signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new Error('aborted'));
+        }, { once: true });
+    });
+
+    // Each query has one delay per attempt. The last delay is used for any further attempts.
+    function searchWithDelays(delays: Record<string, number[]>, empty: string[] = []) {
+        const attempts: Record<string, number> = {};
+        const search: ArtifactSearch = {
+            async searchArtifacts(query: string, options?: LookupOptions) {
+                const attempt = attempts[query] ?? 0;
+                const list = delays[query];
+
+                attempts[query] = attempt + 1;
+                await wait(list[Math.min(attempt, list.length - 1)], options?.signal);
+
+                return { totalResults: 1, start: 0, artifacts: empty.includes(query) ? [] : [artifact('g', query, '1.0')] };
+            },
+            async searchArtifactVersions() {
+                throw new Error('not used');
+            }
+        };
+
+        return { search, attempts };
+    }
+
+    const never = [600_000];
+    const quickOptions = { searchHedgeMs: 40, searchGraceMs: 150, searchDeadlineMs: 600_000 };
+
+    test('skips a search that is still stuck after the grace period and says so', async () => {
+        const { search } = searchWithDelays({ fast: [5], stuck: never });
+
+        const result = await retrieveCandidates(search, { searchTerms: ['fast', 'stuck'], suggestedArtifacts: [] }, quickOptions);
+
+        assert.deepStrictEqual(result.candidates.map((candidate) => candidate.artifactId), ['fast']);
+        assert.deepStrictEqual(result.warnings, ['The Maven Central search for "stuck" was skipped because it was taking too long.']);
+        assert.strictEqual(result.failedSearches, 1);
+    });
+
+    test('gives the second attempt time to answer before the grace period ends', async () => {
+        const { search, attempts } = searchWithDelays({ fast: [5], slow: [600_000, 5] });
+
+        const result = await retrieveCandidates(search, { searchTerms: ['fast', 'slow'], suggestedArtifacts: [] }, quickOptions);
+
+        assert.strictEqual(attempts.slow, 2);
+        assert.deepStrictEqual(result.candidates.map((candidate) => candidate.artifactId), ['fast', 'slow']);
+        assert.deepStrictEqual(result.warnings, []);
+    });
+
+    test('starts the second search attempt well before the default grace period ends', () => {
+        assert.ok(DEFAULT_SEARCH_HEDGE_MS * 2 < DEFAULT_SEARCH_GRACE_MS);
+    });
+
+    test('does not cut a search short when no other lookup has found anything', async () => {
+        const { search } = searchWithDelays({ empty: [5], slow: [400] }, ['empty']);
+
+        const result = await retrieveCandidates(search, { searchTerms: ['empty', 'slow'], suggestedArtifacts: [] }, { ...quickOptions, searchHedgeMs: 600_000 });
+
+        assert.deepStrictEqual(result.candidates.map((candidate) => candidate.artifactId), ['slow']);
+    });
+
+    test('does not cut the only search short', async () => {
+        const { search } = searchWithDelays({ slow: [400] });
+
+        const result = await retrieveCandidates(search, { searchTerms: ['slow'], suggestedArtifacts: [] }, { ...quickOptions, searchHedgeMs: 600_000 });
+
+        assert.deepStrictEqual(result.candidates.map((candidate) => candidate.artifactId), ['slow']);
+    });
+
+    test('skips several stuck searches together', async () => {
+        const { search } = searchWithDelays({ fast: [5], one: never, two: never });
+
+        const result = await retrieveCandidates(search, { searchTerms: ['fast', 'one', 'two'], suggestedArtifacts: [] }, quickOptions);
+
+        assert.strictEqual(result.failedSearches, 2);
+    });
+
+    test('starts the grace period again when another lookup finishes', async () => {
+        const { search } = searchWithDelays({ fast: [5], middle: [120], slow: [220] });
+
+        const result = await retrieveCandidates(search, { searchTerms: ['fast', 'middle', 'slow'], suggestedArtifacts: [] }, { ...quickOptions, searchHedgeMs: 600_000 });
+
+        assert.deepStrictEqual(result.candidates.map((candidate) => candidate.artifactId), ['fast', 'middle', 'slow']);
+    });
+
+    test('does not start the grace period while a metadata lookup is still running', async () => {
+        const { search } = searchWithDelays({ fast: [5], slow: [450] });
+
+        search.readArtifactMetadata = async () => {
+            await wait(400);
+
+            return undefined;
+        };
+        search.readArtifactPackaging = async () => 'jar';
+
+        const result = await retrieveCandidates(search, {
+            searchTerms: ['fast', 'slow'],
+            suggestedArtifacts: [{ groupId: 'g', artifactId: 'unknown' }]
+        }, { ...quickOptions, searchHedgeMs: 600_000, metadataHedgeMs: 600_000 });
+
+        assert.ok(result.candidates.some((candidate) => candidate.artifactId === 'slow'));
+    });
+
+    test('skips a stuck fallback lookup of a suggested artifact', async () => {
+        const { search } = searchWithDelays({ fast: [5], 'g:"g" AND a:"a"': never });
+
+        search.readArtifactMetadata = async (_groupId, artifactId) => {
+            if (artifactId === 'a') {
+                throw Object.assign(new Error('not allowed'), { statusCode: 403 });
+            }
+
+            return undefined;
+        };
+
+        const result = await retrieveCandidates(search, {
+            searchTerms: ['fast'],
+            suggestedArtifacts: [{ groupId: 'g', artifactId: 'a' }]
+        }, quickOptions);
+
+        assert.ok(result.warnings.includes('The Maven Central lookup for g:a was skipped because it was taking too long.'));
+    });
+
+    test('a cancellation during the grace period is still reported as a cancellation', async () => {
+        const { search } = searchWithDelays({ fast: [5], stuck: never });
+        const controller = new AbortController();
+
+        setTimeout(() => controller.abort(), 100);
+
+        await assert.rejects(
+            retrieveCandidates(search, { searchTerms: ['fast', 'stuck'], suggestedArtifacts: [] }, { ...quickOptions, searchGraceMs: 600_000, signal: controller.signal }),
+            (error: unknown) => isProviderError(error)
         );
     });
 });

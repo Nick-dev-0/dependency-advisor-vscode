@@ -116,6 +116,7 @@ export class MavenCentralSearchClient {
                 headers: {
                     Accept: 'application/json'
                 },
+                redirect: 'error',
                 signal: requestSignal
             });
         } catch (error: unknown) {
