@@ -562,6 +562,15 @@ export function summarizeJarClassIndex(jarPath: string, index: JarClassIndex, op
 }
 
 export async function scanMavenJar(jarPath: string, options: MavenJarInspectionOptions = {}): Promise<JarClassIndex> {
+    return await scanJarSource({ path: jarPath }, options);
+}
+
+// For a JAR that was downloaded and is held in memory, so nothing has to be written to disk.
+export async function scanMavenJarBuffer(jar: Buffer, options: Omit<MavenJarInspectionOptions, 'maxBufferedJarBytes'> = {}): Promise<JarClassIndex> {
+    return await scanJarSource({ buffer: jar }, options);
+}
+
+async function scanJarSource(source: { path: string } | { buffer: Buffer }, options: MavenJarInspectionOptions): Promise<JarClassIndex> {
     const maxBufferedJarBytes = options.maxBufferedJarBytes ?? DEFAULT_MAX_BUFFERED_JAR_BYTES;
     const maxInMemoryEntryBytes = options.maxInMemoryEntryBytes ?? DEFAULT_MAX_IN_MEMORY_ENTRY_BYTES;
 
@@ -571,7 +580,9 @@ export async function scanMavenJar(jarPath: string, options: MavenJarInspectionO
 
     const zipOptions = { autoClose: false, validateEntrySizes: true };
     // Reading the JAR once avoids two threadpool reads per central directory entry.
-    const jar = (await stat(jarPath)).size <= maxBufferedJarBytes ? await readFile(jarPath) : undefined;
+    const jar = 'buffer' in source
+        ? source.buffer
+        : (await stat(source.path)).size <= maxBufferedJarBytes ? await readFile(source.path) : undefined;
 
     // Indexes are stored by the SHA-256 of the JAR contents. JARs above the buffering limit are never cached.
     const cacheEntry = jar !== undefined && options.indexCache !== undefined
@@ -587,7 +598,7 @@ export async function scanMavenJar(jarPath: string, options: MavenJarInspectionO
     }
 
     const zipFile = jar === undefined
-        ? await yauzl.openPromise(jarPath, zipOptions)
+        ? await yauzl.openPromise((source as { path: string }).path, zipOptions)
         : await yauzl.fromRandomAccessReaderPromise(new BufferZipReader(jar), jar.length, zipOptions);
 
     try {
@@ -631,4 +642,4 @@ export async function inspectMavenJar(jarPath: string, options: MavenJarInspecti
     const index = await scanMavenJar(jarPath, options);
 
     return summarizeJarClassIndex(jarPath, index, targetJavaVersion === undefined ? {} : { targetJavaVersion });
-}
+}
