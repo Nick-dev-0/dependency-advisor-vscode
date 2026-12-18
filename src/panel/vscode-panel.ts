@@ -8,10 +8,19 @@ import { chooseProject, conversationKey, createSearch, ensureConsent, readSummar
 import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
 import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
+import { OsvClient, OsvError } from '../security/osv-client';
+import type { OsvCoordinate } from '../security/osv-client';
+import { ensureOsvConsent } from '../security/osv-consent';
+import { collectProjectDependencies } from '../security/project-dependencies';
+import type { ProjectDependencies } from '../security/project-dependencies';
+import { VulnerabilityCache } from '../security/vulnerability-cache';
+import { checkVulnerabilities } from '../security/vulnerability-check';
+import { createArtifactView, createProjectView, formatVulnerabilityLines } from '../security/vulnerability-display';
+import type { StateStore } from '../ai/ai-consent';
 import { recommendDependencies } from '../recommend/dependency-advisor';
 import { describeSummarySize } from '../recommend/summary-limit';
 import { PanelController } from './panel-controller';
-import type { PanelActions, PanelCommand, RecommendOutcome } from './panel-controller';
+import type { PanelActions, PanelCommand, RecommendOutcome, VulnerabilityOutcome } from './panel-controller';
 import { createNonce, createPanelHtml } from './panel-html';
 import { createAiStatusView } from './panel-view';
 
@@ -23,6 +32,7 @@ export interface PanelOptions {
     ai: AiSetupDependencies;
     outputChannel: vscode.OutputChannel;
     secretsChanged: (listener: () => void) => vscode.Disposable;
+    state: StateStore;
 }
 
 const COMMANDS: Record<PanelCommand, string> = {
@@ -34,6 +44,8 @@ const COMMANDS: Record<PanelCommand, string> = {
 
 function createActions(options: PanelOptions): PanelActions {
     const { ai, outputChannel } = options;
+    const osv = new OsvClient();
+    const cache = new VulnerabilityCache(options.state);
 
     return {
         async readStatus() {
@@ -100,6 +112,66 @@ function createActions(options: PanelOptions): PanelActions {
                 outputChannel.appendLine(`Recommend Dependencies failed. ${message}`);
 
                 return { kind: 'failed', message };
+            }
+        },
+        async checkVulnerabilities(request, signal): Promise<VulnerabilityOutcome> {
+            if (!await ensureOsvConsent(ai.consent, (disclosure) => ai.ui.confirmDisclosure(disclosure))) {
+                return { kind: 'declined' };
+            }
+
+            let coordinates: OsvCoordinate[];
+            let project: ProjectDependencies | undefined;
+            let title: string;
+
+            if (request.kind === 'artifact') {
+                coordinates = [{ groupId: request.groupId, artifactId: request.artifactId, version: request.version }];
+                title = `${request.groupId}:${request.artifactId} ${request.version}`;
+            } else {
+                if (!await options.ensureProjectContext()) {
+                    return { kind: 'failed', message: 'The Maven project could not be inspected. See the Dependency Advisor Output channel for details.' };
+                }
+
+                const projectContext = await chooseProject(options.projectContextStore);
+
+                if (projectContext === undefined) {
+                    return { kind: 'declined' };
+                }
+
+                project = collectProjectDependencies(projectContext);
+
+                if (project.dependencies.length === 0) {
+                    return { kind: 'failed', message: 'The project has no dependencies to check.' };
+                }
+
+                coordinates = project.dependencies;
+                title = projectContext.originalProject.artifactId;
+            }
+
+            if (signal.aborted) {
+                return { kind: 'cancelled' };
+            }
+
+            try {
+                const report = await raceWithAbort(
+                    checkVulnerabilities(osv, coordinates, { cache, signal }),
+                    signal,
+                    () => new OsvError('The check was cancelled.')
+                );
+                const view = project === undefined ? createArtifactView(report.checks[0]) : createProjectView(project, report);
+
+                formatVulnerabilityLines(title, view).forEach((line) => outputChannel.appendLine(line));
+
+                return { kind: 'result', view };
+            } catch (error) {
+                if (signal.aborted) {
+                    return { kind: 'cancelled' };
+                }
+
+                const message = error instanceof OsvError ? error.message : error instanceof Error ? `Something went wrong. ${error.message}` : 'Something went wrong.';
+
+                outputChannel.appendLine(`Vulnerability check failed. ${message}`);
+
+                return { kind: 'failed', message: `The check could not be completed. ${message}` };
             }
         },
         async copy(snippet, artifactId) {

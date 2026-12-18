@@ -140,7 +140,8 @@ export function activate(context: vscode.ExtensionContext): void {
         ensureProjectContext: () => runProjectInspection(false, false),
         ai: aiDependencies,
         outputChannel,
-        secretsChanged: (listener) => context.secrets.onDidChange(() => listener())
+        secretsChanged: (listener) => context.secrets.onDidChange(() => listener()),
+        state: context.globalState
     });
 
     const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {
@@ -160,4 +161,4 @@ export function activate(context: vscode.ExtensionContext): void {
     triggerAutomaticInspection(vscode.window.activeTextEditor);
 }
 
-export function deactivate(): void {}
+export function deactivate(): void {}

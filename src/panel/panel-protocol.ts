@@ -1,3 +1,5 @@
+import type { VulnerabilityView } from '../security/vulnerability-display';
+
 export const MAX_PANEL_QUESTION_INPUT_LENGTH = 10_000;
 export const MAX_PANEL_CARDS = 20;
 
@@ -14,9 +16,11 @@ export type WebviewMessage =
     | { type: 'ask'; question: string }
     | { type: 'cancel' }
     | { type: 'startOver' }
+    | { type: 'checkCard'; index: number }
+    | { type: 'checkProject' }
     | { type: 'copy'; index: number };
 
-const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver'] as const;
+const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver', 'checkProject'] as const;
 
 type SimpleMessageType = typeof SIMPLE_MESSAGES[number];
 
@@ -40,14 +44,14 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
         return { type: 'ask', question: message.question };
     }
 
-    if (type === 'copy') {
+    if (type === 'copy' || type === 'checkCard') {
         const index = message.index;
 
         if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= MAX_PANEL_CARDS) {
             return undefined;
         }
 
-        return { type: 'copy', index };
+        return { type, index };
     }
 
     return undefined;
@@ -91,11 +95,22 @@ export type PanelResultView =
     | { kind: 'covered'; headline: string; note?: string; items: string[]; alternativesQuestion: string; projectNote?: string; timing?: string; usage?: string }
     | { kind: 'no-candidates'; message: string; notFound?: string; searched?: string[]; warnings: string[]; projectNote?: string; timing?: string; usage?: string };
 
+/** Where a vulnerability result belongs on the page. */
+export type VulnerabilityTarget = { kind: 'card'; index: number } | { kind: 'project' };
+
+export type VulnerabilityUpdate =
+    | { state: 'checking' }
+    | { state: 'done'; view: VulnerabilityView }
+    | { state: 'failed'; message: string }
+    // The check did not run, for example because the person did not agree to it.
+    | { state: 'idle' };
+
 /** Messages the extension sends to the panel page. */
 export type PanelMessage =
     | { type: 'state'; status: AiStatusView; busy: boolean; canStartOver: boolean }
     | { type: 'reset' }
     | { type: 'clearResults' }
+    | ({ type: 'vulnerabilities'; target: VulnerabilityTarget } & VulnerabilityUpdate)
     | { type: 'result'; result: PanelResultView }
     | { type: 'problem'; message: string }
     | { type: 'note'; message: string };

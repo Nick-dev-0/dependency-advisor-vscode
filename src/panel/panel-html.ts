@@ -49,6 +49,15 @@ export function createPanelHtml(options: PanelHtmlOptions): string {
         </div>
     </section>
 
+    <section class="security" aria-labelledby="security-heading">
+        <h2 id="security-heading">Known vulnerabilities</h2>
+        <p class="muted">Checks the dependencies of your project against OSV. Only the group, name and version of each one are sent.</p>
+        <div class="button-row">
+            <button id="check-project" type="button" class="secondary">Check project dependencies</button>
+        </div>
+        <div id="project-check" class="vulnerabilities" aria-live="polite"></div>
+    </section>
+
     <section class="ask" aria-labelledby="ask-heading">
         <h2 id="ask-heading">What do you need a dependency for?</h2>
         <label for="question" class="visually-hidden">Describe what you need</label>

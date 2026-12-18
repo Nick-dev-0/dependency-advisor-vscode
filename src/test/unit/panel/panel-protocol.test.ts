@@ -4,7 +4,7 @@ import { MAX_PANEL_CARDS, MAX_PANEL_QUESTION_INPUT_LENGTH, parseWebviewMessage }
 
 suite('Panel messages from the page', () => {
     test('accepts the messages that carry no data', () => {
-        for (const type of ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel']) {
+        for (const type of ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver', 'checkProject']) {
             assert.deepStrictEqual(parseWebviewMessage({ type }), { type });
         }
     });
@@ -32,6 +32,14 @@ suite('Panel messages from the page', () => {
     test('rejects a copy request with a card number that makes no sense', () => {
         for (const index of [-1, MAX_PANEL_CARDS, 1.5, Number.NaN, '1', null, undefined]) {
             assert.strictEqual(parseWebviewMessage({ type: 'copy', index }), undefined, String(index));
+        }
+    });
+
+    test('accepts a vulnerability check for a valid card number only', () => {
+        assert.deepStrictEqual(parseWebviewMessage({ type: 'checkCard', index: 2, groupId: 'evil' }), { type: 'checkCard', index: 2 });
+
+        for (const index of [-1, MAX_PANEL_CARDS, 1.5, '1', null, undefined]) {
+            assert.strictEqual(parseWebviewMessage({ type: 'checkCard', index }), undefined, String(index));
         }
     });
 
