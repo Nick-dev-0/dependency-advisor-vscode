@@ -5,6 +5,10 @@ import { ProviderError, isProviderError } from '../ai/chat-provider';
 import { prepareChatProvider } from '../ai/chat-provider-factory';
 import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
+import { JavaFitCache } from '../compatibility/java-fit-cache';
+import { JavaFitChecker } from '../compatibility/java-fit-checker';
+import { MavenCentralJarSource } from '../compatibility/jar-download';
+import type { StateStore } from '../ai/ai-consent';
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
 import { MavenMetadataClient } from '../maven/maven-metadata-client';
 import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
@@ -25,6 +29,20 @@ const MAX_CLARIFICATION_ROUNDS = 3;
 const TITLE = 'Dependency Advisor: Recommend Dependencies';
 const AI_SETTINGS_PREFIX = 'dependencyAdvisor.ai';
 
+export function createJavaFitChecker(state?: StateStore): JavaFitChecker | undefined {
+    if (vscode.workspace.getConfiguration('dependencyAdvisor.recommendations').get<unknown>('checkJavaCompatibility') === false) {
+        return undefined;
+    }
+
+    const metadata = new MavenMetadataClient();
+
+    return new JavaFitChecker({
+        jars: new MavenCentralJarSource(),
+        readVersions: async (groupId, artifactId, signal) => (await metadata.readMetadata(groupId, artifactId, signal === undefined ? {} : { signal }))?.versions,
+        ...(state === undefined ? {} : { cache: new JavaFitCache(state) })
+    });
+}
+
 export function readSummaryLimit(): number {
     return resolveSummaryLimit(vscode.workspace.getConfiguration(AI_SETTINGS_PREFIX).get<unknown>('maxDependenciesInSummary'));
 }
@@ -34,6 +52,7 @@ export interface RecommendDependenciesOptions {
     ensureProjectContext: () => Promise<boolean>;
     ai: AiSetupDependencies;
     outputChannel: vscode.OutputChannel;
+    state?: StateStore;
 }
 
 interface ProjectQuickPickItem extends vscode.QuickPickItem {
@@ -162,6 +181,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
     const search = createSearch();
     const summaryLimit = readSummaryLimit();
+    const javaFit = createJavaFitChecker(options.state);
     const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
     const summarySize = describeSummarySize(summary, formatProjectSummary(summary));
     // Lasts for this run of the command only, so closing a prompt forgets it.
@@ -177,7 +197,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
                 try {
                     return await raceWithAbort(
-                        recommendDependencies({ provider, search, maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)) }, projectContext, currentQuestion, controller.signal),
+                        recommendDependencies({ provider, search, maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)), ...(javaFit === undefined ? {} : { javaFit }) }, projectContext, currentQuestion, controller.signal),
                         controller.signal,
                         () => new ProviderError('cancelled', 'The request was cancelled.')
                     );

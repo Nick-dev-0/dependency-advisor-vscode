@@ -112,6 +112,12 @@
                     "scope": "application",
                     "markdownDescription": "How much thinking a reasoning model does before it answers, for example `none`, `low`, `medium` or `high`. A lower effort is usually faster and uses fewer tokens, but the words that are allowed depend on your model. Leave this empty to use the default of the model, and clear it if your model rejects it. This setting is only read from your user settings."
                 },
+                "dependencyAdvisor.recommendations.checkJavaCompatibility": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "application",
+                    "markdownDescription": "Check whether the recommended version of a library is built for a newer Java than your project targets. This downloads the JAR of each recommended version from Maven Central, up to 40 MB each, and reads the Java version of its classes. Nothing about your project is sent. Answers are remembered, so each version is only downloaded once."
+                },
                 "dependencyAdvisor.ai.maxDependenciesInSummary": {
                     "type": "integer",
                     "default": 80,

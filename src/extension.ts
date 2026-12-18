@@ -132,7 +132,8 @@ export function activate(context: vscode.ExtensionContext): void {
         projectContextStore,
         ensureProjectContext: () => runProjectInspection(false, false),
         ai: aiDependencies,
-        outputChannel
+        outputChannel,
+        state: context.globalState
     });
 
     registerDependencyAdvisorPanel(context, {
@@ -161,4 +162,4 @@ export function activate(context: vscode.ExtensionContext): void {
     triggerAutomaticInspection(vscode.window.activeTextEditor);
 }
 
-export function deactivate(): void {}
+export function deactivate(): void {}
