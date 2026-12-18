@@ -39,6 +39,12 @@ suite('Recommendation display', () => {
         assert.ok(!formatResultForOutput('q', { kind: 'recommendations', summary: 's', recommendations: [recommendation()], considered: [], unverifiedSuggestions: [], warnings: [] }).some((line) => line.includes('Java compatibility')));
     });
 
+    test('describes the package health in the output', () => {
+        const lines = formatResultForOutput('q', { kind: 'recommendations', summary: 's', recommendations: [recommendation({ health: { status: 'found', health: { licenses: ['MIT'], deprecated: false, repository: 'github.com/o/n' } } })], considered: [], unverifiedSuggestions: [], warnings: [] });
+
+        assert.ok(lines.includes('   Package health. License MIT.'));
+    });
+
     test('describes the last release when it is known', () => {
         assert.strictEqual(describeRelease(recommendation({ lastReleased: '2024-08-02', monthsSinceRelease: 5, versionCount: 25 })), 'Last release 2024-08-02 (5 months ago), 25 releases');
         assert.strictEqual(describeRelease(recommendation({ lastReleased: '2024-08-02' })), 'Last release 2024-08-02');

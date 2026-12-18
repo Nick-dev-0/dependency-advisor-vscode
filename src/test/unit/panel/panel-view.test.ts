@@ -136,6 +136,13 @@ suite('Result view', () => {
         assert.ok(view.cards[0].facts.includes('Java compatibility. Built for Java 11, your project targets Java 17, so this fits.'));
     });
 
+    test('puts the package health on the card', () => {
+        const view = createResultView({ kind: 'recommendations', summary: 's', recommendations: [recommendation({ health: { status: 'none' } })], considered, unverifiedSuggestions: [], warnings: [] });
+
+        assert.ok(view.kind === 'recommendations');
+        assert.ok(view.cards[0].facts.includes('Package health. deps.dev has no information about this version.'));
+    });
+
     test('builds a card for every recommendation', () => {
         const result: AdvisorResult = {
             kind: 'recommendations',
