@@ -2,6 +2,10 @@ import { createProjectSummary, formatProjectSummary } from '../ai/project-summar
 import type { ChatProvider, ChatUsage } from '../ai/chat-provider';
 import { requestStructured } from '../ai/structured-output';
 import type { MavenProjectContext } from '../models/maven-project-context';
+import { checkJavaFit } from '../compatibility/java-fit-checker';
+import type { JavaFitChecker } from '../compatibility/java-fit-checker';
+import type { FittingVersion, JavaFit } from '../compatibility/java-fit';
+import { getMavenJavaBytecodeTargetVersion } from '../maven/maven-project-context';
 import { findArtifactInProjectContext } from '../maven/maven-project-context-lookup';
 import { buildCandidateFacts } from './candidate-facts';
 import type { CandidateFacts } from './candidate-facts';
@@ -39,6 +43,10 @@ export interface Recommendation {
     tradeoffs?: string;
     confidence: Confidence;
     snippet: string;
+    // How the version compares with the Java version of the project. Missing when the check was not run.
+    javaFit?: JavaFit;
+    // The newest older release that fits, offered when the recommended one is built for a newer Java.
+    fittingVersion?: FittingVersion;
 }
 
 // An artifact that is already in the project and covers the request.
@@ -104,6 +112,8 @@ export interface AdvisorDependencies {
     maxSummaryDependencies?: number;
     history?: readonly Exchange[];
     retrieval?: Omit<RetrievalOptions, 'signal'>;
+    // When given, the JARs of the recommended versions are compared with the Java version of the project.
+    javaFit?: JavaFitChecker;
 }
 
 // Only artifacts that can be found in the project are kept, so the model cannot claim coverage that does not exist.
@@ -149,6 +159,18 @@ function addUsage(total: ChatUsage | undefined, usage: ChatUsage | undefined): C
         ...(total?.inputTokens === undefined && usage.inputTokens === undefined ? {} : { inputTokens: (total?.inputTokens ?? 0) + (usage.inputTokens ?? 0) }),
         ...(total?.outputTokens === undefined && usage.outputTokens === undefined ? {} : { outputTokens: (total?.outputTokens ?? 0) + (usage.outputTokens ?? 0) })
     };
+}
+
+async function addJavaFit(checker: JavaFitChecker, recommendations: readonly Recommendation[], target: number | undefined, signal: AbortSignal | undefined): Promise<Recommendation[]> {
+    const reports = await checkJavaFit(checker, recommendations, target, signal === undefined ? {} : { signal });
+
+    return recommendations.map((recommendation, index) => {
+        const report = reports[index];
+
+        return report === undefined
+            ? recommendation
+            : { ...recommendation, javaFit: report.fit, ...(report.fitting === undefined ? {} : { fittingVersion: report.fitting }) };
+    });
 }
 
 function withUsage<T extends object>(result: T, usage: ChatUsage | undefined): T & { usage?: ChatUsage } {
@@ -293,10 +315,14 @@ export async function recommendDependencies(
         };
     });
 
+    const checkedRecommendations = dependencies.javaFit === undefined
+        ? recommendations
+        : await addJavaFit(dependencies.javaFit, recommendations, getMavenJavaBytecodeTargetVersion(projectContext.javaCompatibilityAnalysis), signal);
+
     return withUsage({
         kind: 'recommendations' as const,
         summary: withNames(rankingResult.value.summary),
-        recommendations,
+        recommendations: checkedRecommendations,
         considered: facts.map((entry): ConsideredArtifact => ({
             groupId: entry.groupId,
             artifactId: entry.artifactId,

@@ -2,6 +2,7 @@ import { isProviderError } from '../ai/chat-provider';
 import type { ChatUsage } from '../ai/chat-provider';
 import { describeProviderError } from '../ai/provider-messages';
 import { StructuredOutputError } from '../ai/structured-output';
+import { describeJavaFit } from '../compatibility/java-fit';
 import { describeReleaseAge } from '../recommend/candidate-facts';
 import { AdvisorError } from '../recommend/dependency-advisor';
 import type { SlowRequest } from '../recommend/candidate-retrieval';
@@ -43,6 +44,10 @@ export function describeRelease(recommendation: Recommendation): string | undefi
     }
 
     return `Last release ${recommendation.lastReleased}${age}${count}`;
+}
+
+export function describeJavaCompatibility(recommendation: Pick<Recommendation, 'javaFit' | 'fittingVersion'>): string[] {
+    return describeJavaFit(recommendation.javaFit, recommendation.fittingVersion);
 }
 
 export function describeSlowRequests(slowRequests: readonly SlowRequest[] | undefined): string[] {
@@ -164,6 +169,8 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
             if (release !== undefined) {
                 lines.push(`   ${release}`);
             }
+
+            lines.push(...describeJavaCompatibility(recommendation).map((line) => `   ${line}`));
 
             lines.push(...recommendation.snippet.split('\n').map((line) => `   ${line}`));
         });

@@ -1,6 +1,6 @@
 import type { AiSettings } from '../ai/ai-connection';
 import { resolveAiConnection } from '../ai/ai-connection';
-import { ALTERNATIVES_QUESTION, COVERED_HEADLINE, describeCoveringArtifact, describePresence, describeRelease, describeSearch, describeTimings, formatUsage } from '../commands/recommendation-display';
+import { ALTERNATIVES_QUESTION, COVERED_HEADLINE, describeCoveringArtifact, describeJavaCompatibility, describePresence, describeRelease, describeSearch, describeTimings, formatUsage } from '../commands/recommendation-display';
 import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
 import type { AiStatusView, PanelResultView, ResultCardView } from './panel-protocol';
 import { MAX_PANEL_CARDS } from './panel-protocol';
@@ -54,7 +54,7 @@ function createCard(recommendation: Recommendation, index: number): ResultCardVi
         title: `${recommendation.groupId}:${recommendation.artifactId}`,
         confidence: `${recommendation.confidence} confidence`,
         versionLine: `${recommendation.version} ${versionKind}`,
-        facts: [describePresence(recommendation), ...(release === undefined ? [] : [release]), `Scope ${recommendation.scope}`],
+        facts: [describePresence(recommendation), ...(release === undefined ? [] : [release]), `Scope ${recommendation.scope}`, ...describeJavaCompatibility(recommendation)],
         reason: recommendation.reason,
         ...(recommendation.tradeoffs === undefined ? {} : { tradeoffs: recommendation.tradeoffs }),
         snippet: recommendation.snippet

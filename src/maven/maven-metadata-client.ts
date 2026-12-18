@@ -153,7 +153,7 @@ function createGroupPath(groupId: string): string {
     return segments.map(encodeURIComponent).join('/');
 }
 
-function createArtifactUrl(groupId: string, artifactId: string): string {
+export function createArtifactUrl(groupId: string, artifactId: string): string {
     if (!isSafeName(artifactId)) {
         throw new MavenMetadataError('The artifact ID is not a valid Maven name.');
     }
