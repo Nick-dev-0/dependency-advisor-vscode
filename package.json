@@ -112,6 +112,12 @@
                     "scope": "application",
                     "markdownDescription": "How much thinking a reasoning model does before it answers, for example `none`, `low`, `medium` or `high`. A lower effort is usually faster and uses fewer tokens, but the words that are allowed depend on your model. Leave this empty to use the default of the model, and clear it if your model rejects it. This setting is only read from your user settings."
                 },
+                "dependencyAdvisor.recommendations.checkPackageHealth": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "application",
+                    "markdownDescription": "Look up the license and project health of each recommended version on deps.dev, a free service run by Google. Only the group, name and version of the recommended library are sent, after you agree once. Answers are remembered for a week."
+                },
                 "dependencyAdvisor.recommendations.checkJavaCompatibility": {
                     "type": "boolean",
                     "default": true,
