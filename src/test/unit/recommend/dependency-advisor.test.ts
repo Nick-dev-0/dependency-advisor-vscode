@@ -4,6 +4,8 @@ import { ProviderError } from '../../../ai/chat-provider';
 import { StructuredOutputError } from '../../../ai/structured-output';
 import { createMavenProjectContext } from '../../../maven/maven-project-context';
 import type { MavenDependencyTreeNode, MavenManagedDependency, MavenProject } from '../../../models/maven';
+import type { FittingVersion, JavaFit } from '../../../compatibility/java-fit';
+import type { JavaFitChecker } from '../../../compatibility/java-fit-checker';
 import { AdvisorError, createDependencySnippet, recommendDependencies } from '../../../recommend/dependency-advisor';
 import { FakeChatProvider } from '../ai/fake-chat-provider';
 import { artifact, FakeArtifactSearch } from './fake-artifact-search';
@@ -565,5 +567,54 @@ suite('Dependency advisor when the project already covers the request', () => {
 
         assert.ok(search.queries.includes('csv parser'));
         assert.ok(!search.queries.some((query) => query.includes('junit')));
+    });
+});
+
+suite('Dependency advisor Java compatibility', () => {
+    function stubChecker(fit: JavaFit, fitting?: FittingVersion) {
+        const seen: { target?: number | undefined; coordinates: string[] } = { coordinates: [] };
+        const checker = {
+            check: async (coordinate: { version: string }, target: number | undefined) => {
+                seen.target = target;
+                seen.coordinates.push(coordinate.version);
+
+                return fit;
+            },
+            findFittingVersion: async () => fitting
+        } as unknown as JavaFitChecker;
+
+        return { checker, seen };
+    }
+
+    test('adds how the version fits the Java version of the project', async () => {
+        const { checker, seen } = stubChecker({ status: 'too-new', builtFor: 21, target: 17, tooNew: 4, total: 4 }, { version: '1.11.0', builtFor: 8 });
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW, javaFit: checker }, fullContext(), 'I need to parse CSV files');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.deepStrictEqual(result.recommendations[0].javaFit, { status: 'too-new', builtFor: 21, target: 17, tooNew: 4, total: 4 });
+        assert.deepStrictEqual(result.recommendations[0].fittingVersion, { version: '1.11.0', builtFor: 8 });
+        assert.strictEqual(seen.target, 17);
+        assert.deepStrictEqual(seen.coordinates, ['1.12.0']);
+    });
+
+    test('checks the version the project manages, not the newest one', async () => {
+        const { checker, seen } = stubChecker({ status: 'fits', builtFor: 8, target: 17 });
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+        const managed = [{ groupId: 'org.apache.commons', artifactId: 'commons-csv', version: '1.9.0' }];
+
+        await recommendDependencies({ provider, search: createSearch(), now: () => NOW, javaFit: checker }, fullContext(managed), 'I need to parse CSV files');
+
+        assert.deepStrictEqual(seen.coordinates, ['1.9.0']);
+    });
+
+    test('adds nothing when the check is not turned on', async () => {
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW }, fullContext(), 'I need to parse CSV files');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.strictEqual('javaFit' in result.recommendations[0], false);
     });
 });

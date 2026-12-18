@@ -120,6 +120,22 @@ suite('Result view', () => {
         assert.ok(view.cards[0].facts.includes('Newest release 3.55.0.0 on 2026-12-09 (less than a month ago), 99 releases'));
     });
 
+    test('puts the Java compatibility on the card', () => {
+        const result: AdvisorResult = {
+            kind: 'recommendations',
+            summary: 'Use it.',
+            recommendations: [recommendation({ javaFit: { status: 'fits', builtFor: 11, target: 17 } })],
+            considered,
+            unverifiedSuggestions: [],
+            warnings: []
+        };
+
+        const view = createResultView(result);
+
+        assert.ok(view.kind === 'recommendations');
+        assert.ok(view.cards[0].facts.includes('Java compatibility. Built for Java 11, your project targets Java 17, so this fits.'));
+    });
+
     test('builds a card for every recommendation', () => {
         const result: AdvisorResult = {
             kind: 'recommendations',
