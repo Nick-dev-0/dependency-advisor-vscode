@@ -1,7 +1,8 @@
 import type { AdvisorResult } from '../recommend/dependency-advisor';
 import { Conversation } from '../recommend/conversation';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
-import type { AiStatusView, PanelMessage } from './panel-protocol';
+import type { VulnerabilityView } from '../security/vulnerability-display';
+import type { AiStatusView, PanelMessage, VulnerabilityTarget, VulnerabilityUpdate } from './panel-protocol';
 import { parseWebviewMessage } from './panel-protocol';
 import { createResultView } from './panel-view';
 
@@ -14,11 +15,20 @@ export type RecommendOutcome =
     | { kind: 'cancelled' }
     | { kind: 'failed'; message: string };
 
+export type VulnerabilityRequest = { kind: 'artifact'; groupId: string; artifactId: string; version: string } | { kind: 'project' };
+
+export type VulnerabilityOutcome =
+    | { kind: 'result'; view: VulnerabilityView }
+    | { kind: 'declined' }
+    | { kind: 'cancelled' }
+    | { kind: 'failed'; message: string };
+
 export interface PanelActions {
     readStatus(): Promise<AiStatusView>;
     runCommand(command: PanelCommand): Promise<void>;
     recommend(question: string, signal: AbortSignal, conversation: Conversation): Promise<RecommendOutcome>;
     copy(snippet: string, artifactId: string): Promise<void>;
+    checkVulnerabilities(request: VulnerabilityRequest, signal: AbortSignal): Promise<VulnerabilityOutcome>;
 }
 
 export interface PanelHost {
@@ -30,7 +40,9 @@ const UNEXPECTED_FAILURE_MESSAGE = 'Something went wrong. Try again.';
 
 interface CopyTarget {
     snippet: string;
+    groupId: string;
     artifactId: string;
+    version: string;
 }
 
 /**
@@ -44,6 +56,8 @@ export class PanelController {
     private abortController: AbortController | undefined;
     private copyTargets: CopyTarget[] = [];
     private disposed = false;
+    private checking = false;
+    private checkAbortController: AbortController | undefined;
     private readonly conversation = new Conversation();
 
     public constructor(private readonly actions: PanelActions, private readonly host: PanelHost) {}
@@ -77,6 +91,18 @@ export class PanelController {
             case 'copy':
                 await this.copy(message.index);
                 return;
+            case 'checkCard': {
+                const target = this.copyTargets[message.index];
+
+                if (target !== undefined) {
+                    await this.check({ kind: 'card', index: message.index }, { kind: 'artifact', groupId: target.groupId, artifactId: target.artifactId, version: target.version });
+                }
+
+                return;
+            }
+            case 'checkProject':
+                await this.check({ kind: 'project' }, { kind: 'project' });
+                return;
         }
     }
 
@@ -95,6 +121,7 @@ export class PanelController {
     public dispose(): void {
         this.disposed = true;
         this.abortController?.abort();
+        this.checkAbortController?.abort();
     }
 
     private async startOver(): Promise<void> {
@@ -126,8 +153,39 @@ export class PanelController {
         await this.refresh();
     }
 
+    private async check(target: VulnerabilityTarget, request: VulnerabilityRequest): Promise<void> {
+        if (this.busy || this.checking || this.commandRunning) {
+            return;
+        }
+
+        this.checking = true;
+
+        const controller = new AbortController();
+        const post = (update: VulnerabilityUpdate): void => this.host.post({ type: 'vulnerabilities', target, ...update });
+
+        this.checkAbortController = controller;
+        post({ state: 'checking' });
+
+        try {
+            const outcome = await this.actions.checkVulnerabilities(request, controller.signal);
+
+            if (outcome.kind === 'result') {
+                post({ state: 'done', view: outcome.view });
+            } else if (outcome.kind === 'failed') {
+                post({ state: 'failed', message: outcome.message });
+            } else {
+                post({ state: 'idle' });
+            }
+        } catch {
+            post({ state: 'failed', message: 'The check could not be completed.' });
+        } finally {
+            this.checking = false;
+            this.checkAbortController = undefined;
+        }
+    }
+
     private async ask(rawQuestion: string): Promise<void> {
-        if (this.busy) {
+        if (this.busy || this.checking) {
             return;
         }
 
@@ -175,7 +233,9 @@ export class PanelController {
                 if (outcome.result.kind === 'recommendations') {
                     this.copyTargets = outcome.result.recommendations.map((recommendation) => ({
                         snippet: recommendation.snippet,
-                        artifactId: recommendation.artifactId
+                        groupId: recommendation.groupId,
+                        artifactId: recommendation.artifactId,
+                        version: recommendation.version
                     }));
                 }
 

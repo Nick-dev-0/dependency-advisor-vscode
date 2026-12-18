@@ -17,12 +17,17 @@
         startOver: byId('start-over'),
         busyText: byId('busy-text'),
         message: byId('message'),
-        results: byId('results')
+        results: byId('results'),
+        checkProject: byId('check-project'),
+        projectCheck: byId('project-check')
     };
 
     let ready = false;
     let busy = false;
     let canStartOver = false;
+    let checking = false;
+    // The place for the vulnerability result of each card. It is emptied together with the cards.
+    const cardSlots = new Map();
 
     // Everything that comes from the extension is shown as plain text. Nothing is ever
     // written as HTML, so text from the model or from Maven Central cannot add markup.
@@ -41,7 +46,7 @@
     }
 
     function updateControls() {
-        elements.ask.disabled = !ready || busy;
+        elements.ask.disabled = !ready || busy || checking;
         elements.ask.hidden = busy;
         elements.cancel.hidden = !busy;
         elements.startOver.hidden = busy || !canStartOver;
@@ -49,6 +54,11 @@
         elements.question.readOnly = busy;
         elements.setUp.disabled = busy;
         elements.openSettings.disabled = busy;
+        elements.checkProject.disabled = busy || checking;
+
+        for (const button of document.querySelectorAll('.check-button')) {
+            button.disabled = busy || checking;
+        }
     }
 
     function showMessage(text, isProblem) {
@@ -101,6 +111,20 @@
         copy.addEventListener('click', () => vscode.postMessage({ type: 'copy', index: card.index }));
         node.appendChild(copy);
 
+        const check = create('button', 'secondary check-button', 'Check for vulnerabilities');
+        const slot = create('div', 'vulnerabilities');
+
+        check.type = 'button';
+        check.disabled = busy || checking;
+        check.addEventListener('click', () => {
+            if (!busy && !checking) {
+                vscode.postMessage({ type: 'checkCard', index: card.index });
+            }
+        });
+        node.appendChild(check);
+        node.appendChild(slot);
+        cardSlots.set(card.index, slot);
+
         return node;
     }
 
@@ -145,8 +169,82 @@
         return notes;
     }
 
+    function renderVulnerabilityView(view) {
+        const nodes = [create('p', 'summary', view.headline)];
+
+        for (const entry of view.entries) {
+            const node = create('article', 'vulnerability-entry');
+
+            node.appendChild(create('h4', undefined, entry.title));
+
+            if (entry.detail) {
+                node.appendChild(create('p', 'card-meta', entry.detail));
+            }
+
+            const list = create('ul', 'vulnerability-items');
+
+            for (const item of entry.items) {
+                const line = create('li');
+
+                // The address is built by the extension. The page still only follows it when it points to OSV.
+                if (typeof item.url === 'string' && item.url.startsWith('https://osv.dev/vulnerability/')) {
+                    const link = create('a', undefined, item.id);
+
+                    link.href = item.url;
+                    link.rel = 'noopener noreferrer';
+                    line.appendChild(link);
+                } else {
+                    line.appendChild(create('strong', undefined, item.id));
+                }
+
+                line.appendChild(document.createTextNode(', ' + item.severity + '. ' + (item.summary ? item.summary + ' ' : '') + item.fixedIn));
+                list.appendChild(line);
+            }
+
+            node.appendChild(list);
+
+            if (entry.more) {
+                node.appendChild(create('p', 'muted', entry.more));
+            }
+
+            nodes.push(node);
+        }
+
+        for (const note of view.notes) {
+            nodes.push(create('p', 'muted', note));
+        }
+
+        return nodes;
+    }
+
+    function showVulnerabilities(message) {
+        const slot = message.target.kind === 'project' ? elements.projectCheck : cardSlots.get(message.target.index);
+
+        if (!slot) {
+            return;
+        }
+
+        if (message.state === 'checking') {
+            checking = true;
+            slot.replaceChildren(create('p', 'muted', 'Checking OSV. This usually takes a few seconds.'));
+        } else {
+            checking = false;
+
+            if (message.state === 'done') {
+                slot.replaceChildren(...renderVulnerabilityView(message.view));
+            } else if (message.state === 'failed') {
+                slot.replaceChildren(create('p', 'vulnerability-problem', message.message));
+            } else {
+                slot.replaceChildren();
+            }
+        }
+
+        updateControls();
+    }
+
     function renderResult(result) {
         const nodes = [];
+        cardSlots.clear();
 
         if (result.kind === 'recommendations') {
             nodes.push(create('p', 'summary', result.summary));
@@ -199,6 +297,11 @@
     elements.ask.addEventListener('click', submitQuestion);
     elements.cancel.addEventListener('click', () => vscode.postMessage({ type: 'cancel' }));
 
+    elements.checkProject.addEventListener('click', () => {
+        if (!busy && !checking) {
+            vscode.postMessage({ type: 'checkProject' });
+        }
+    });
     elements.startOver.addEventListener('click', () => vscode.postMessage({ type: 'startOver' }));
 
     elements.question.addEventListener('keydown', (event) => {
@@ -225,11 +328,15 @@
             if (message.result.kind === 'clarification' || message.result.kind === 'covered') {
                 elements.question.value = '';
             }
+        } else if (message.type === 'vulnerabilities') {
+            showVulnerabilities(message);
         } else if (message.type === 'clearResults') {
             elements.results.replaceChildren();
+            cardSlots.clear();
         } else if (message.type === 'reset') {
             clearMessage();
             elements.results.replaceChildren();
+            cardSlots.clear();
             elements.question.value = '';
         } else if (message.type === 'problem') {
             showMessage(message.message, true);

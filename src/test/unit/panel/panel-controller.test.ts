@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { PanelController } from '../../../panel/panel-controller';
-import type { PanelActions, PanelCommand, RecommendOutcome } from '../../../panel/panel-controller';
+import type { PanelActions, PanelCommand, RecommendOutcome, VulnerabilityOutcome, VulnerabilityRequest } from '../../../panel/panel-controller';
 import type { AiStatusView, PanelMessage } from '../../../panel/panel-protocol';
 import type { AdvisorResult } from '../../../recommend/dependency-advisor';
 
@@ -27,6 +27,9 @@ class Harness {
     public readonly questions: string[] = [];
     public readonly copied: Array<[string, string]> = [];
     public signal: AbortSignal | undefined;
+    public readonly checks: VulnerabilityRequest[] = [];
+    public checkSignal: AbortSignal | undefined;
+    public checkImplementation: (request: VulnerabilityRequest) => Promise<VulnerabilityOutcome> = async () => ({ kind: 'result', view: { headline: 'None.', entries: [], notes: [] } });
     public statusError = false;
     public commandError = false;
     public copyError = false;
@@ -52,6 +55,12 @@ class Harness {
             this.signal = signal;
 
             return await this.recommendImplementation(signal);
+        },
+        checkVulnerabilities: async (request, signal) => {
+            this.checks.push(request);
+            this.checkSignal = signal;
+
+            return await this.checkImplementation(request);
         },
         copy: async (snippet, artifactId) => {
             if (this.copyError) {
@@ -124,7 +133,8 @@ suite('Panel controller', () => {
             readStatus: async () => STATUS,
             runCommand: async (command) => { harness.commands.push(command); await gate; },
             recommend: async () => ({ kind: 'declined' }),
-            copy: async () => undefined
+            copy: async () => undefined,
+            checkVulnerabilities: async () => ({ kind: 'declined' })
         }, { post: (message) => harness.posted.push(message) });
 
         const first = controller.handle({ type: 'setUp' });
@@ -348,7 +358,8 @@ suite('Panel conversation', () => {
 
                 return outcomes.shift() as RecommendOutcome;
             },
-            copy: async () => undefined
+            copy: async () => undefined,
+            checkVulnerabilities: async () => ({ kind: 'declined' })
         }, { post: (message) => posted.push(message) });
         const ask = (question: string): Promise<void> => controller.handle({ type: 'ask', question });
         const canStartOver = (): boolean => {
@@ -420,7 +431,8 @@ suite('Panel conversation', () => {
             readStatus: async () => STATUS,
             runCommand: async () => undefined,
             recommend: () => new Promise((resolve) => { finish = resolve; }),
-            copy: async () => undefined
+            copy: async () => undefined,
+            checkVulnerabilities: async () => ({ kind: 'declined' })
         }, { post: (message) => posted.push(message) });
         const running = controller.handle({ type: 'ask', question: 'a' });
 
@@ -454,5 +466,114 @@ suite('Panel results', () => {
         await harness.controller.handle({ type: 'ask', question: '   ' });
 
         assert.ok(!harness.types().includes('clearResults'));
+    });
+});
+
+suite('Panel vulnerability checks', () => {
+    const view = { headline: 'None.', entries: [], notes: [] };
+    const vulnerabilityMessages = (harness: Harness): PanelMessage[] => harness.posted.filter((message) => message.type === 'vulnerabilities');
+
+    test('checks the version of a card that is shown and puts the answer on that card', async () => {
+        const harness = new Harness();
+
+        harness.recommendImplementation = async () => ({ kind: 'result', result: { ...RESULT, recommendations: [{ ...(RESULT as Extract<AdvisorResult, { kind: 'recommendations' }>).recommendations[1], groupId: 'org.x', version: '2.5' }] }, projectNote: 'n' });
+        await harness.controller.handle({ type: 'ask', question: 'q' });
+        await harness.controller.handle({ type: 'checkCard', index: 0 });
+
+        assert.deepStrictEqual(harness.checks, [{ kind: 'artifact', groupId: 'org.x', artifactId: 'second', version: '2.5' }]);
+        assert.deepStrictEqual(vulnerabilityMessages(harness), [
+            { type: 'vulnerabilities', target: { kind: 'card', index: 0 }, state: 'checking' },
+            { type: 'vulnerabilities', target: { kind: 'card', index: 0 }, state: 'done', view }
+        ]);
+    });
+
+    test('ignores a check for a card that does not exist and never takes the coordinates from the page', async () => {
+        const harness = new Harness();
+
+        await harness.controller.handle({ type: 'checkCard', index: 0 });
+        await harness.controller.handle({ type: 'checkCard', index: 0, groupId: 'evil', artifactId: 'evil', version: '9' });
+
+        assert.deepStrictEqual(harness.checks, []);
+    });
+
+    test('checks the whole project', async () => {
+        const harness = new Harness();
+
+        await harness.controller.handle({ type: 'checkProject' });
+
+        assert.deepStrictEqual(harness.checks, [{ kind: 'project' }]);
+        assert.deepStrictEqual(vulnerabilityMessages(harness).map((message) => message.type === 'vulnerabilities' && message.state), ['checking', 'done']);
+    });
+
+    test('tells the page when the check failed or threw', async () => {
+        const harness = new Harness();
+
+        harness.checkImplementation = async () => ({ kind: 'failed', message: 'OSV could not be reached.' });
+        await harness.controller.handle({ type: 'checkProject' });
+        harness.checkImplementation = async () => { throw new Error('boom'); };
+        await harness.controller.handle({ type: 'checkProject' });
+
+        assert.deepStrictEqual(vulnerabilityMessages(harness).filter((message) => message.type === 'vulnerabilities' && message.state !== 'checking'), [
+            { type: 'vulnerabilities', target: { kind: 'project' }, state: 'failed', message: 'OSV could not be reached.' },
+            { type: 'vulnerabilities', target: { kind: 'project' }, state: 'failed', message: 'The check could not be completed.' }
+        ]);
+    });
+
+    test('lets the page stop waiting when the check was declined or cancelled', async () => {
+        const harness = new Harness();
+
+        for (const kind of ['declined', 'cancelled'] as const) {
+            harness.checkImplementation = async () => ({ kind });
+            await harness.controller.handle({ type: 'checkProject' });
+        }
+
+        assert.deepStrictEqual(vulnerabilityMessages(harness).filter((message) => message.type === 'vulnerabilities' && message.state === 'idle').length, 2);
+    });
+
+    test('runs one check at a time and does not ask while a check runs', async () => {
+        const harness = new Harness();
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+
+        harness.checkImplementation = async () => { await gate; return { kind: 'result', view }; };
+
+        const first = harness.controller.handle({ type: 'checkProject' });
+
+        await nextTick();
+        await harness.controller.handle({ type: 'checkProject' });
+        await harness.controller.handle({ type: 'ask', question: 'parse csv' });
+        release();
+        await first;
+
+        assert.strictEqual(harness.checks.length, 1);
+        assert.deepStrictEqual(harness.questions, []);
+    });
+
+    test('does not check while a recommendation is being made', async () => {
+        const harness = new Harness();
+        let finish: (outcome: RecommendOutcome) => void = () => undefined;
+
+        harness.recommendImplementation = () => new Promise((resolve) => { finish = resolve; });
+
+        const running = harness.controller.handle({ type: 'ask', question: 'a' });
+
+        await nextTick();
+        await harness.controller.handle({ type: 'checkProject' });
+        finish({ kind: 'cancelled' });
+        await running;
+
+        assert.deepStrictEqual(harness.checks, []);
+    });
+
+    test('stops a running check when the panel is closed', async () => {
+        const harness = new Harness();
+
+        harness.checkImplementation = () => new Promise(() => undefined);
+
+        void harness.controller.handle({ type: 'checkProject' });
+        await nextTick();
+        harness.controller.dispose();
+
+        assert.strictEqual(harness.checkSignal?.aborted, true);
     });
 });
