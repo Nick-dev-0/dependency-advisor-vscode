@@ -4,8 +4,8 @@ import { OSV_HOST } from './osv-client';
 
 export function createOsvDisclosure(): AiDisclosure {
     return {
-        message: `To check for known vulnerabilities, Dependency Advisor sends the group, name and version of the dependencies you ask about to ${OSV_HOST}. That is the free vulnerability database at osv.dev. Nothing else about your project is sent, and no AI model is involved.`,
-        detail: 'The source code is available under the PolyForm Noncommercial License, so you can read exactly what is sent. You are only asked once.',
+        message: 'Check your dependencies with OSV?',
+        detail: `This sends the group, name and version of the dependencies you check to ${OSV_HOST}, a free public vulnerability database. Nothing else about your project is sent and no AI model is involved. You are only asked once.`,
         repositoryUrl: REPOSITORY_URL
     };
 }

@@ -11,14 +11,15 @@ const memory = (): StateStore => {
 };
 
 suite('OSV consent', () => {
-    test('says what is sent and where, and that no model is involved', () => {
+    test('says what is sent and where, in plain words', () => {
         const { message, detail } = createOsvDisclosure();
 
-        assert.ok(message.includes('api.osv.dev'));
-        assert.ok(message.includes('group, name and version'));
-        assert.ok(message.includes('Nothing else about your project is sent'));
-        assert.ok(message.includes('no AI model is involved'));
-        assert.ok(detail.includes('You are only asked once'));
+        assert.strictEqual(message, 'Check your dependencies with OSV?');
+        assert.ok(detail.includes('api.osv.dev'));
+        assert.ok(detail.includes('group, name and version'));
+        assert.ok(detail.includes('Nothing else about your project is sent'));
+        assert.ok(detail.includes('no AI model is involved'));
+        assert.ok(detail.includes('only asked once'));
         assert.ok(!/[:;\u2014\u2013()]/.test(message + detail));
     });
 

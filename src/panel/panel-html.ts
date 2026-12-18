@@ -50,7 +50,7 @@ export function createPanelHtml(options: PanelHtmlOptions): string {
     </section>
 
     <section class="security" aria-labelledby="security-heading">
-        <h2 id="security-heading">Known vulnerabilities</h2>
+        <h2 id="security-heading">Check known vulnerabilities</h2>
         <p class="muted">Checks the dependencies of your project against OSV. Only the group, name and version of each one are sent.</p>
         <div class="button-row">
             <button id="check-project" type="button" class="secondary">Check project dependencies</button>
