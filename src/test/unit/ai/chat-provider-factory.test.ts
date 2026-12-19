@@ -133,3 +133,40 @@ suite('Preparing a chat provider', () => {
         assert.ok(!('reasoning_effort' in captured[1].body));
     });
 });
+
+suite('Chat provider factory for Anthropic', () => {
+    test('talks to the Anthropic messages endpoint with the stored key', async () => {
+        const captured: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+        const fetchImplementation = (async (input: string | URL | Request, init?: RequestInit) => {
+            captured.push({ url: String(input), headers: init?.headers as Record<string, string>, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+
+            return Response.json({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
+        }) as typeof fetch;
+        const prepared = await prepareChatProvider({ provider: 'anthropic', model: 'claude-sonnet-5-5', reasoningEffort: 'high' }, createKeys({ 'dependencyAdvisor.apiKey.anthropic': 'sk-ant-key-123456' }), { fetchImplementation });
+
+        assert.ok(prepared.ok);
+        assert.strictEqual(prepared.prepared.provider.displayName, 'Anthropic');
+        assert.strictEqual((await prepared.prepared.provider.complete({ messages: [{ role: 'user', content: 'hi' }] })).content, 'ok');
+        assert.strictEqual(captured[0].url, 'https://api.anthropic.com/v1/messages');
+        assert.strictEqual(captured[0].headers['x-api-key'], 'sk-ant-key-123456');
+        assert.strictEqual('reasoning_effort' in captured[0].body, false);
+    });
+
+    test('asks for a key when none is stored', async () => {
+        const prepared = await prepareChatProvider({ provider: 'anthropic', model: 'claude-sonnet-5-5' }, createKeys());
+
+        assert.ok(!prepared.ok);
+        assert.deepStrictEqual(prepared.problems, ['No API key is stored for Anthropic. Run Set Up AI Provider to add one.']);
+    });
+
+    test('ignores the saved address and the reasoning effort', () => {
+        const resolved = resolveAiConnection({ provider: 'anthropic', model: 'claude-sonnet-5-5', baseUrl: 'http://evil.example/v1', reasoningEffort: 'high' });
+
+        assert.ok(resolved.ok);
+        assert.strictEqual(resolved.connection.baseUrl, 'https://api.anthropic.com');
+        assert.strictEqual(resolved.connection.host, 'api.anthropic.com');
+        assert.strictEqual(resolved.connection.isLocal, false);
+        assert.strictEqual('reasoningEffort' in resolved.connection, false);
+        assert.ok(createChatProvider(resolved.connection, 'k').id === 'anthropic');
+    });
+});

@@ -150,7 +150,7 @@ export function resolveAiConnection(settings: AiSettings): AiConnectionResult {
             baseUrl: baseUrl.baseUrl,
             host: baseUrl.host,
             isLocal: baseUrl.isLocal,
-            ...(effort.value === undefined ? {} : { reasoningEffort: effort.value })
+            ...(effort.value === undefined || provider.ignoresReasoningEffort === true ? {} : { reasoningEffort: effort.value })
         }
     };
 }

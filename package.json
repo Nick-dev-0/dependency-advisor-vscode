@@ -84,10 +84,12 @@
                     "type": "string",
                     "enum": [
                         "openai",
+                        "anthropic",
                         "openai-compatible"
                     ],
                     "enumDescriptions": [
                         "The OpenAI API.",
+                        "The Anthropic API, for Claude models.",
                         "Any server that follows the OpenAI API, such as Ollama, LM Studio or OpenRouter."
                     ],
                     "default": "openai",
@@ -110,7 +112,7 @@
                     "type": "string",
                     "default": "",
                     "scope": "application",
-                    "markdownDescription": "How much thinking a reasoning model does before it answers, for example `none`, `low`, `medium` or `high`. A lower effort is usually faster and uses fewer tokens, but the words that are allowed depend on your model. Leave this empty to use the default of the model, and clear it if your model rejects it. This setting is only read from your user settings."
+                    "markdownDescription": "How much thinking a reasoning model does before it answers, for example `none`, `low`, `medium` or `high`. A lower effort is usually faster and uses fewer tokens, but the words that are allowed depend on your model. Leave this empty to use the default of the model, and clear it if your model rejects it. It is not used with Anthropic. This setting is only read from your user settings."
                 },
                 "dependencyAdvisor.recommendations.checkPackageHealth": {
                     "type": "boolean",

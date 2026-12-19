@@ -2,6 +2,7 @@ import type { AiConnection, AiSettings } from './ai-connection';
 import { resolveAiConnection } from './ai-connection';
 import type { ChatProvider } from './chat-provider';
 import type { ApiKeyStore } from './api-key-store';
+import { AnthropicChatProvider } from './anthropic-provider';
 import { OpenAiChatProvider } from './openai-provider';
 import type { OpenAiChatProviderOptions } from './openai-provider';
 
@@ -17,6 +18,17 @@ export type PrepareChatProviderResult =
     | { ok: false; problems: string[] };
 
 export function createChatProvider(connection: AiConnection, apiKey: string | undefined, options: ChatProviderOptions = {}): ChatProvider {
+    if (connection.provider.id === 'anthropic') {
+        return new AnthropicChatProvider({
+            id: connection.provider.id,
+            displayName: connection.provider.label,
+            baseUrl: connection.baseUrl,
+            model: connection.model,
+            ...(apiKey === undefined ? {} : { apiKey }),
+            ...options
+        });
+    }
+
     return new OpenAiChatProvider({
         id: connection.provider.id,
         displayName: connection.provider.label,

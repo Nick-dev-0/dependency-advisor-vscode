@@ -114,6 +114,7 @@ Run **Dependency Advisor: Set Up AI Provider**, or press **Set up** in the panel
 | Provider | Notes |
 | --- | --- |
 | OpenAI | Uses the OpenAI API with your own API key. |
+| Anthropic | Uses the Anthropic API with your own API key to run Claude models. |
 | OpenAI-compatible server | Any server that follows the OpenAI API, such as Ollama, LM Studio or OpenRouter. An API key is optional. A plain `http://` address is only allowed for a server on your own computer. |
 
 Maven analysis only runs after you approve the **Prepare Maven Project Context** prompt, because Maven can execute project plugins.
@@ -122,10 +123,8 @@ Maven analysis only runs after you approve the **Prepare Maven Project Context**
 
 Screenshots are coming soon.
 
-<!-- Add images to the images folder and reference them here, for example:
 ![The Dependency Advisor side panel](images/panel.png)
 ![A recommendation result](images/recommendation.png)
--->
 
 ## Requirements
 
@@ -134,7 +133,7 @@ Screenshots are coming soon.
 - Apache Maven installed, or a Maven Wrapper in the project, for effective POM, dependency tree and JAR analysis.
 - A JDK for Maven to run, and the project's dependencies available in your local Maven repository or downloadable.
 - An internet connection for Maven Central searches.
-- For AI assisted recommendations, an OpenAI API key or an OpenAI-compatible server such as Ollama or LM Studio.
+- For AI assisted recommendations, an OpenAI or Anthropic API key, or an OpenAI-compatible server such as Ollama or LM Studio.
 
 Basic POM parsing and Maven Central searches do not require running Maven locally.
 
@@ -171,10 +170,10 @@ code .
 | Setting | Default | Description |
 | --- | --- | --- |
 | `dependencyAdvisor.showInspectionOutput` | `false` | Show the Output channel automatically after an inspection. |
-| `dependencyAdvisor.ai.provider` | `openai` | `openai` or `openai-compatible`. |
+| `dependencyAdvisor.ai.provider` | `openai` | `openai`, `anthropic` or `openai-compatible`. |
 | `dependencyAdvisor.ai.model` | empty | The model name, exactly as your provider lists it. |
 | `dependencyAdvisor.ai.baseUrl` | empty | Address of an OpenAI-compatible server, for example `http://localhost:11434/v1`. |
-| `dependencyAdvisor.ai.reasoningEffort` | empty | Optional reasoning effort such as `low` or `high`. Leave empty to use the model default. |
+| `dependencyAdvisor.ai.reasoningEffort` | empty | Optional reasoning effort such as `low` or `high`. Leave empty to use the model default. Not used with Anthropic. |
 | `dependencyAdvisor.ai.maxDependenciesInSummary` | `80` | The most direct dependencies shared with the model, from 0 to 500. |
 | `dependencyAdvisor.recommendations.checkPackageHealth` | `true` | Look up the license and project health of recommended versions on deps.dev. |
 | `dependencyAdvisor.recommendations.checkJavaCompatibility` | `true` | Download the JARs of recommended versions to check them against the Java version of the project. |
@@ -231,7 +230,7 @@ Timings are from one development machine and vary between runs.
 src/
   extension.ts                      Activation, commands, POM watching, inspection scheduling
   commands/                         Maven Central search and Recommend Dependencies commands
-  ai/                               Provider abstraction, OpenAI client, key storage, consent, project summary
+  ai/                               Provider abstraction, OpenAI and Anthropic clients, key storage, consent, project summary
   compatibility/                    Java compatibility of recommended versions, JAR download and cache
   health/                           deps.dev lookups for license and project health, cache and wording
   security/                         OSV vulnerability checks, cache and wording

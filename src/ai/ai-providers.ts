@@ -1,4 +1,4 @@
-export type AiProviderId = 'openai' | 'openai-compatible';
+export type AiProviderId = 'openai' | 'anthropic' | 'openai-compatible';
 
 export interface AiProviderDescriptor {
     id: AiProviderId;
@@ -7,6 +7,8 @@ export interface AiProviderDescriptor {
     requiresApiKey: boolean;
     fixedBaseUrl?: string;
     baseUrlExample?: string;
+    // The provider has no reasoning effort option, so the setting is left out of its requests.
+    ignoresReasoningEffort?: boolean;
 }
 
 export const AI_PROVIDERS: readonly AiProviderDescriptor[] = [
@@ -16,6 +18,14 @@ export const AI_PROVIDERS: readonly AiProviderDescriptor[] = [
         description: 'Uses the OpenAI API with your own API key.',
         requiresApiKey: true,
         fixedBaseUrl: 'https://api.openai.com/v1'
+    },
+    {
+        id: 'anthropic',
+        label: 'Anthropic',
+        description: 'Uses the Anthropic API with your own API key to run Claude models.',
+        requiresApiKey: true,
+        fixedBaseUrl: 'https://api.anthropic.com',
+        ignoresReasoningEffort: true
     },
     {
         id: 'openai-compatible',

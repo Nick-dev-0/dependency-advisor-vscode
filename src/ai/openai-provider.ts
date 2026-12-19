@@ -24,11 +24,11 @@ export interface OpenAiChatProviderOptions {
 
 type JsonObject = Record<string, unknown>;
 
-function isJsonObject(value: unknown): value is JsonObject {
+export function isJsonObject(value: unknown): value is JsonObject {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function toCount(value: unknown): number | undefined {
+export function toCount(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
@@ -44,13 +44,13 @@ export function redactSecrets(text: string, apiKey?: string): string {
         .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [hidden]');
 }
 
-function cleanDetail(text: string, apiKey: string | undefined): string {
+export function cleanDetail(text: string, apiKey: string | undefined): string {
     const singleLine = redactSecrets(text, apiKey).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
 
     return singleLine.length > MAX_ERROR_DETAIL_CHARACTERS ? `${singleLine.slice(0, MAX_ERROR_DETAIL_CHARACTERS - 3)}...` : singleLine;
 }
 
-function extractErrorDetail(body: string, apiKey: string | undefined): string {
+export function extractErrorDetail(body: string, apiKey: string | undefined): string {
     try {
         const parsed: unknown = JSON.parse(body);
 
@@ -76,7 +76,7 @@ function extractErrorDetail(body: string, apiKey: string | undefined): string {
     return cleanDetail(body, apiKey);
 }
 
-function classifyStatus(status: number): { kind: ProviderErrorKind; summary: string } {
+export function classifyStatus(status: number): { kind: ProviderErrorKind; summary: string } {
     if (status === 401 || status === 403) {
         return { kind: 'authentication', summary: 'The provider rejected the API key' };
     }
