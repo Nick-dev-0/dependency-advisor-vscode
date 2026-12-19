@@ -232,24 +232,24 @@ export function describeHealth(result: HealthResult | undefined): string[] {
     }
 
     if (result.status === 'none') {
-        return ['Package health. deps.dev has no information about this version.'];
+        return ['deps.dev has no information about this version.'];
     }
 
     if (result.status === 'unknown') {
-        return [`Package health. Could not be checked. ${result.reason}`];
+        return [`Could not be checked. ${result.reason}`];
     }
 
     const { health } = result;
     const lines = [health.licenses.length === 0
-        ? 'Package health. No license information was found.'
-        : `Package health. License ${health.licenses.join(' and ')}.`];
+        ? 'No license information was found.'
+        : `License ${health.licenses.join(' and ')}`];
 
     if (health.deprecated) {
-        lines.push(`Package health. Marked as deprecated${health.deprecatedReason === undefined ? '.' : `. ${health.deprecatedReason.replace(/[.!?]+$/, '')}.`}`);
+        lines.push(`Marked as deprecated${health.deprecatedReason === undefined ? '.' : `. ${health.deprecatedReason.replace(/[.!?]+$/, '')}.`}`);
     }
 
     if (health.scorecard !== undefined) {
-        lines.push(`Package health. OpenSSF Scorecard ${health.scorecard.score} out of 10${health.scorecard.date === undefined ? '' : `, last checked ${health.scorecard.date}`}.`);
+        lines.push(`OpenSSF Scorecard ${health.scorecard.score} out of 10${health.scorecard.date === undefined ? '' : `, last checked ${health.scorecard.date}`}`);
     }
 
     if (health.stars !== undefined || health.openIssues !== undefined) {
@@ -258,11 +258,11 @@ export function describeHealth(result: HealthResult | undefined): string[] {
             ...(health.openIssues === undefined ? [] : [`${formatCount(health.openIssues)} open issues`])
         ];
 
-        lines.push(`Package health. ${parts.join(' and ')} on ${health.repository ?? 'the source repository'}.`);
+        lines.push(`${parts.join(' and ')} on ${health.repository ?? 'the source repository'}`);
     }
 
     if (health.repository === undefined) {
-        lines.push('Package health. No source repository is linked to this version.');
+        lines.push('No source repository is linked to this version.');
     }
 
     return lines;

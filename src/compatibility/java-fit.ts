@@ -60,27 +60,27 @@ export function describeJavaFit(fit: JavaFit | undefined, fitting?: FittingVersi
 
     switch (fit.status) {
         case 'fits':
-            lines.push(`Java compatibility. Built for Java ${fit.builtFor}, your project targets Java ${fit.target}, so this fits.`);
+            lines.push(`Built for Java ${fit.builtFor}, your project targets Java ${fit.target}, so this fits.`);
             break;
         case 'too-new':
             lines.push(fit.tooNew >= fit.total
-                ? `Java compatibility. This version needs Java ${fit.builtFor} but your project targets Java ${fit.target}, so it will not work there.`
-                : `Java compatibility. Parts of this version need Java ${fit.builtFor} but your project targets Java ${fit.target}, so it may fail there. ${fit.tooNew} of ${fit.total} class files are too new.`);
+                ? `This version needs Java ${fit.builtFor} but your project targets Java ${fit.target}, so it will not work there.`
+                : `Parts of this version need Java ${fit.builtFor} but your project targets Java ${fit.target}, so it may fail there. ${fit.tooNew} of ${fit.total} class files are too new.`);
             break;
         case 'not-compared':
-            lines.push(`Java compatibility. Built for Java ${fit.builtFor}. Your project does not say which Java version it uses, so this was not compared.`);
+            lines.push(`Built for Java ${fit.builtFor}. Your project does not say which Java version it uses, so this was not compared.`);
             break;
         case 'unknown':
-            lines.push(`Java compatibility. Could not be checked. ${fit.reason}`);
+            lines.push(`Could not be checked. ${fit.reason}`);
             break;
         case 'no-code':
             break;
     }
 
     if (fitting !== undefined) {
-        lines.push(`Java compatibility. Version ${fitting.version} is the newest release found that fits, built for Java ${fitting.builtFor}.`);
+        lines.push(`Version ${fitting.version} is the newest release found that fits, built for Java ${fitting.builtFor}.`);
     } else if (fit.status === 'too-new') {
-        lines.push('Java compatibility. No recent older release was found that fits.');
+        lines.push('No recent older release was found that fits.');
     }
 
     return lines;

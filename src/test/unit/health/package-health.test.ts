@@ -139,21 +139,21 @@ suite('Package health wording', () => {
 
     test('lists license, scorecard and repository activity', () => {
         assert.deepStrictEqual(describeHealth(found({ scorecard: { score: 7.5, date: '2026-11-01' }, stars: 12345, openIssues: 1 })), [
-            'Package health. License Apache-2.0.',
-            'Package health. OpenSSF Scorecard 7.5 out of 10, last checked 2026-11-01.',
-            'Package health. 12,345 stars and 1 open issues on github.com/o/n.'
+            'License Apache-2.0',
+            'OpenSSF Scorecard 7.5 out of 10, last checked 2026-11-01',
+            '12,345 stars and 1 open issues on github.com/o/n'
         ]);
     });
 
     test('warns about a deprecated version with the reason', () => {
-        assert.deepStrictEqual(describeHealth(found({ deprecated: true, deprecatedReason: 'Moved to a new group.' })).slice(1), ['Package health. Marked as deprecated. Moved to a new group.']);
-        assert.deepStrictEqual(describeHealth(found({ deprecated: true })).slice(1), ['Package health. Marked as deprecated.']);
+        assert.deepStrictEqual(describeHealth(found({ deprecated: true, deprecatedReason: 'Moved to a new group.' })).slice(1), ['Marked as deprecated. Moved to a new group.']);
+        assert.deepStrictEqual(describeHealth(found({ deprecated: true })).slice(1), ['Marked as deprecated.']);
     });
 
     test('says when information is missing', () => {
-        assert.deepStrictEqual(describeHealth(found({ licenses: [], repository: undefined })), ['Package health. No license information was found.', 'Package health. No source repository is linked to this version.']);
-        assert.deepStrictEqual(describeHealth({ status: 'none' }), ['Package health. deps.dev has no information about this version.']);
-        assert.deepStrictEqual(describeHealth({ status: 'unknown', reason: 'deps.dev could not be reached.' }), ['Package health. Could not be checked. deps.dev could not be reached.']);
+        assert.deepStrictEqual(describeHealth(found({ licenses: [], repository: undefined })), ['No license information was found.', 'No source repository is linked to this version.']);
+        assert.deepStrictEqual(describeHealth({ status: 'none' }), ['deps.dev has no information about this version.']);
+        assert.deepStrictEqual(describeHealth({ status: 'unknown', reason: 'deps.dev could not be reached.' }), ['Could not be checked. deps.dev could not be reached.']);
         assert.deepStrictEqual(describeHealth(undefined), []);
     });
 

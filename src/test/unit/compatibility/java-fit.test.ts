@@ -63,26 +63,26 @@ suite('Java fit wording', () => {
     ];
 
     test('says the version fits', () => {
-        assert.deepStrictEqual(all[0], ['Java compatibility. Built for Java 11, your project targets Java 17, so this fits.']);
+        assert.deepStrictEqual(all[0], ['Built for Java 11, your project targets Java 17, so this fits.']);
     });
 
     test('says the version will not work and offers the newest one that fits', () => {
         assert.deepStrictEqual(all[1], [
-            'Java compatibility. This version needs Java 21 but your project targets Java 17, so it will not work there.',
-            'Java compatibility. Version 2.9.1 is the newest release found that fits, built for Java 11.'
+            'This version needs Java 21 but your project targets Java 17, so it will not work there.',
+            'Version 2.9.1 is the newest release found that fits, built for Java 11.'
         ]);
     });
 
     test('says when only parts are too new and when no older release fits', () => {
         assert.deepStrictEqual(all[2], [
-            'Java compatibility. Parts of this version need Java 21 but your project targets Java 17, so it may fail there. 1 of 40 class files are too new.',
-            'Java compatibility. No recent older release was found that fits.'
+            'Parts of this version need Java 21 but your project targets Java 17, so it may fail there. 1 of 40 class files are too new.',
+            'No recent older release was found that fits.'
         ]);
     });
 
     test('says what could not be compared and why', () => {
-        assert.deepStrictEqual(all[3], ['Java compatibility. Built for Java 11. Your project does not say which Java version it uses, so this was not compared.']);
-        assert.deepStrictEqual(all[4], ['Java compatibility. Could not be checked. Maven Central could not be reached.']);
+        assert.deepStrictEqual(all[3], ['Built for Java 11. Your project does not say which Java version it uses, so this was not compared.']);
+        assert.deepStrictEqual(all[4], ['Could not be checked. Maven Central could not be reached.']);
     });
 
     test('says nothing when there was no check or no code', () => {

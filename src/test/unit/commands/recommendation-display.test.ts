@@ -34,15 +34,17 @@ suite('Recommendation display', () => {
     test('describes how the version fits the Java version of the project', () => {
         const lines = formatResultForOutput('q', { kind: 'recommendations', summary: 's', recommendations: [recommendation({ javaFit: { status: 'too-new', builtFor: 21, target: 17, tooNew: 2, total: 2 }, fittingVersion: { version: '1.9', builtFor: 8 } })], considered: [], unverifiedSuggestions: [], warnings: [] });
 
-        assert.ok(lines.includes('   Java compatibility. This version needs Java 21 but your project targets Java 17, so it will not work there.'));
-        assert.ok(lines.includes('   Java compatibility. Version 1.9 is the newest release found that fits, built for Java 8.'));
+        assert.ok(lines.includes('   Java compatibility'));
+        assert.ok(lines.includes('      This version needs Java 21 but your project targets Java 17, so it will not work there.'));
+        assert.ok(lines.includes('      Version 1.9 is the newest release found that fits, built for Java 8.'));
         assert.ok(!formatResultForOutput('q', { kind: 'recommendations', summary: 's', recommendations: [recommendation()], considered: [], unverifiedSuggestions: [], warnings: [] }).some((line) => line.includes('Java compatibility')));
     });
 
     test('describes the package health in the output', () => {
         const lines = formatResultForOutput('q', { kind: 'recommendations', summary: 's', recommendations: [recommendation({ health: { status: 'found', health: { licenses: ['MIT'], deprecated: false, repository: 'github.com/o/n' } } })], considered: [], unverifiedSuggestions: [], warnings: [] });
 
-        assert.ok(lines.includes('   Package health. License MIT.'));
+        assert.ok(lines.includes('   Package info'));
+        assert.ok(lines.includes('      License MIT'));
     });
 
     test('describes the last release when it is known', () => {
