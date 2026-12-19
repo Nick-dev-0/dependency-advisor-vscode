@@ -5,6 +5,7 @@ import { StructuredOutputError } from '../../../ai/structured-output';
 import { createMavenProjectContext } from '../../../maven/maven-project-context';
 import type { MavenDependencyTreeNode, MavenManagedDependency, MavenProject } from '../../../models/maven';
 import type { FittingVersion, JavaFit } from '../../../compatibility/java-fit';
+import type { PackageHealthChecker } from '../../../health/package-health';
 import type { JavaFitChecker } from '../../../compatibility/java-fit-checker';
 import { AdvisorError, createDependencySnippet, recommendDependencies } from '../../../recommend/dependency-advisor';
 import { FakeChatProvider } from '../ai/fake-chat-provider';
@@ -609,6 +610,17 @@ suite('Dependency advisor Java compatibility', () => {
         assert.deepStrictEqual(seen.coordinates, ['1.9.0']);
     });
 
+    test('adds what deps.dev knows when the health check is given', async () => {
+        const health = { check: async () => ({ status: 'found', health: { licenses: ['Apache-2.0'], deprecated: false } }) } as unknown as PackageHealthChecker;
+        const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
+
+        const result = await recommendDependencies({ provider, search: createSearch(), now: () => NOW, health }, fullContext(), 'I need to parse CSV files');
+
+        assert.ok(result.kind === 'recommendations');
+        assert.deepStrictEqual(result.recommendations[0].health, { status: 'found', health: { licenses: ['Apache-2.0'], deprecated: false } });
+        assert.strictEqual('javaFit' in result.recommendations[0], false);
+    });
+
     test('adds nothing when the check is not turned on', async () => {
         const provider = new FakeChatProvider([plan(), ranking([pickOf('c1')])]);
 
@@ -616,5 +628,6 @@ suite('Dependency advisor Java compatibility', () => {
 
         assert.ok(result.kind === 'recommendations');
         assert.strictEqual('javaFit' in result.recommendations[0], false);
+        assert.strictEqual('health' in result.recommendations[0], false);
     });
 });

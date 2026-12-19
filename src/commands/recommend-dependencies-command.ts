@@ -5,6 +5,9 @@ import { ProviderError, isProviderError } from '../ai/chat-provider';
 import { prepareChatProvider } from '../ai/chat-provider-factory';
 import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
+import { DepsDevClient } from '../health/deps-dev-client';
+import { ensureHealthConsent } from '../health/health-consent';
+import { PackageHealthChecker } from '../health/package-health';
 import { JavaFitCache } from '../compatibility/java-fit-cache';
 import { JavaFitChecker } from '../compatibility/java-fit-checker';
 import { MavenCentralJarSource } from '../compatibility/jar-download';
@@ -41,6 +44,19 @@ export function createJavaFitChecker(state?: StateStore): JavaFitChecker | undef
         readVersions: async (groupId, artifactId, signal) => (await metadata.readMetadata(groupId, artifactId, signal === undefined ? {} : { signal }))?.versions,
         ...(state === undefined ? {} : { cache: new JavaFitCache(state) })
     });
+}
+
+// Asks once before the first lookup. Returns nothing when the setting is off or the question was declined.
+export async function createPackageHealthChecker(ai: Pick<AiSetupDependencies, 'consent' | 'ui'>, state?: StateStore): Promise<PackageHealthChecker | undefined> {
+    if (vscode.workspace.getConfiguration('dependencyAdvisor.recommendations').get<unknown>('checkPackageHealth') === false) {
+        return undefined;
+    }
+
+    if (!await ensureHealthConsent(ai.consent, (disclosure) => ai.ui.confirmDisclosure(disclosure))) {
+        return undefined;
+    }
+
+    return new PackageHealthChecker(new DepsDevClient(), state);
 }
 
 export function readSummaryLimit(): number {
@@ -182,6 +198,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
     const search = createSearch();
     const summaryLimit = readSummaryLimit();
     const javaFit = createJavaFitChecker(options.state);
+    const health = await createPackageHealthChecker(ai, options.state);
     const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
     const summarySize = describeSummarySize(summary, formatProjectSummary(summary));
     // Lasts for this run of the command only, so closing a prompt forgets it.
@@ -197,7 +214,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
                 try {
                     return await raceWithAbort(
-                        recommendDependencies({ provider, search, maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)), ...(javaFit === undefined ? {} : { javaFit }) }, projectContext, currentQuestion, controller.signal),
+                        recommendDependencies({ provider, search, maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)), ...(javaFit === undefined ? {} : { javaFit }), ...(health === undefined ? {} : { health }) }, projectContext, currentQuestion, controller.signal),
                         controller.signal,
                         () => new ProviderError('cancelled', 'The request was cancelled.')
                     );

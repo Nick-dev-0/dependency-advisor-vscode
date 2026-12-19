@@ -103,6 +103,19 @@
         }
 
         node.appendChild(create('ul', 'facts')).replaceChildren(...card.facts.map((fact) => create('li', undefined, fact)));
+        const more = create('details', 'more-info');
+
+        more.appendChild(create('summary', undefined, 'View more info'));
+
+        for (const group of card.details) {
+            if (group.heading) {
+                more.appendChild(create('p', 'detail-heading', group.heading));
+            }
+
+            more.appendChild(create('ul', 'facts')).replaceChildren(...group.lines.map((line) => create('li', undefined, line)));
+        }
+
+        node.appendChild(more);
         node.appendChild(create('pre', 'snippet', card.snippet));
 
         const copy = create('button', undefined, 'Copy dependency');

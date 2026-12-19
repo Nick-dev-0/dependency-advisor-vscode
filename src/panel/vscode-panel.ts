@@ -4,7 +4,7 @@ import { prepareChatProvider } from '../ai/chat-provider-factory';
 import { findAiProvider } from '../ai/ai-providers';
 import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
-import { chooseProject, conversationKey, createJavaFitChecker, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
+import { chooseProject, conversationKey, createJavaFitChecker, createPackageHealthChecker, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
 import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
 import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
@@ -87,6 +87,7 @@ function createActions(options: PanelOptions): PanelActions {
 
             const summaryLimit = readSummaryLimit();
             const javaFit = createJavaFitChecker(options.state);
+            const health = await createPackageHealthChecker(ai, options.state);
             const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
             const projectNote = describeSummarySize(summary, formatProjectSummary(summary));
 
@@ -94,7 +95,7 @@ function createActions(options: PanelOptions): PanelActions {
 
             try {
                 const result = await raceWithAbort(
-                    recommendDependencies({ provider, search: createSearch(), maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)), ...(javaFit === undefined ? {} : { javaFit }) }, projectContext, question, signal),
+                    recommendDependencies({ provider, search: createSearch(), maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)), ...(javaFit === undefined ? {} : { javaFit }), ...(health === undefined ? {} : { health }) }, projectContext, question, signal),
                     signal,
                     () => new ProviderError('cancelled', 'The request was cancelled.')
                 );

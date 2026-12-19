@@ -133,7 +133,15 @@ suite('Result view', () => {
         const view = createResultView(result);
 
         assert.ok(view.kind === 'recommendations');
-        assert.ok(view.cards[0].facts.includes('Java compatibility. Built for Java 11, your project targets Java 17, so this fits.'));
+        assert.deepStrictEqual(view.cards[0].details, [{ lines: ['Scope compile'] }, { heading: 'Java compatibility', lines: ['Built for Java 11, your project targets Java 17, so this fits.'] }]);
+        assert.ok(!view.cards[0].facts.some((fact) => fact.includes('Java')));
+    });
+
+    test('puts the package health on the card', () => {
+        const view = createResultView({ kind: 'recommendations', summary: 's', recommendations: [recommendation({ health: { status: 'none' } })], considered, unverifiedSuggestions: [], warnings: [] });
+
+        assert.ok(view.kind === 'recommendations');
+        assert.deepStrictEqual(view.cards[0].details.at(-1), { heading: 'Package info', lines: ['deps.dev has no information about this version.'] });
     });
 
     test('builds a card for every recommendation', () => {
@@ -156,7 +164,8 @@ suite('Result view', () => {
             title: 'org.apache.commons:commons-csv',
             confidence: 'high confidence',
             versionLine: '1.12.0 latest stable release',
-            facts: ['not in the project', 'Last release 2024-08-02 (5 months ago), 25 releases', 'Scope compile'],
+            facts: ['not in the project', 'Last release 2024-08-02 (5 months ago), 25 releases'],
+            details: [{ lines: ['Scope compile'] }],
             reason: 'Small and focused.',
             tradeoffs: 'No bean mapping.',
             snippet: '<dependency>\n</dependency>'
@@ -165,7 +174,8 @@ suite('Result view', () => {
         assert.strictEqual(view.cards[1].versionLine, '1.12.0 managed by the project');
         assert.strictEqual(view.cards[1].confidence, 'low confidence');
         assert.ok(!('tradeoffs' in view.cards[1]));
-        assert.deepStrictEqual(view.cards[1].facts, ['already a direct dependency at 1.0', 'Scope test']);
+        assert.deepStrictEqual(view.cards[1].facts, ['already a direct dependency at 1.0']);
+        assert.deepStrictEqual(view.cards[1].details, [{ lines: ['Scope test'] }]);
         assert.strictEqual(view.considered, 'Considered 2 artifacts from Maven Central.');
         assert.strictEqual(view.notRecommended, 'com.opencsv:opencsv 5.9');
         assert.strictEqual(view.notFound, 'org.made.up:csv');

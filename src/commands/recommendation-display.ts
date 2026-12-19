@@ -2,6 +2,7 @@ import { isProviderError } from '../ai/chat-provider';
 import type { ChatUsage } from '../ai/chat-provider';
 import { describeProviderError } from '../ai/provider-messages';
 import { StructuredOutputError } from '../ai/structured-output';
+import { describeHealth } from '../health/package-health';
 import { describeJavaFit } from '../compatibility/java-fit';
 import { describeReleaseAge } from '../recommend/candidate-facts';
 import { AdvisorError } from '../recommend/dependency-advisor';
@@ -46,8 +47,21 @@ export function describeRelease(recommendation: Recommendation): string | undefi
     return `Last release ${recommendation.lastReleased}${age}${count}`;
 }
 
-export function describeJavaCompatibility(recommendation: Pick<Recommendation, 'javaFit' | 'fittingVersion'>): string[] {
-    return describeJavaFit(recommendation.javaFit, recommendation.fittingVersion);
+// The extra facts about a recommendation, grouped under short headings. Only groups that have something to say are returned.
+export interface DetailGroup {
+    heading?: string;
+    lines: string[];
+}
+
+export function describeDetails(recommendation: Pick<Recommendation, 'scope' | 'javaFit' | 'fittingVersion' | 'health'>): DetailGroup[] {
+    const java = describeJavaFit(recommendation.javaFit, recommendation.fittingVersion);
+    const info = describeHealth(recommendation.health);
+
+    return [
+        { lines: [`Scope ${recommendation.scope}`] },
+        ...(java.length === 0 ? [] : [{ heading: 'Java compatibility', lines: java }]),
+        ...(info.length === 0 ? [] : [{ heading: 'Package info', lines: info }])
+    ];
 }
 
 export function describeSlowRequests(slowRequests: readonly SlowRequest[] | undefined): string[] {
@@ -170,7 +184,11 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
                 lines.push(`   ${release}`);
             }
 
-            lines.push(...describeJavaCompatibility(recommendation).map((line) => `   ${line}`));
+            // The scope is already part of the snippet, so only the headed groups are written here.
+            for (const group of describeDetails(recommendation).filter((entry) => entry.heading !== undefined)) {
+                lines.push(`   ${group.heading}`);
+                lines.push(...group.lines.map((line) => `      ${line}`));
+            }
 
             lines.push(...recommendation.snippet.split('\n').map((line) => `   ${line}`));
         });

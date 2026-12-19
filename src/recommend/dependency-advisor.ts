@@ -2,6 +2,8 @@ import { createProjectSummary, formatProjectSummary } from '../ai/project-summar
 import type { ChatProvider, ChatUsage } from '../ai/chat-provider';
 import { requestStructured } from '../ai/structured-output';
 import type { MavenProjectContext } from '../models/maven-project-context';
+import { checkPackageHealth } from '../health/package-health';
+import type { HealthResult, PackageHealthChecker } from '../health/package-health';
 import { checkJavaFit } from '../compatibility/java-fit-checker';
 import type { JavaFitChecker } from '../compatibility/java-fit-checker';
 import type { FittingVersion, JavaFit } from '../compatibility/java-fit';
@@ -47,6 +49,8 @@ export interface Recommendation {
     javaFit?: JavaFit;
     // The newest older release that fits, offered when the recommended one is built for a newer Java.
     fittingVersion?: FittingVersion;
+    // What deps.dev knows about the version, such as its license. Missing when the check was not run.
+    health?: HealthResult;
 }
 
 // An artifact that is already in the project and covers the request.
@@ -114,6 +118,8 @@ export interface AdvisorDependencies {
     retrieval?: Omit<RetrievalOptions, 'signal'>;
     // When given, the JARs of the recommended versions are compared with the Java version of the project.
     javaFit?: JavaFitChecker;
+    // When given, the recommended versions are looked up on deps.dev for license and project health.
+    health?: PackageHealthChecker;
 }
 
 // Only artifacts that can be found in the project are kept, so the model cannot claim coverage that does not exist.
@@ -315,9 +321,17 @@ export async function recommendDependencies(
         };
     });
 
-    const checkedRecommendations = dependencies.javaFit === undefined
-        ? recommendations
-        : await addJavaFit(dependencies.javaFit, recommendations, getMavenJavaBytecodeTargetVersion(projectContext.javaCompatibilityAnalysis), signal);
+    const [withJavaFit, healthResults] = await Promise.all([
+        dependencies.javaFit === undefined
+            ? recommendations
+            : addJavaFit(dependencies.javaFit, recommendations, getMavenJavaBytecodeTargetVersion(projectContext.javaCompatibilityAnalysis), signal),
+        dependencies.health === undefined ? undefined : checkPackageHealth(dependencies.health, recommendations, signal === undefined ? {} : { signal })
+    ]);
+    const checkedRecommendations = withJavaFit.map((recommendation, index) => {
+        const health = healthResults?.[index];
+
+        return health === undefined ? recommendation : { ...recommendation, health };
+    });
 
     return withUsage({
         kind: 'recommendations' as const,

@@ -223,3 +223,17 @@ pre.snippet {
 a {
     color: var(--vscode-textLink-foreground);
 }
+
+.more-info {
+    margin: 6px 0;
+}
+
+.more-info summary {
+    cursor: pointer;
+    color: var(--vscode-textLink-foreground);
+}
+
+.detail-heading {
+    margin: 8px 0 0;
+    font-weight: 600;
+}

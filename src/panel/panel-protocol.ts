@@ -72,6 +72,8 @@ export interface ResultCardView {
     confidence: string;
     versionLine: string;
     facts: string[];
+    // Shown under a "View more info" toggle.
+    details: { heading?: string; lines: string[] }[];
     reason: string;
     tradeoffs?: string;
     snippet: string;

@@ -97,6 +97,7 @@ Describe what you need in your own words, for example `parse CSV files` or `stor
 - **"You can already do this."** When your project already covers the request, for example testing through `spring-boot-starter-test`, you are told so instead of being offered a duplicate. The claim is checked against your dependency tree, and a **Show alternatives** button searches for other options.
 - **Follow up questions.** If the request is too vague, the model asks one short question and remembers the last few exchanges until you get a recommendation. **Start over** in the panel forgets them.
 - **Java compatibility.** The JAR of each recommended version is downloaded from Maven Central and its class files are compared with the Java version your project targets. A version built for a newer Java is flagged, and the newest older release that fits is suggested. This can be turned off with `dependencyAdvisor.recommendations.checkJavaCompatibility`.
+- **Package info.** Under **View more info** on each card, the Java compatibility and package info of the version are listed. Each recommended version is looked up on [deps.dev](https://deps.dev), a free service run by Google. The package info shows its license, whether it is marked as deprecated, the OpenSSF Scorecard of its source repository, and the stars and open issues there. You are asked once before the first lookup, and answers are remembered for a week. This can be turned off with `dependencyAdvisor.recommendations.checkPackageHealth`.
 - **Known vulnerabilities.** A button on every recommendation, and **Check known vulnerabilities** for the whole project including transitive dependencies, look dependencies up in the free [OSV](https://osv.dev) database. Checks only run when you click, you are asked once before the first one, and results are remembered for a day.
 - A list of what was searched, what was considered but not recommended, warnings, and how long each step took.
 - Slow lookups are retried, and a search that is still stuck shortly after the others have finished is skipped and reported instead of holding everything up.
@@ -175,6 +176,7 @@ code .
 | `dependencyAdvisor.ai.baseUrl` | empty | Address of an OpenAI-compatible server, for example `http://localhost:11434/v1`. |
 | `dependencyAdvisor.ai.reasoningEffort` | empty | Optional reasoning effort such as `low` or `high`. Leave empty to use the model default. |
 | `dependencyAdvisor.ai.maxDependenciesInSummary` | `80` | The most direct dependencies shared with the model, from 0 to 500. |
+| `dependencyAdvisor.recommendations.checkPackageHealth` | `true` | Look up the license and project health of recommended versions on deps.dev. |
 | `dependencyAdvisor.recommendations.checkJavaCompatibility` | `true` | Download the JARs of recommended versions to check them against the Java version of the project. |
 
 The AI settings are only read from your user settings, so a project cannot change where your requests go.
@@ -219,6 +221,7 @@ Timings are from one development machine and vary between runs.
 - **Network hardening.** Plain `http://` is only allowed for loopback servers. Redirects are refused, replies are size limited, requests time out and provider errors are scrubbed so a key is never echoed.
 - **Untrusted text.** Names and versions from the network are validated before they reach a prompt, and the panel shows everything as plain text under a strict content security policy.
 - **Vulnerability checks** send only the group, name and version of the dependencies you check to `api.osv.dev`, after you agree once. No AI model is involved.
+- **Package health lookups** send only the group, name and version of each recommended library to `api.deps.dev`, after you agree once. No AI model is involved.
 - **Java compatibility checks** download JARs from Maven Central, up to 40 MB each. Nothing about your project is sent.
 - **Maven is never run without your approval.**
 
@@ -230,6 +233,7 @@ src/
   commands/                         Maven Central search and Recommend Dependencies commands
   ai/                               Provider abstraction, OpenAI client, key storage, consent, project summary
   compatibility/                    Java compatibility of recommended versions, JAR download and cache
+  health/                           deps.dev lookups for license and project health, cache and wording
   security/                         OSV vulnerability checks, cache and wording
   recommend/                        Plan, retrieve, facts and rank pipeline, prompts, conversation memory
   panel/                            Side panel logic and the thin VS Code adapter
@@ -278,7 +282,7 @@ npm run watch
 
 Dependency Advisor is being developed incrementally. Future improvements include:
 
-- Package health and supply chain information beyond release dates and release counts.
+- Deeper supply chain information, such as how many projects depend on a library.
 - More AI providers, such as Anthropic.
 - Showing the exact change to the POM before any project file is modified.
 - Supporting other build systems and package ecosystems, such as Gradle and npm.
@@ -302,4 +306,4 @@ Use, modification and distribution are permitted only for purposes allowed by th
 
 See [LICENSE](LICENSE.md) for the full license terms.
 
-Commercial licensing inquiries can be directed to [Nick-dev-0](https://github.com/Nick-dev-0).
+Commercial licensing inquiries can be directed to [Nick-dev-0](https://github.com/Nick-dev-0).
