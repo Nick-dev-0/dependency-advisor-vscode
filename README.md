@@ -123,8 +123,15 @@ Maven analysis only runs after you approve the **Prepare Maven Project Context**
 
 Screenshots are coming soon.
 
-![The Dependency Advisor side panel](images/panel.png)
-![A recommendation result](images/recommendation.png)
+### Dependency Advisor
+
+![The Dependency Advisor side panel](images/dependency-advisor-panel.png)
+
+### Recommended Results
+
+![Recommended result one](images/recommendation-result-1.png)
+
+![Recommended result two](images/recommendation-result-2.png)
 
 ## Requirements
 
@@ -281,11 +288,11 @@ npm run watch
 
 Dependency Advisor is being developed incrementally. Future improvements include:
 
-- Deeper supply chain information, such as how many projects depend on a library.
-- More AI providers, such as Anthropic.
-- Showing the exact change to the POM before any project file is modified.
-- Supporting other build systems and package ecosystems, such as Gradle and npm.
-- Exploring support for development environments beyond VS Code.
+- Gradle support, with the same recommendations, vulnerability checks and Java compatibility checks.
+- More AI providers, such as GitHub Copilot through the VS Code language model API.
+- A short guide on how to add a recommended dependency to each build tool.
+- Support for other package ecosystems, such as npm.
+- Support for development environments beyond VS Code.
 
 These are planned capabilities and are not currently implemented.
 
