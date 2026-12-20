@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ProjectContextStore } from '../project/project-context-store';
+import { selectGradleBuilds } from './gradle-build-discovery';
 import { describeGradleInspection } from './gradle-inspection-text';
 import { createProjectContextFromGradle } from './gradle-project-context';
 import { detectGradleBuildStyle, findGradleWrapper, readGradleReport } from './gradle-runner';
@@ -44,13 +45,18 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
         return true;
     }
 
-    const settingsFiles = await vscode.workspace.findFiles('**/{settings.gradle,settings.gradle.kts}', '**/{node_modules,.gradle,build,buildSrc}/**');
+    const ignored = '**/{node_modules,.gradle,build,buildSrc}/**';
+    const [settingsFiles, buildFiles] = await Promise.all([
+        vscode.workspace.findFiles('**/{settings.gradle,settings.gradle.kts}', ignored),
+        vscode.workspace.findFiles('**/{build.gradle,build.gradle.kts}', ignored)
+    ]);
+    const builds = selectGradleBuilds(settingsFiles.map((file) => file.fsPath), buildFiles.map((file) => file.fsPath));
 
-    if (settingsFiles.length === 0) {
+    if (builds.length === 0) {
         return true;
     }
 
-    outputChannel.appendLine(`Found ${settingsFiles.length} Gradle build(s).`);
+    outputChannel.appendLine(`Found ${builds.length} Gradle build(s).`);
     outputChannel.appendLine('');
 
     const approval = await requestGradleApproval();
@@ -66,11 +72,12 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
         return true;
     }
 
-    for (const settingsFile of settingsFiles) {
-        const projectDirectory = path.dirname(settingsFile.fsPath);
-        const workspaceFolder = vscode.workspace.getWorkspaceFolder(settingsFile);
+    for (const build of builds) {
+        const projectDirectory = build.directory;
+        const buildUri = vscode.Uri.file(build.file);
+        const workspaceFolder = vscode.workspace.getWorkspaceFolder(buildUri);
 
-        outputChannel.appendLine(`Gradle build: ${settingsFile.fsPath}`);
+        outputChannel.appendLine(`Gradle build: ${build.file}`);
 
         if (!workspaceFolder) {
             outputChannel.appendLine('Could not determine the workspace folder for this build.');
@@ -92,7 +99,7 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
             const [report, style] = await Promise.all([readGradleReport(wrapper, projectDirectory), detectGradleBuildStyle(projectDirectory)]);
             const projectContext = createProjectContextFromGradle(report, style);
 
-            projectContextStore.add(settingsFile.fsPath, projectContext);
+            projectContextStore.add(build.file, projectContext);
             describeGradleInspection(report, projectContext).forEach((line) => outputChannel.appendLine(line));
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);

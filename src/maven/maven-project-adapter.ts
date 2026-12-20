@@ -3,6 +3,11 @@ import type { MavenProjectContext } from '../models/maven-project-context';
 import type { KnownDirectDependency, ProjectContext } from '../models/project-context';
 import { getMavenJavaBytecodeTargetVersion } from './maven-project-context';
 
+// A version that still has a property reference was not resolved, so it is not a version to show or compare.
+function resolvedVersion(version: string | undefined): string | undefined {
+    return version === undefined || version.includes('${') ? undefined : version;
+}
+
 function describeDirectDependency(artifact: Pick<MavenDependency, 'groupId' | 'artifactId'>, projectContext: MavenProjectContext): KnownDirectDependency | undefined {
     const matchesArtifact = (dependency: MavenDependency): boolean =>
         dependency.groupId === artifact.groupId && dependency.artifactId === artifact.artifactId;
@@ -19,18 +24,20 @@ function describeDirectDependency(artifact: Pick<MavenDependency, 'groupId' | 'a
         matchesArtifact(dependencyAnalysis.declaredDependency)
     );
 
-    const version = resolvedDirectDependency?.version
-        ?? analysis?.versionSelection.version
-        ?? effectiveDependency?.version
-        ?? originalDependency?.version;
+    const treeVersion = resolvedVersion(resolvedDirectDependency?.version);
+    const analysisVersion = resolvedVersion(analysis?.versionSelection.version);
+    const effectiveVersion = resolvedVersion(effectiveDependency?.version);
+    const originalVersion = resolvedVersion(originalDependency?.version);
 
-    const versionSource = resolvedDirectDependency?.version !== undefined
+    const version = treeVersion ?? analysisVersion ?? effectiveVersion ?? originalVersion;
+
+    const versionSource = treeVersion !== undefined
         ? 'resolved dependency tree'
-        : analysis?.versionSelection.version !== undefined
-            ? analysis.versionSelection.source
-            : effectiveDependency?.version !== undefined
+        : analysisVersion !== undefined
+            ? analysis?.versionSelection.source
+            : effectiveVersion !== undefined
                 ? 'effective POM'
-                : originalDependency?.version !== undefined
+                : originalVersion !== undefined
                     ? 'original POM'
                     : undefined;
 
@@ -119,7 +126,7 @@ export function createProjectContextFromMaven(projectContext: MavenProjectContex
                 ...(bom.version === undefined ? {} : { version: bom.version })
             })),
         declaredDependencies: projectContext.analyzedDependencies.map((analysis) => {
-            const version = analysis.resolvedDependency?.version ?? analysis.versionSelection.version;
+            const version = resolvedVersion(analysis.resolvedDependency?.version) ?? resolvedVersion(analysis.versionSelection.version);
             const scope = analysis.resolvedDependency?.scope ?? analysis.declaredDependency.scope;
 
             return {

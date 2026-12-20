@@ -81,6 +81,13 @@ suite('Gradle project context', () => {
         assert.strictEqual(context.javaConfiguration, 'compatibility-configured');
     });
 
+    test('says when the Java version only matches the JDK that runs Gradle', () => {
+        const context = createProjectContextFromGradle(sample((report) => { report.java = { sourceCompatibility: '21', targetCompatibility: '21', gradleJdk: 21 }; }), STYLE);
+
+        assert.strictEqual(context.javaTargetVersion, 21);
+        assert.strictEqual(context.javaConfiguration, 'compatibility-or-gradle-jdk');
+    });
+
     test('prefers release over the toolchain and the toolchain over compatibility', () => {
         const release = createProjectContextFromGradle(sample((report) => { report.java = { release: 8, toolchain: 17, targetCompatibility: '11' }; }), STYLE);
         const toolchain = createProjectContextFromGradle(sample((report) => { report.java = { toolchain: 17, targetCompatibility: '11' }; }), STYLE);
@@ -109,6 +116,39 @@ suite('Gradle project context', () => {
 
         assert.ok(context.warnings.some((warning) => warning.includes('Cannot find a Java installation')));
         assert.ok(context.dependencyTree !== undefined);
+    });
+
+    test('lists the error of each graph when both failed with different reasons', () => {
+        const context = createProjectContextFromGradle(sample((report) => {
+            report.graphs.compileClasspath = { available: true, error: 'First reason.' };
+            report.graphs.runtimeClasspath = { available: true, error: 'Second reason.' };
+        }), STYLE);
+        const warning = context.warnings.find((text) => text.includes('First reason.')) as string;
+
+        assert.ok(warning.includes('Second reason.'));
+    });
+
+    test('says the reason once when both graphs failed for the same reason', () => {
+        const context = createProjectContextFromGradle(sample((report) => {
+            report.graphs.compileClasspath = { available: true, error: 'Same reason.' };
+            report.graphs.runtimeClasspath = { available: true, error: 'Same reason.' };
+        }), STYLE);
+
+        assert.strictEqual(context.warnings.filter((text) => text.includes('Same reason.')).length, 1);
+        assert.ok(!context.warnings.some((text) => text.includes('Same reason. Same reason.')));
+    });
+
+    test('reports a failure of the test classpath and keeps the declared versions', () => {
+        const context = createProjectContextFromGradle(sample((report) => {
+            report.graphs.testRuntimeClasspath = { available: true, error: 'Test classpath failed.' };
+        }), STYLE);
+
+        assert.ok(context.warnings.some((text) => text.includes('test classpath') && text.includes('Test classpath failed.')));
+        assert.strictEqual(context.declaredDependencies.find((dependency) => dependency.artifactId === 'testkit')?.version, '1.0');
+    });
+
+    test('has no test classpath warning when it resolved', () => {
+        assert.ok(!createProjectContextFromGradle(sample(), STYLE).warnings.some((text) => text.includes('test classpath')));
     });
 
     test('has no tree when both graphs failed', () => {

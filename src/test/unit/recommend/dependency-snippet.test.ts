@@ -83,6 +83,24 @@ suite('Catalog alias', () => {
         assert.strictEqual(createCatalogAlias('123'), 'lib');
     });
 
+    test('joins a part that starts with a digit to the part before it', () => {
+        assert.strictEqual(createCatalogAlias('log4j-1.2-api'), 'log4j12-api');
+        assert.strictEqual(createCatalogAlias('slf4j-2_0-impl'), 'slf4j20-impl');
+        assert.strictEqual(createCatalogAlias('commons-lang3'), 'commons-lang3');
+    });
+
+    test('never uses a dot, which TOML reads as a nested table', () => {
+        assert.ok(!createCatalogAlias('a.b.c').includes('.'));
+        assert.strictEqual(createCatalogAlias('a.b.c'), 'a-b-c');
+    });
+
+    test('writes a usable accessor for an artifact with digits after a separator', () => {
+        const snippet = createDependencySnippet('org.apache.logging.log4j', 'log4j-1.2-api', '2.23.1', 'compile', KOTLIN_CATALOG);
+
+        assert.ok(snippet.includes('log4j12-api = { module = "org.apache.logging.log4j:log4j-1.2-api", version.ref = "log4j12-api" }'));
+        assert.ok(snippet.endsWith('implementation(libs.log4j12.api)'));
+    });
+
     test('does not start with a name the catalog keeps for itself', () => {
         assert.strictEqual(createCatalogAlias('versions-maven-plugin'), 'lib-versions-maven-plugin');
         assert.strictEqual(createCatalogAlias('plugins'), 'lib-plugins');

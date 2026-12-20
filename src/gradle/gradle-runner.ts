@@ -141,7 +141,7 @@ export async function readGradleReport(wrapper: string, projectDirectory: string
                 const output = `${error.stderr}\n${error.stdout}`.trim();
 
                 throw new GradleExecutionError(
-                    error.timedOut ? 'Gradle took too long and was stopped.' : output === '' ? error.message : summarizeGradleFailure(output),
+                    error.timedOut ? 'Gradle took too long and was stopped.' : error.outputTooLarge || output === '' ? error.message : summarizeGradleFailure(output),
                     error.timedOut
                 );
             }

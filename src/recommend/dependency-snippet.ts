@@ -29,13 +29,24 @@ function groovyString(value: string): string {
     return withoutControlCharacters(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-// A catalog alias starts with a lowercase letter and uses letters, digits, dashes, underscores and dots.
+// A catalog alias starts with a lowercase letter and uses letters, digits and dashes. Dots are left out,
+// because TOML reads a dot in a key as a nested table. A part that starts with a digit has no usable
+// accessor in Gradle, so it is joined to the part before it, which turns log4j-1.2-api into log4j12-api.
 export function createCatalogAlias(artifactId: string): string {
-    const cleaned = artifactId.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^[^a-z]+/, '');
-    const alias = cleaned === '' ? 'lib' : cleaned.replace(/[-_.]+$/, '');
-    const safe = alias === '' ? 'lib' : alias;
+    const cleaned = artifactId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z]+/, '');
+    const parts: string[] = [];
 
-    return RESERVED_ALIAS_START.test(safe) ? `lib-${safe}` : safe;
+    for (const part of cleaned.split(/[-_]+/).filter((value) => value !== '')) {
+        if (/^[0-9]/.test(part) && parts.length > 0) {
+            parts[parts.length - 1] += part;
+        } else {
+            parts.push(part);
+        }
+    }
+
+    const alias = parts.length === 0 ? 'lib' : parts.join('-');
+
+    return RESERVED_ALIAS_START.test(alias) ? `lib-${alias}` : alias;
 }
 
 function createMavenSnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope): string {

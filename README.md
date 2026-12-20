@@ -58,9 +58,13 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 
 - Finds every `settings.gradle` and `settings.gradle.kts` in the workspace folders.
 - Runs the project's Gradle Wrapper (`gradlew`) with a small read only script that is passed on the command line and removed afterwards. No project file is changed. Build scripts are never parsed.
+- **Nothing is run in an untrusted workspace.** Trust the workspace first, because building a project runs its code.
 - **Gradle is never run without your approval.** Gradle runs the build scripts and plugins of the project and may download artifacts, so the extension asks first.
 - Reads the dependency graph Gradle resolved for the compile and runtime classpaths. Test dependencies are known to the extension, but they are not part of the resolved tree and are not included in vulnerability checks of the project.
-- Reads the Java version from the release option, the Java toolchain or the source and target compatibility settings, in that order.
+- Reads the Java version from the release option, the Java toolchain or the source and target compatibility settings, in that order. When a build sets none of them, Gradle uses the JDK it runs on, so the Java version shown may just be that JDK.
+- Builds that have only a `build.gradle` or `build.gradle.kts` and no settings file are read too.
+- Tested with Gradle 8.14 and 9.4. The read only script needs Gradle 7.4 or newer, and older versions may fail. Java 25 needs Gradle 9.1 or newer.
+- Constraints from a platform or BOM that your build declares are used as managed versions. Versions that only the Spring dependency management plugin supplies are not seen, so the extension may show no version for those.
 - Detects whether the project uses Kotlin or Groovy build scripts and whether it has a version catalog, so recommendations are written in the right form.
 - Only the root project of a build is read. When the build has subprojects, the extension says so and the dependencies of the subprojects are not included yet.
 - A project without a Gradle Wrapper is skipped with a note. Add one with `gradle wrapper`.
@@ -161,7 +165,7 @@ Screenshots are coming soon.
 - Node.js and npm for development.
 - Apache Maven installed, or a Maven Wrapper in the project, for effective POM, dependency tree and JAR analysis.
 - A JDK for Maven to run, and the project's dependencies available in your local Maven repository or downloadable.
-- For Gradle projects, a Gradle Wrapper (`gradlew`) in the project and a JDK that your Gradle version supports. A project that uses a Java toolchain needs that JDK installed.
+- For Gradle projects, a Gradle Wrapper (`gradlew`) in the project and a JDK that your Gradle version supports (Gradle 7.4 or newer). A project that uses a Java toolchain needs that JDK installed.
 - An internet connection for Maven Central searches.
 - For AI assisted recommendations, an OpenAI or Anthropic API key, or an OpenAI-compatible server such as Ollama or LM Studio.
 

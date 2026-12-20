@@ -20,7 +20,7 @@ suite('Gradle report', () => {
         assert.strictEqual(report.javaProject, true);
         assert.strictEqual(report.declared.length, 6);
         assert.strictEqual(report.graphs.runtimeClasspath.available, true);
-        assert.deepStrictEqual(report.java, { sourceCompatibility: '11', targetCompatibility: '11' });
+        assert.deepStrictEqual(report.java, { gradleJdk: 21, sourceCompatibility: '11', targetCompatibility: '11' });
     });
 
     test('rejects text that is not JSON', () => {
@@ -65,5 +65,38 @@ suite('Gradle report', () => {
         const report = parseGradleReport(mutated((value) => { (value.graphs as Record<string, unknown>).runtimeClasspath = { available: true, error: 'Cannot find a Java installation' }; }));
 
         assert.strictEqual(report.graphs.runtimeClasspath.error, 'Cannot find a Java installation');
+    });
+
+    test('shortens a long error message instead of rejecting the report', () => {
+        const report = parseGradleReport(mutated((value) => { (value.graphs as Record<string, unknown>).runtimeClasspath = { available: true, error: 'x'.repeat(900) }; }));
+        const error = report.graphs.runtimeClasspath.error as string;
+
+        assert.strictEqual(error.length, 300);
+        assert.ok(error.endsWith('…'));
+        assert.strictEqual(report.graphs.compileClasspath.available, true);
+    });
+
+    test('gives each graph its own budget of entries', () => {
+        const wide = (count: number): Array<Record<string, unknown>> => Array.from({ length: count }, (_, index) => ({ group: 'g', name: `n${index}`, version: '1' }));
+        const report = parseGradleReport(mutated((value) => {
+            const graphs = value.graphs as Record<string, unknown>;
+
+            graphs.compileClasspath = { available: true, children: wide(12_000) };
+            graphs.runtimeClasspath = { available: true, children: wide(12_000) };
+        }));
+
+        assert.strictEqual(report.graphs.compileClasspath.children?.length, 12_000);
+        assert.strictEqual(report.graphs.runtimeClasspath.children?.length, 12_000);
+    });
+
+    test('still rejects a single graph that is too large', () => {
+        const children = Array.from({ length: 20_001 }, (_, index) => ({ group: 'g', name: `n${index}`, version: '1' }));
+
+        assert.throws(() => parseGradleReport(mutated((value) => { (value.graphs as Record<string, unknown>).compileClasspath = { available: true, children }; })), /larger than expected/);
+    });
+
+    test('keeps the Java version of Gradle when it is given', () => {
+        assert.strictEqual(parseGradleReport(SAMPLE_GRADLE_REPORT).java.gradleJdk, 21);
+        assert.throws(() => parseGradleReport(mutated((value) => { (value.java as Record<string, unknown>).gradleJdk = 'x'; })), GradleReportError);
     });
 });

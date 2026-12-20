@@ -14,8 +14,16 @@
         "workspaceContains:**/pom.xml",
         "workspaceContains:**/settings.gradle",
         "workspaceContains:**/settings.gradle.kts",
+        "workspaceContains:**/build.gradle",
+        "workspaceContains:**/build.gradle.kts",
         "onLanguage:xml"
     ],
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": "limited",
+            "description": "Maven and Gradle are not run in an untrusted workspace, because building a project runs its code."
+        }
+    },
     "main": "./out/extension.js",
     "contributes": {
         "commands": [
