@@ -56,6 +56,15 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     const runProjectInspection = async (force: boolean, showCompletionMessage: boolean): Promise<boolean> => {
+        if (!vscode.workspace.isTrusted) {
+            // Maven and Gradle run project code, so they are only started in a trusted workspace.
+            if (showCompletionMessage) {
+                vscode.window.showWarningMessage('Dependency Advisor does not run Maven or Gradle in an untrusted workspace. Trust this workspace to inspect the project.');
+            }
+
+            return false;
+        }
+
         if (inspectionPromise) {
             return await inspectionPromise;
         }
@@ -160,7 +169,14 @@ export function activate(context: vscode.ExtensionContext): void {
         });
     };
 
-    context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(triggerAutomaticInspection));
+    context.subscriptions.push(
+        vscode.window.onDidChangeActiveTextEditor(triggerAutomaticInspection),
+        vscode.workspace.onDidGrantWorkspaceTrust(() => {
+            if (isBuildFileEditor(vscode.window.activeTextEditor)) {
+                void runProjectInspection(false, false);
+            }
+        })
+    );
 
     triggerAutomaticInspection(vscode.window.activeTextEditor);
 }
