@@ -65,4 +65,27 @@ suite('Maven project adapter', () => {
 
         assert.deepStrictEqual(context.warnings, []);
     });
+
+    test('does not report a version that still has a property reference', () => {
+        const project = createProject();
+
+        project.dependencies = [{ groupId: 'g', artifactId: 'lib', version: '${lib.version}' }];
+
+        const context = createMavenProjectContext(project);
+
+        assert.strictEqual(context.knownDirectDependencies.find((dependency) => dependency.artifactId === 'lib')?.version, undefined);
+        assert.strictEqual(context.declaredDependencies.find((dependency) => dependency.artifactId === 'lib')?.version, undefined);
+    });
+
+    test('prefers a resolved version over an unresolved one from another source', () => {
+        const original = createProject();
+        const effective = createProject();
+
+        original.dependencies = [{ groupId: 'g', artifactId: 'lib', version: '${lib.version}' }];
+        effective.dependencies = [{ groupId: 'g', artifactId: 'lib', version: '2.3.0' }];
+
+        const direct = createMavenProjectContext(original, effective).knownDirectDependencies.find((dependency) => dependency.artifactId === 'lib');
+
+        assert.strictEqual(direct?.version, '2.3.0');
+    });
 });
