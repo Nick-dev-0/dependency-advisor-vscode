@@ -1,0 +1,193 @@
+export type GradleGraphName = 'compileClasspath' | 'runtimeClasspath' | 'testRuntimeClasspath';
+
+export interface GradleCoordinate {
+    group: string;
+    name: string;
+    version: string;
+}
+
+export interface GradleGraphNode {
+    group: string;
+    name: string;
+    version: string;
+    platform?: boolean;
+    repeated?: boolean;
+    constraints?: GradleCoordinate[];
+    children?: GradleGraphNode[];
+}
+
+export interface GradleGraph {
+    available: boolean;
+    error?: string;
+    children?: GradleGraphNode[];
+}
+
+export interface GradleDeclaredDependency {
+    configuration: string;
+    group: string;
+    name: string;
+    version?: string;
+    platform?: boolean;
+}
+
+export interface GradleJavaSettings {
+    release?: number;
+    toolchain?: number;
+    sourceCompatibility?: string;
+    targetCompatibility?: string;
+}
+
+export interface GradleReport {
+    gradleVersion: string;
+    project: { group: string; name: string; version: string };
+    javaProject: boolean;
+    subprojectCount: number;
+    java: GradleJavaSettings;
+    declared: GradleDeclaredDependency[];
+    graphs: Record<GradleGraphName, GradleGraph>;
+    unresolved: string[];
+}
+
+export class GradleReportError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'GradleReportError';
+    }
+}
+
+const MAX_TEXT_LENGTH = 300;
+const MAX_DEPTH = 64;
+const MAX_NODES = 20_000;
+const MAX_DECLARED = 2_000;
+const GRAPH_NAMES: readonly GradleGraphName[] = ['compileClasspath', 'runtimeClasspath', 'testRuntimeClasspath'];
+
+type Json = Record<string, unknown>;
+
+function isObject(value: unknown): value is Json {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function text(value: unknown, field: string, required = true): string {
+    if (typeof value === 'string' && value.length <= MAX_TEXT_LENGTH) {
+        return value;
+    }
+
+    if (!required && value === undefined) {
+        return '';
+    }
+
+    throw new GradleReportError(`The Gradle report has an invalid value for ${field}.`);
+}
+
+function optionalText(value: unknown, field: string): string | undefined {
+    return value === undefined || value === null ? undefined : text(value, field);
+}
+
+function wholeNumber(value: unknown, field: string): number | undefined {
+    if (value === undefined || value === null) {
+        return undefined;
+    }
+
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+        return value;
+    }
+
+    throw new GradleReportError(`The Gradle report has an invalid value for ${field}.`);
+}
+
+function parseCoordinate(value: unknown, field: string): GradleCoordinate {
+    if (!isObject(value)) {
+        throw new GradleReportError(`The Gradle report has an invalid entry in ${field}.`);
+    }
+
+    return { group: text(value.group, `${field}.group`), name: text(value.name, `${field}.name`), version: text(value.version, `${field}.version`) };
+}
+
+function parseNode(value: unknown, depth: number, counter: { nodes: number }): GradleGraphNode {
+    if (depth > MAX_DEPTH || ++counter.nodes > MAX_NODES) {
+        throw new GradleReportError('The Gradle report is larger than expected.');
+    }
+
+    const coordinate = parseCoordinate(value, 'a dependency');
+    const source = value as Json;
+    const children = source.children;
+    const constraints = source.constraints;
+
+    return {
+        ...coordinate,
+        ...(source.platform === true ? { platform: true } : {}),
+        ...(source.repeated === true ? { repeated: true } : {}),
+        ...(Array.isArray(constraints) ? { constraints: constraints.slice(0, MAX_DECLARED).map((entry) => parseCoordinate(entry, 'constraints')) } : {}),
+        ...(Array.isArray(children) ? { children: children.map((child) => parseNode(child, depth + 1, counter)) } : {})
+    };
+}
+
+function parseGraph(value: unknown, name: string, counter: { nodes: number }): GradleGraph {
+    if (!isObject(value) || typeof value.available !== 'boolean') {
+        throw new GradleReportError(`The Gradle report has an invalid graph for ${name}.`);
+    }
+
+    const error = optionalText(value.error, `${name}.error`);
+
+    return {
+        available: value.available,
+        ...(error === undefined ? {} : { error }),
+        ...(Array.isArray(value.children) ? { children: value.children.map((child) => parseNode(child, 1, counter)) } : {})
+    };
+}
+
+export function parseGradleReport(content: string): GradleReport {
+    let raw: unknown;
+
+    try {
+        raw = JSON.parse(content);
+    } catch {
+        throw new GradleReportError('The Gradle report is not valid JSON.');
+    }
+
+    if (!isObject(raw) || raw.schema !== 1 || !isObject(raw.project) || !isObject(raw.graphs) || !Array.isArray(raw.declared)) {
+        throw new GradleReportError('The Gradle report has an unexpected format.');
+    }
+
+    const counter = { nodes: 0 };
+    const java = isObject(raw.java) ? raw.java : {};
+    const release = wholeNumber(java.release, 'java.release');
+    const toolchain = wholeNumber(java.toolchain, 'java.toolchain');
+    const sourceCompatibility = optionalText(java.sourceCompatibility, 'java.sourceCompatibility');
+    const targetCompatibility = optionalText(java.targetCompatibility, 'java.targetCompatibility');
+    const graphs = {} as Record<GradleGraphName, GradleGraph>;
+
+    for (const name of GRAPH_NAMES) {
+        graphs[name] = raw.graphs[name] === undefined ? { available: false } : parseGraph(raw.graphs[name], name, counter);
+    }
+
+    return {
+        gradleVersion: text(raw.gradleVersion, 'gradleVersion'),
+        project: { group: text(raw.project.group, 'project.group', false), name: text(raw.project.name, 'project.name'), version: text(raw.project.version, 'project.version', false) },
+        javaProject: raw.javaProject === true,
+        subprojectCount: wholeNumber(raw.subprojectCount, 'subprojectCount') ?? 0,
+        java: {
+            ...(release === undefined ? {} : { release }),
+            ...(toolchain === undefined ? {} : { toolchain }),
+            ...(sourceCompatibility === undefined ? {} : { sourceCompatibility }),
+            ...(targetCompatibility === undefined ? {} : { targetCompatibility })
+        },
+        declared: raw.declared.slice(0, MAX_DECLARED).map((entry): GradleDeclaredDependency => {
+            if (!isObject(entry)) {
+                throw new GradleReportError('The Gradle report has an invalid declared dependency.');
+            }
+
+            const version = optionalText(entry.version, 'declared.version');
+
+            return {
+                configuration: text(entry.configuration, 'declared.configuration'),
+                group: text(entry.group, 'declared.group'),
+                name: text(entry.name, 'declared.name'),
+                ...(version === undefined ? {} : { version }),
+                ...(entry.platform === true ? { platform: true } : {})
+            };
+        }),
+        graphs,
+        unresolved: Array.isArray(raw.unresolved) ? raw.unresolved.slice(0, 50).map((entry) => text(entry, 'unresolved')) : []
+    };
+}
