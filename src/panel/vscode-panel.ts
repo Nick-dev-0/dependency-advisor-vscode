@@ -72,7 +72,7 @@ function createActions(options: PanelOptions): PanelActions {
             }
 
             if (!await options.ensureProjectContext()) {
-                return { kind: 'failed', message: 'The Maven project could not be inspected. See the Dependency Advisor Output channel for details.' };
+                return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
             }
 
             const projectContext = await chooseProject(options.projectContextStore);
@@ -130,7 +130,7 @@ function createActions(options: PanelOptions): PanelActions {
                 title = `${request.groupId}:${request.artifactId} ${request.version}`;
             } else {
                 if (!await options.ensureProjectContext()) {
-                    return { kind: 'failed', message: 'The Maven project could not be inspected. See the Dependency Advisor Output channel for details.' };
+                    return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
                 }
 
                 const projectContext = await chooseProject(options.projectContextStore);
@@ -178,7 +178,7 @@ function createActions(options: PanelOptions): PanelActions {
         },
         async copy(snippet, artifactId) {
             await vscode.env.clipboard.writeText(snippet);
-            void vscode.window.showInformationMessage(`Dependency Advisor: The Maven dependency for ${artifactId} was copied to the clipboard.`);
+            void vscode.window.showInformationMessage(`Dependency Advisor: The dependency for ${artifactId} was copied to the clipboard.`);
         }
     };
 }

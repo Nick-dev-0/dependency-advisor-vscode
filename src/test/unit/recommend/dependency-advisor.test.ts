@@ -2,12 +2,13 @@ import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { ProviderError } from '../../../ai/chat-provider';
 import { StructuredOutputError } from '../../../ai/structured-output';
+import { createDependencySnippet } from '../../../recommend/dependency-snippet';
 import { createMavenProjectContext } from '../maven-project-context-fixture';
 import type { MavenDependencyTreeNode, MavenManagedDependency, MavenProject } from '../../../models/maven';
 import type { FittingVersion, JavaFit } from '../../../compatibility/java-fit';
 import type { PackageHealthChecker } from '../../../health/package-health';
 import type { JavaFitChecker } from '../../../compatibility/java-fit-checker';
-import { AdvisorError, createDependencySnippet, recommendDependencies } from '../../../recommend/dependency-advisor';
+import { AdvisorError, recommendDependencies } from '../../../recommend/dependency-advisor';
 import { FakeChatProvider } from '../ai/fake-chat-provider';
 import { artifact, FakeArtifactSearch } from './fake-artifact-search';
 

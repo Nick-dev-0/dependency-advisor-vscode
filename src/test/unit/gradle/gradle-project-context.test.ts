@@ -4,7 +4,7 @@ import { createProjectContextFromGradle } from '../../../gradle/gradle-project-c
 import type { GradleBuildStyle } from '../../../gradle/gradle-project-context';
 import { parseGradleReport } from '../../../gradle/gradle-report';
 import type { GradleReport } from '../../../gradle/gradle-report';
-import { createProjectSummary } from '../../../ai/project-summary';
+import { createProjectSummary, formatProjectSummary } from '../../../ai/project-summary';
 import { findArtifactInProjectContext } from '../../../project/project-context-lookup';
 import { collectProjectDependencies } from '../../../security/project-dependencies';
 import { SAMPLE_GRADLE_REPORT } from './gradle-report-fixture';
@@ -137,5 +137,16 @@ suite('Gradle project context', () => {
         assert.strictEqual(summary.javaTargetVersion, 11);
         assert.strictEqual(collected.includesTransitive, true);
         assert.ok(collected.dependencies.some((dependency) => dependency.artifactId === 'rt' && dependency.direct));
+    });
+});
+
+suite('Gradle project summary text', () => {
+    test('tells the model the build tool and calls the imported entries platforms', () => {
+        const text = formatProjectSummary(createProjectSummary(createProjectContextFromGradle(sample(), STYLE)));
+
+        assert.ok(text.includes('Build tool: Gradle'));
+        assert.ok(text.includes('Platforms: org.demo:demo-bom:1.0'));
+        assert.ok(!text.includes('Imported BOMs'));
+        assert.ok(text.includes('org.demo:extra 2.0 [provided'));
     });
 });

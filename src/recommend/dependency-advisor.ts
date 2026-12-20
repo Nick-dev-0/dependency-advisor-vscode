@@ -16,6 +16,7 @@ import type { Exchange } from './conversation';
 import { createCandidateNames, replaceCandidateIds } from './model-text';
 import { createPlanMessages, createRankingMessages, normalizeQuestion } from './recommendation-prompts';
 import { createRankingValidator, RANKING_SCHEMA, SEARCH_PLAN_SCHEMA, validateSearchPlan } from './recommendation-schemas';
+import { createDependencySnippet } from './dependency-snippet';
 import type { Confidence, DependencyScope } from './recommendation-schemas';
 
 export const DEFAULT_ADVISOR_MAX_OUTPUT_TOKENS = 4000;
@@ -138,21 +139,6 @@ function findCoveringArtifacts(claimed: readonly { groupId: string; artifactId: 
 
         return [];
     });
-}
-
-function escapeXml(value: string): string {
-    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-export function createDependencySnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope): string {
-    return [
-        '<dependency>',
-        `    <groupId>${escapeXml(groupId)}</groupId>`,
-        `    <artifactId>${escapeXml(artifactId)}</artifactId>`,
-        ...(version === undefined ? [] : [`    <version>${escapeXml(version)}</version>`]),
-        ...(scope === 'compile' ? [] : [`    <scope>${scope}</scope>`]),
-        '</dependency>'
-    ].join('\n');
 }
 
 function addUsage(total: ChatUsage | undefined, usage: ChatUsage | undefined): ChatUsage | undefined {
@@ -310,7 +296,7 @@ export async function recommendDependencies(
             reason: withNames(pick.reason),
             ...(pick.tradeoffs === undefined ? {} : { tradeoffs: withNames(pick.tradeoffs) }),
             confidence: pick.confidence,
-            snippet: createDependencySnippet(entry.groupId, entry.artifactId, entry.versionManaged ? undefined : entry.version, pick.scope)
+            snippet: createDependencySnippet(entry.groupId, entry.artifactId, entry.versionManaged ? undefined : entry.version, pick.scope, projectContext.snippetStyle)
         };
     });
 

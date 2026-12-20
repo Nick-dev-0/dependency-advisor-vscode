@@ -1,4 +1,4 @@
-import type { ProjectContext, ProjectDependencyNode } from '../models/project-context';
+import type { BuildTool, ProjectContext, ProjectDependencyNode } from '../models/project-context';
 
 export const DEFAULT_MAX_SUMMARY_DEPENDENCIES = 80;
 export const DEFAULT_MAX_SUMMARY_FIELD_LENGTH = 200;
@@ -16,6 +16,7 @@ export interface ProjectSummaryDependency {
 }
 
 export interface ProjectSummary {
+    buildTool: BuildTool;
     project: string;
     parent?: string;
     importedBoms: string[];
@@ -66,6 +67,7 @@ export function createProjectSummary(projectContext: ProjectContext, options: Pr
         .map((platform) => formatCoordinate([platform.groupId, platform.artifactId, platform.version], clean));
 
     return {
+        buildTool: projectContext.buildTool,
         project: formatCoordinate([projectContext.project.groupId ?? parent?.groupId, projectContext.project.name], clean),
         ...(parent === undefined ? {} : { parent: formatCoordinate([parent.groupId, parent.artifactId, parent.version], clean) }),
         importedBoms,
@@ -81,12 +83,17 @@ export function createProjectSummary(projectContext: ProjectContext, options: Pr
 export function formatProjectSummary(summary: ProjectSummary): string {
     const lines = [`Project: ${summary.project}`];
 
+    // Maven is the default, so its text stays as it was.
+    if (summary.buildTool === 'gradle') {
+        lines.push('Build tool: Gradle');
+    }
+
     if (summary.parent !== undefined) {
         lines.push(`Parent: ${summary.parent}`);
     }
 
     if (summary.importedBoms.length > 0) {
-        lines.push(`Imported BOMs: ${summary.importedBoms.join(', ')}`);
+        lines.push(`${summary.buildTool === 'gradle' ? 'Platforms' : 'Imported BOMs'}: ${summary.importedBoms.join(', ')}`);
     }
 
     lines.push(`Java target: ${summary.javaTargetVersion ?? 'unknown'} (${summary.javaConfiguration})`);

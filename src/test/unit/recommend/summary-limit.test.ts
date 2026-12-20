@@ -6,6 +6,7 @@ import { describeSummarySize, estimateTokens, MAX_SUMMARY_DEPENDENCIES_SETTING, 
 
 function summary(shown: number, omitted = 0): ProjectSummary {
     return {
+        buildTool: 'maven',
         project: 'org.example:demo',
         importedBoms: [],
         javaConfiguration: 'unknown',

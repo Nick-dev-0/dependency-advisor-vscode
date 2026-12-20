@@ -95,7 +95,7 @@ export async function chooseProject(projectContextStore: ProjectContextStore): P
     const projectContexts = [...projectContextStore.getAll().entries()];
 
     if (projectContexts.length === 0) {
-        void vscode.window.showInformationMessage('Dependency Advisor: No Maven project was found. Open a folder that contains a pom.xml and try again.');
+        void vscode.window.showInformationMessage('Dependency Advisor: No Maven or Gradle project was found. Open a folder that contains a pom.xml or a Gradle build and try again.');
         return undefined;
     }
 
@@ -109,7 +109,7 @@ export async function chooseProject(projectContextStore: ProjectContextStore): P
         projectContext
     }));
 
-    return (await vscode.window.showQuickPick(items, { title: TITLE, placeHolder: 'Choose the Maven project', ignoreFocusOut: true }))?.projectContext;
+    return (await vscode.window.showQuickPick(items, { title: TITLE, placeHolder: 'Choose the project', ignoreFocusOut: true }))?.projectContext;
 }
 
 export async function ensureConsent(ai: AiSetupDependencies, host: string, isLocal: boolean, apiKeyRequired: boolean): Promise<boolean> {
@@ -153,7 +153,7 @@ async function showRecommendations(result: Extract<AdvisorResult, { kind: 'recom
 
     const selected = await vscode.window.showQuickPick(items, {
         title: TITLE,
-        placeHolder: `Select a recommendation to copy its Maven dependency. ${describeConsidered(result.considered)}`,
+        placeHolder: `Select a recommendation to copy its dependency. ${describeConsidered(result.considered)}`,
         matchOnDescription: true,
         matchOnDetail: true,
         ignoreFocusOut: true
@@ -161,7 +161,7 @@ async function showRecommendations(result: Extract<AdvisorResult, { kind: 'recom
 
     if (selected !== undefined) {
         await vscode.env.clipboard.writeText(selected.recommendation.snippet);
-        void vscode.window.showInformationMessage(`Dependency Advisor: The Maven dependency for ${selected.recommendation.artifactId} was copied to the clipboard.`);
+        void vscode.window.showInformationMessage(`Dependency Advisor: The dependency for ${selected.recommendation.artifactId} was copied to the clipboard.`);
     }
 }
 
