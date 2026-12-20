@@ -14,6 +14,8 @@
         "workspaceContains:**/pom.xml",
         "workspaceContains:**/settings.gradle",
         "workspaceContains:**/settings.gradle.kts",
+        "workspaceContains:**/build.gradle",
+        "workspaceContains:**/build.gradle.kts",
         "onLanguage:xml"
     ],
     "main": "./out/extension.js",
