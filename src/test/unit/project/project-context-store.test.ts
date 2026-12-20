@@ -60,3 +60,27 @@ suite('Project context store', () => {
     });
 });
 
+
+suite('Project context store build tools', () => {
+    test('adds a project without removing the others', () => {
+        const store = new ProjectContextStore();
+
+        store.replace(new Map([['a', createProjectContext('one')]]));
+        store.add('b', createProjectContext('two'));
+
+        assert.deepStrictEqual([...store.getAll().keys()], ['a', 'b']);
+    });
+
+    test('lists the build tools in a fixed order', () => {
+        const store = new ProjectContextStore();
+        const gradle = { ...createProjectContext('g'), buildTool: 'gradle' as const };
+
+        assert.deepStrictEqual(store.getBuildTools(), []);
+
+        store.add('g', gradle);
+        assert.deepStrictEqual(store.getBuildTools(), ['gradle']);
+
+        store.add('m', createProjectContext('m'));
+        assert.deepStrictEqual(store.getBuildTools(), ['maven', 'gradle']);
+    });
+});
