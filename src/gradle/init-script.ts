@@ -12,7 +12,13 @@ gradle.rootProject { root ->
     root.tasks.register('dependencyAdvisorReport') {
         group = 'help'
         description = 'Writes the resolved dependencies of the root project as JSON for Dependency Advisor.'
-        notCompatibleWithConfigurationCache('Dependency Advisor reads the resolved graph while the task runs.')
+        def self = delegate
+
+        // Older Gradle versions do not have this method. They do not need it either.
+        if (self.metaClass.respondsTo(self, 'notCompatibleWithConfigurationCache', String)) {
+            notCompatibleWithConfigurationCache('Dependency Advisor reads the resolved graph while the task runs.')
+        }
+
 
         doLast {
             def outputPath = root.findProperty('dependencyAdvisorOutput')
@@ -135,25 +141,28 @@ gradle.rootProject { root ->
             def java = [:]
             def javaExtension = root.extensions.findByName('java')
 
-            if (javaExtension != null) {
-                def compileJava = root.tasks.findByName('compileJava')
-                def release = compileJava?.options?.release?.getOrNull()
-                def toolchain = javaExtension.toolchain.languageVersion.getOrNull()
+            // A problem while reading the Java settings must not lose the dependencies, so the whole block is guarded.
+            try {
+                java.gradleJdk = org.gradle.api.JavaVersion.current().majorVersion.toInteger()
 
-                if (release != null) {
-                    java.release = release.intValue()
-                }
+                if (javaExtension != null) {
+                    def compileJava = root.tasks.findByName('compileJava')
+                    def release = compileJava?.options?.release?.getOrNull()
+                    def toolchain = javaExtension.toolchain.languageVersion.getOrNull()
 
-                if (toolchain != null) {
-                    java.toolchain = toolchain.asInt()
-                } else {
-                    try {
+                    if (release != null) {
+                        java.release = release.intValue()
+                    }
+
+                    if (toolchain != null) {
+                        java.toolchain = toolchain.asInt()
+                    } else {
                         java.sourceCompatibility = javaExtension.sourceCompatibility.toString()
                         java.targetCompatibility = javaExtension.targetCompatibility.toString()
-                    } catch (Throwable ignored) {
-                        // The compatibility settings could not be read. The Java version stays unknown.
                     }
                 }
+            } catch (Throwable ignored) {
+                // The Java version stays unknown.
             }
 
             def report = [

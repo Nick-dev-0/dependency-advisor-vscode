@@ -86,7 +86,12 @@ function describeJava(report: GradleReport): { version?: number; configuration: 
 
     const target = parseJavaVersion(targetCompatibility);
 
-    return target === undefined ? { configuration: 'unavailable' } : { version: target, configuration: 'compatibility-configured' };
+    if (target === undefined) {
+        return { configuration: 'unavailable' };
+    }
+
+    // Without any setting, Java compiles for the JDK that runs Gradle, so a match cannot be told apart from a setting.
+    return { version: target, configuration: target === report.java.gradleJdk ? 'compatibility-or-gradle-jdk' : 'compatibility-configured' };
 }
 
 function collectManagedVersions(platforms: GradleDeclaredDependency[], graphs: Array<GradleGraphNode[] | undefined>): Map<string, string> {
@@ -174,12 +179,16 @@ export function createProjectContextFromGradle(report: GradleReport, style: Grad
         warnings.push(`This Gradle build has ${report.subprojectCount} subproject(s). Only the root project was read, so dependencies of the subprojects are not included.`);
     }
 
-    const failures = [report.graphs.compileClasspath, report.graphs.runtimeClasspath].flatMap((graph) => graph.error === undefined ? [] : [graph.error]);
+    const failures = [...new Set([report.graphs.compileClasspath, report.graphs.runtimeClasspath].flatMap((graph) => graph.error === undefined ? [] : [graph.error]))];
 
     if (failures.length > 0) {
-        warnings.push(`Gradle could not resolve part of the dependency graph. ${failures[0]}`);
+        warnings.push(`Gradle could not resolve part of the dependency graph. ${failures.join(' ')}`);
     } else if (dependencyTree === undefined && report.javaProject) {
         warnings.push('The dependency tree was not available, so dependencies that arrive transitively may not have been detected.');
+    }
+
+    if (report.graphs.testRuntimeClasspath.error !== undefined) {
+        warnings.push(`Gradle could not resolve the test classpath, so the versions of test dependencies are the declared ones. ${report.graphs.testRuntimeClasspath.error}`);
     }
 
     if (report.unresolved.length > 0) {

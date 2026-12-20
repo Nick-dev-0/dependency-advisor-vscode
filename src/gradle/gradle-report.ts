@@ -35,6 +35,8 @@ export interface GradleJavaSettings {
     toolchain?: number;
     sourceCompatibility?: string;
     targetCompatibility?: string;
+    // The Java version Gradle itself runs on. It is what Java compiles for when nothing is configured.
+    gradleJdk?: number;
 }
 
 export interface GradleReport {
@@ -74,6 +76,19 @@ function text(value: unknown, field: string, required = true): string {
 
     if (!required && value === undefined) {
         return '';
+    }
+
+    throw new GradleReportError(`The Gradle report has an invalid value for ${field}.`);
+}
+
+// Messages from Gradle can be long. They are shortened, not rejected, so one long message cannot lose the report.
+function shortText(value: unknown, field: string): string | undefined {
+    if (value === undefined || value === null) {
+        return undefined;
+    }
+
+    if (typeof value === 'string') {
+        return value.length <= MAX_TEXT_LENGTH ? value : `${value.slice(0, MAX_TEXT_LENGTH - 1)}…`;
     }
 
     throw new GradleReportError(`The Gradle report has an invalid value for ${field}.`);
@@ -127,7 +142,7 @@ function parseGraph(value: unknown, name: string, counter: { nodes: number }): G
         throw new GradleReportError(`The Gradle report has an invalid graph for ${name}.`);
     }
 
-    const error = optionalText(value.error, `${name}.error`);
+    const error = shortText(value.error, `${name}.error`);
 
     return {
         available: value.available,
@@ -149,16 +164,17 @@ export function parseGradleReport(content: string): GradleReport {
         throw new GradleReportError('The Gradle report has an unexpected format.');
     }
 
-    const counter = { nodes: 0 };
     const java = isObject(raw.java) ? raw.java : {};
     const release = wholeNumber(java.release, 'java.release');
     const toolchain = wholeNumber(java.toolchain, 'java.toolchain');
     const sourceCompatibility = optionalText(java.sourceCompatibility, 'java.sourceCompatibility');
     const targetCompatibility = optionalText(java.targetCompatibility, 'java.targetCompatibility');
+    const gradleJdk = wholeNumber(java.gradleJdk, 'java.gradleJdk');
     const graphs = {} as Record<GradleGraphName, GradleGraph>;
 
     for (const name of GRAPH_NAMES) {
-        graphs[name] = raw.graphs[name] === undefined ? { available: false } : parseGraph(raw.graphs[name], name, counter);
+        // Each graph has its own budget, so a large project does not lose the report because of the other graphs.
+        graphs[name] = raw.graphs[name] === undefined ? { available: false } : parseGraph(raw.graphs[name], name, { nodes: 0 });
     }
 
     return {
@@ -170,7 +186,8 @@ export function parseGradleReport(content: string): GradleReport {
             ...(release === undefined ? {} : { release }),
             ...(toolchain === undefined ? {} : { toolchain }),
             ...(sourceCompatibility === undefined ? {} : { sourceCompatibility }),
-            ...(targetCompatibility === undefined ? {} : { targetCompatibility })
+            ...(targetCompatibility === undefined ? {} : { targetCompatibility }),
+            ...(gradleJdk === undefined ? {} : { gradleJdk })
         },
         declared: raw.declared.slice(0, MAX_DECLARED).map((entry): GradleDeclaredDependency => {
             if (!isObject(entry)) {
