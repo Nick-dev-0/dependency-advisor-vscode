@@ -10,7 +10,7 @@ The goal is to help developers of all experience levels make more informed decis
 
 The guiding idea is that the model proposes and ordinary code verifies. Every artifact that is recommended has been looked up on Maven Central, and every claim that the project already has something is checked against your real dependency tree.
 
-**This project is under active development.** Maven is the first supported ecosystem, with plans to expand to other build systems and package managers.
+**This project is under active development.** Maven and Gradle projects are supported, with plans to expand to other package managers.
 
 ## Table of contents
 
@@ -41,7 +41,7 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 ### Maven environment detection and approval
 
 - Prefers the project's Maven Wrapper and otherwise uses an installed Maven executable. The detected executable and its source are reported.
-- **Maven is never run without your approval.** Maven can execute project-configured plugins and download artifacts, so the extension asks first. Only approve execution for projects and workspaces you trust.
+- **Maven and Gradle are never run without your approval.** Maven can execute project-configured plugins and download artifacts, so the extension asks first. Only approve execution for projects and workspaces you trust.
 
 ### Effective POM analysis
 
@@ -53,6 +53,18 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 
 - Generates the Maven dependency tree and identifies resolved direct and transitive dependencies with their versions and scopes.
 - Shows the dependency path that explains how each transitive dependency enters the project.
+
+### Gradle project inspection
+
+- Finds every `settings.gradle` and `settings.gradle.kts` in the workspace folders.
+- Runs the project's Gradle Wrapper (`gradlew`) with a small read only script that is passed on the command line and removed afterwards. No project file is changed. Build scripts are never parsed.
+- **Gradle is never run without your approval.** Gradle runs the build scripts and plugins of the project and may download artifacts, so the extension asks first.
+- Reads the dependency graph Gradle resolved for the compile and runtime classpaths. Test dependencies are known to the extension, but they are not part of the resolved tree and are not included in vulnerability checks of the project.
+- Reads the Java version from the release option, the Java toolchain or the source and target compatibility settings, in that order.
+- Detects whether the project uses Kotlin or Groovy build scripts and whether it has a version catalog, so recommendations are written in the right form.
+- Only the root project of a build is read. When the build has subprojects, the extension says so and the dependencies of the subprojects are not included yet.
+- A project without a Gradle Wrapper is skipped with a note. Add one with `gradle wrapper`.
+- When a workspace has both Maven and Gradle projects, the panel shows a **Build tool** dropdown so you choose which one recommendations and checks use.
 
 ### Dependency JAR inspection and Java bytecode compatibility
 
@@ -93,7 +105,7 @@ Describe what you need in your own words, for example `parse CSV files` or `stor
 
 ### What you get
 
-- Up to five recommendations with a reason, a downside when there is one, a confidence level, the scope and a copyable Maven snippet.
+- Up to five recommendations with a reason, a downside when there is one, a confidence level, the scope and a copyable snippet in the form of your build tool.
 - **"You can already do this."** When your project already covers the request, for example testing through `spring-boot-starter-test`, you are told so instead of being offered a duplicate. The claim is checked against your dependency tree, and a **Show alternatives** button searches for other options.
 - **Follow up questions.** If the request is too vague, the model asks one short question and remembers the last few exchanges until you get a recommendation. **Start over** in the panel forgets them.
 - **Java compatibility.** The JAR of each recommended version is downloaded from Maven Central and its class files are compared with the Java version your project targets. A version built for a newer Java is flagged, and the newest older release that fits is suggested. This can be turned off with `dependencyAdvisor.recommendations.checkJavaCompatibility`.
@@ -101,6 +113,16 @@ Describe what you need in your own words, for example `parse CSV files` or `stor
 - **Known vulnerabilities.** A button on every recommendation, and **Check known vulnerabilities** for the whole project including transitive dependencies, look dependencies up in the free [OSV](https://osv.dev) database. Checks only run when you click, you are asked once before the first one, and results are remembered for a day.
 - A list of what was searched, what was considered but not recommended, warnings, and how long each step took.
 - Slow lookups are retried, and a search that is still stuck shortly after the others have finished is skipped and reported instead of holding everything up.
+
+### Adding a recommended dependency
+
+Dependency Advisor never edits your project files. Copy the snippet from a card and add it yourself.
+
+**Maven.** Paste the `<dependency>` block inside `<dependencies>` in your `pom.xml`. When the version is managed by a parent POM or a BOM, the snippet leaves the version out.
+
+**Gradle with a Kotlin or Groovy build script.** Paste the line inside `dependencies { }` in `build.gradle.kts` or `build.gradle`. The scope becomes a configuration. Compile is `implementation`, runtime is `runtimeOnly`, provided is `compileOnly` and test is `testImplementation`. The version is left out only when a platform that your build declares manages it.
+
+**Gradle with a version catalog.** When the project has `gradle/libs.versions.toml`, the snippet has two parts. Add the lines under `[versions]` and `[libraries]` in the catalog, then add the line that uses it to your build script. The alias is made from the artifact name, so check that it does not already exist in your catalog.
 
 ### Where to use it
 
@@ -117,7 +139,7 @@ Run **Dependency Advisor: Set Up AI Provider**, or press **Set up** in the panel
 | Anthropic | Uses the Anthropic API with your own API key to run Claude models. |
 | OpenAI-compatible server | Any server that follows the OpenAI API, such as Ollama, LM Studio or OpenRouter. An API key is optional. A plain `http://` address is only allowed for a server on your own computer. |
 
-Maven analysis only runs after you approve the **Prepare Maven Project Context** prompt, because Maven can execute project plugins.
+Maven analysis only runs after you approve the **Prepare Maven Project Context** prompt, because Maven can execute project plugins. Gradle analysis works the same way with the **Prepare Gradle Project Context** prompt.
 
 ## Screenshots
 
@@ -139,6 +161,7 @@ Screenshots are coming soon.
 - Node.js and npm for development.
 - Apache Maven installed, or a Maven Wrapper in the project, for effective POM, dependency tree and JAR analysis.
 - A JDK for Maven to run, and the project's dependencies available in your local Maven repository or downloadable.
+- For Gradle projects, a Gradle Wrapper (`gradlew`) in the project and a JDK that your Gradle version supports. A project that uses a Java toolchain needs that JDK installed.
 - An internet connection for Maven Central searches.
 - For AI assisted recommendations, an OpenAI or Anthropic API key, or an OpenAI-compatible server such as Ollama or LM Studio.
 
@@ -154,9 +177,9 @@ code .
 ```
 
 1. In VS Code, press `Ctrl + F5` to launch the Extension Development Host without the debugger. Plain `F5` also works, but an attached debugger slows inspections down and can make AI requests appear to hang.
-2. Open a folder that contains a Maven project.
-3. Open a `pom.xml` to start an automatic inspection, or run **Dependency Advisor: Inspect Current Project** from the Command Palette (`Ctrl + Shift + P`).
-4. Approve Maven execution when asked.
+2. Open a folder that contains a Maven or Gradle project.
+3. Open a `pom.xml` or a Gradle build file to start an automatic inspection, or run **Dependency Advisor: Inspect Current Project** from the Command Palette (`Ctrl + Shift + P`).
+4. Approve Maven or Gradle execution when asked.
 5. Read the results in the **Dependency Advisor** Output channel.
 6. To try recommendations, run **Dependency Advisor: Set Up AI Provider**, then open the Dependency Advisor view in the Activity Bar and describe what you need.
 
@@ -164,7 +187,7 @@ code .
 
 | Command | What it does |
 | --- | --- |
-| **Dependency Advisor: Inspect Current Project** | Inspects the Maven projects in the open workspace. |
+| **Dependency Advisor: Inspect Current Project** | Inspects the Maven and Gradle projects in the open workspace. |
 | **Dependency Advisor: Search Maven Central** | Searches Maven Central for artifacts and published versions. |
 | **Dependency Advisor: Clear JAR Inspection Cache** | Deletes the stored JAR inspection results. |
 | **Dependency Advisor: Show Panel** | Opens the side panel. |
@@ -197,6 +220,15 @@ The AI settings are only read from your user settings, so a project cannot chang
 6. Keep the results as project context, which the Maven Central search uses to show whether an artifact is already in the project.
 
 If Maven is unavailable or you decline, the extension falls back to the information in the original POM.
+
+Gradle projects are read after the Maven projects.
+
+1. Find the `settings.gradle` and `settings.gradle.kts` files and ask for permission to run Gradle.
+2. Find the Gradle Wrapper from the project folder up to the workspace folder.
+3. Run `gradlew` with a read only script that writes the resolved dependency graph as JSON to a temporary folder.
+4. Check the report, build the project context from it and remove the temporary folder.
+
+If Gradle fails, the Output channel shows the reason Gradle gave, for example a Java toolchain that is not installed. The inspection of the JARs against the project's Java target is only done for Maven projects.
 
 ## Performance and the JAR inspection cache
 
@@ -235,7 +267,7 @@ Timings are from one development machine and vary between runs.
 
 ```text
 src/
-  extension.ts                      Activation, commands, POM watching, inspection scheduling
+  extension.ts                      Activation, commands, build file watching, inspection scheduling
   commands/                         Maven Central search and Recommend Dependencies commands
   ai/                               Provider abstraction, OpenAI and Anthropic clients, key storage, consent, project summary
   compatibility/                    Java compatibility of recommended versions, JAR download and cache
@@ -243,6 +275,9 @@ src/
   security/                         OSV vulnerability checks, cache and wording
   recommend/                        Plan, retrieve, facts and rank pipeline, prompts, conversation memory
   panel/                            Side panel logic and the thin VS Code adapter
+  project/                          Build tool neutral project context, lookup, store and build tool choice
+  gradle/                           Gradle wrapper, init script, report parsing and project context
+  process/                          Running a command with timeouts, shared by Maven and Gradle
   maven/
     parser.ts                       POM parsing
     maven-environment.ts            Maven Wrapper / installed Maven detection
@@ -250,7 +285,8 @@ src/
     effective-pom.ts                Effective POM generation
     dependency-tree.ts              Dependency tree generation and parsing
     dependency-classpath.ts         Resolved runtime classpath
-    maven-project-context*.ts       Project context, Java configuration and artifact lookup
+    maven-project-context.ts        Maven project context and Java configuration
+    maven-project-adapter.ts        Turns a Maven project context into the neutral one
     maven-project-inspector.ts      The inspection workflow and its Output
     maven-dependency-jar-inspector.ts   Inspects many JARs with limited concurrency
     jar-inspector.ts                Scans a JAR into an index and summarizes it per target
@@ -288,9 +324,8 @@ npm run watch
 
 Dependency Advisor is being developed incrementally. Future improvements include:
 
-- Gradle support, with the same recommendations, vulnerability checks and Java compatibility checks.
+- Gradle multi module builds, and Gradle builds without a wrapper.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
-- A short guide on how to add a recommended dependency to each build tool.
 - Support for other package ecosystems, such as npm.
 - Support for development environments beyond VS Code.
 
