@@ -1,27 +1,23 @@
 import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
-import type { MavenProjectContext } from '../../../models/maven-project-context';
-import { MavenProjectContextStore } from '../../../maven/maven-project-context-store';
+import type { ProjectContext } from '../../../models/project-context';
+import { createMavenProjectContext } from '../maven-project-context-fixture';
+import { ProjectContextStore } from '../../../project/project-context-store';
 
-function createProjectContext(artifactId: string): MavenProjectContext {
-    return {
-        originalProject: {
-            modelVersion: '4.0.0',
-            groupId: 'org.example',
-            artifactId,
-            version: '1.0.0',
-            dependencies: [],
-            managedDependencies: []
-        },
-        analyzedDependencies: [],
-        dependencyAnalysisSource: 'original-pom',
-        javaCompatibilityAnalysis: { source: 'unavailable', status: 'unavailable' }
-    };
+function createProjectContext(artifactId: string): ProjectContext {
+    return createMavenProjectContext({
+        modelVersion: '4.0.0',
+        groupId: 'org.example',
+        artifactId,
+        version: '1.0.0',
+        dependencies: [],
+        managedDependencies: []
+    });
 }
 
-suite('Maven project context store', () => {
+suite('Project context store', () => {
     test('stores and returns Maven project contexts by POM path', () => {
-        const store = new MavenProjectContextStore();
+        const store = new ProjectContextStore();
         const projectContext = createProjectContext('demo');
         const contexts = new Map([['C:\\projects\\demo\\pom.xml', projectContext]]);
 
@@ -32,7 +28,7 @@ suite('Maven project context store', () => {
     });
 
     test('replaces previously stored project contexts', () => {
-        const store = new MavenProjectContextStore();
+        const store = new ProjectContextStore();
         const originalContext = createProjectContext('original');
         const replacementContext = createProjectContext('replacement');
 
@@ -45,13 +41,13 @@ suite('Maven project context store', () => {
     });
 
     test('returns an empty map when no project contexts have been stored', () => {
-        const store = new MavenProjectContextStore();
+        const store = new ProjectContextStore();
 
         assert.strictEqual(store.getAll().size, 0);
     });
 
     test('clears all stored project contexts', () => {
-        const store = new MavenProjectContextStore();
+        const store = new ProjectContextStore();
         const projectContext = createProjectContext('demo');
 
         store.replace(new Map([

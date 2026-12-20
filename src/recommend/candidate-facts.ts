@@ -1,5 +1,5 @@
-import { findArtifactInProjectContext } from '../maven/maven-project-context-lookup';
-import type { MavenProjectContext } from '../models/maven-project-context';
+import { findArtifactInProjectContext } from '../project/project-context-lookup';
+import type { ProjectContext } from '../models/project-context';
 import type { RetrievedCandidate } from './candidate-retrieval';
 
 const MILLISECONDS_PER_MONTH = 30.44 * 24 * 60 * 60 * 1000;
@@ -31,21 +31,11 @@ export function describeReleaseAge(months: number): string {
     return months === 1 ? '1 month ago' : `${months} months ago`;
 }
 
-function findManagedVersion(candidate: RetrievedCandidate, projectContext: MavenProjectContext): string | undefined {
-    const managedDependencies = (projectContext.effectiveProject ?? projectContext.originalProject).managedDependencies;
-
-    const managed = managedDependencies.find((dependency) =>
-        dependency.groupId === candidate.groupId
-        && dependency.artifactId === candidate.artifactId
-        && (dependency.type ?? 'jar') === 'jar'
-        && (dependency.classifier ?? '') === ''
-    );
-
-    // A version that still contains a property reference was not resolved, so it cannot be used.
-    return managed?.version === undefined || managed.version.includes('${') ? undefined : managed.version;
+function findManagedVersion(candidate: RetrievedCandidate, projectContext: ProjectContext): string | undefined {
+    return projectContext.managedVersions.get(`${candidate.groupId}:${candidate.artifactId}`);
 }
 
-export function buildCandidateFacts(candidates: readonly RetrievedCandidate[], projectContext: MavenProjectContext, now: number): CandidateFacts[] {
+export function buildCandidateFacts(candidates: readonly RetrievedCandidate[], projectContext: ProjectContext, now: number): CandidateFacts[] {
     return candidates.map((candidate, index): CandidateFacts => {
         const presence = findArtifactInProjectContext(candidate, projectContext);
         const managedVersion = findManagedVersion(candidate, projectContext);

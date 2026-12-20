@@ -5,13 +5,15 @@ import type { MavenDependencyTreeNode, MavenResolvedArtifact } from '../models/m
 import type { MavenJavaCompatibilityAnalysis, MavenProjectContext } from '../models/maven-project-context';
 import { parseMavenPom } from './parser';
 import { findManagedDependency } from './dependency-management';
+import { createProjectContextFromMaven } from './maven-project-adapter';
+import type { ProjectContext } from '../models/project-context';
 import { createMavenProjectContext, getMavenJavaBytecodeTargetVersion } from './maven-project-context';
 import { findMavenEnvironment } from './maven-environment';
 import { MavenExecutionError, runMavenVersion } from './maven-runner';
 import { generateEffectivePom } from './effective-pom';
 import { generateMavenDependencyTree } from './dependency-tree';
 import { generateMavenDependencyClasspath } from './dependency-classpath';
-import { MavenProjectContextStore } from './maven-project-context-store';
+import { ProjectContextStore } from '../project/project-context-store';
 import { inspectMavenDependencyJars } from './maven-dependency-jar-inspector';
 import { JarIndexCache } from './jar-index-cache';
 
@@ -161,8 +163,8 @@ function logJavaCompatibilityAnalysis(outputChannel: vscode.OutputChannel, analy
     }
 }
 
-export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: MavenProjectContextStore, options: MavenProjectInspectionOptions = {}): Promise<boolean> {
-    const inspectedProjectContexts = new Map<string, MavenProjectContext>();
+export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore, options: MavenProjectInspectionOptions = {}): Promise<boolean> {
+    const inspectedProjectContexts = new Map<string, ProjectContext>();
 
     projectContextStore.replace(inspectedProjectContexts);
 
@@ -641,7 +643,7 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
             }
 
             projectContext ??= createMavenProjectContext(mavenProject, effectiveMavenProject, dependencyTree);
-            inspectedProjectContexts.set(pomFile.fsPath, projectContext);
+            inspectedProjectContexts.set(pomFile.fsPath, createProjectContextFromMaven(projectContext));
 
             outputChannel.appendLine('');
             outputChannel.appendLine(`Project artifactId: ${mavenProject.artifactId}`);

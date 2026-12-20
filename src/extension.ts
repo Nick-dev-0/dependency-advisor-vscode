@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { registerMavenCentralSearchCommand } from './commands/maven-central-search-command';
 import { inspectMavenWorkspace } from './maven/maven-project-inspector';
-import { MavenProjectContextStore } from './maven/maven-project-context-store';
+import { ProjectContextStore } from './project/project-context-store';
 import { clearJarIndexCache } from './maven/jar-index-cache';
 import { registerAiSetupCommands } from './ai/vscode-ai-setup';
 import { registerRecommendDependenciesCommand } from './commands/recommend-dependencies-command';
@@ -20,7 +20,7 @@ function isPomEditor(editor: vscode.TextEditor | undefined): boolean {
 export function activate(context: vscode.ExtensionContext): void {
     console.log('Dependency Advisor is now active.');
 
-    const projectContextStore = new MavenProjectContextStore();
+    const projectContextStore = new ProjectContextStore();
     const jarIndexCacheDirectory = path.join(context.globalStorageUri.fsPath, 'jar-index-cache');
     const outputChannel = vscode.window.createOutputChannel('Dependency Advisor');
 

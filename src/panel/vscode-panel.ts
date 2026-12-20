@@ -6,7 +6,7 @@ import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
 import { chooseProject, conversationKey, createJavaFitChecker, createPackageHealthChecker, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
 import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
-import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
+import type { ProjectContextStore } from '../project/project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
 import { OsvClient, OsvError } from '../security/osv-client';
 import type { OsvCoordinate } from '../security/osv-client';
@@ -27,7 +27,7 @@ import { createAiStatusView } from './panel-view';
 export const PANEL_VIEW_ID = 'dependencyAdvisor.panel';
 
 export interface PanelOptions {
-    projectContextStore: MavenProjectContextStore;
+    projectContextStore: ProjectContextStore;
     ensureProjectContext: () => Promise<boolean>;
     ai: AiSetupDependencies;
     outputChannel: vscode.OutputChannel;
@@ -146,7 +146,7 @@ function createActions(options: PanelOptions): PanelActions {
                 }
 
                 coordinates = project.dependencies;
-                title = projectContext.originalProject.artifactId;
+                title = projectContext.project.name;
             }
 
             if (signal.aborted) {

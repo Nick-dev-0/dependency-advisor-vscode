@@ -1,6 +1,4 @@
-import type { MavenDependencyTreeNode } from '../models/maven';
-import type { MavenProjectContext } from '../models/maven-project-context';
-import { getMavenJavaBytecodeTargetVersion } from '../maven/maven-project-context';
+import type { ProjectContext, ProjectDependencyNode } from '../models/project-context';
 
 export const DEFAULT_MAX_SUMMARY_DEPENDENCIES = 80;
 export const DEFAULT_MAX_SUMMARY_FIELD_LENGTH = 200;
@@ -41,8 +39,8 @@ function createTextCleaner(maxLength: number): CleanText {
     };
 }
 
-function countTransitiveDependencies(dependencyTree: MavenDependencyTreeNode): number {
-    const countEntries = (node: MavenDependencyTreeNode): number =>
+function countTransitiveDependencies(dependencyTree: ProjectDependencyNode): number {
+    const countEntries = (node: ProjectDependencyNode): number =>
         (node.children ?? []).reduce((total, child) => total + 1 + countEntries(child), 0);
 
     return countEntries(dependencyTree) - (dependencyTree.children?.length ?? 0);
@@ -52,38 +50,28 @@ function formatCoordinate(parts: ReadonlyArray<string | undefined>, clean: Clean
     return parts.filter((part): part is string => part !== undefined).map(clean).join(':');
 }
 
-export function createProjectSummary(projectContext: MavenProjectContext, options: ProjectSummaryOptions = {}): ProjectSummary {
+export function createProjectSummary(projectContext: ProjectContext, options: ProjectSummaryOptions = {}): ProjectSummary {
     const maxDependencies = Math.max(0, options.maxDependencies ?? DEFAULT_MAX_SUMMARY_DEPENDENCIES);
     const clean = createTextCleaner(options.maxFieldLength ?? DEFAULT_MAX_SUMMARY_FIELD_LENGTH);
-    const originalProject = projectContext.originalProject;
-    const parent = originalProject.parent;
+    const parent = projectContext.parent;
 
-    const allDependencies: ProjectSummaryDependency[] = projectContext.analyzedDependencies.map((analysis) => {
-        const version = analysis.resolvedDependency?.version ?? analysis.versionSelection.version;
-        const scope = analysis.resolvedDependency?.scope ?? analysis.declaredDependency.scope ?? 'compile';
+    const allDependencies: ProjectSummaryDependency[] = projectContext.declaredDependencies.map((dependency) => ({
+        coordinate: formatCoordinate([dependency.groupId, dependency.artifactId], clean),
+        ...(dependency.version === undefined ? {} : { version: clean(dependency.version) }),
+        scope: clean(dependency.scope ?? 'compile'),
+        versionManaged: dependency.versionManaged
+    }));
 
-        return {
-            coordinate: formatCoordinate([analysis.declaredDependency.groupId, analysis.declaredDependency.artifactId], clean),
-            ...(version === undefined ? {} : { version: clean(version) }),
-            scope: clean(scope),
-            versionManaged: analysis.versionSelection.source === 'managed'
-        };
-    });
-
-    const importedBoms = originalProject.managedDependencies
-        .filter((managedDependency) => managedDependency.type === 'pom' && managedDependency.scope === 'import')
-        .map((bom) => formatCoordinate([bom.groupId, bom.artifactId, bom.version], clean));
-
-    const javaTargetVersion = getMavenJavaBytecodeTargetVersion(projectContext.javaCompatibilityAnalysis);
-    const managedDependencies = (projectContext.effectiveProject ?? originalProject).managedDependencies;
+    const importedBoms = projectContext.importedPlatforms
+        .map((platform) => formatCoordinate([platform.groupId, platform.artifactId, platform.version], clean));
 
     return {
-        project: formatCoordinate([originalProject.groupId ?? parent?.groupId, originalProject.artifactId], clean),
+        project: formatCoordinate([projectContext.project.groupId ?? parent?.groupId, projectContext.project.name], clean),
         ...(parent === undefined ? {} : { parent: formatCoordinate([parent.groupId, parent.artifactId, parent.version], clean) }),
         importedBoms,
-        ...(javaTargetVersion === undefined ? {} : { javaTargetVersion }),
-        javaConfiguration: projectContext.javaCompatibilityAnalysis.status,
-        managedDependencyCount: managedDependencies.length,
+        ...(projectContext.javaTargetVersion === undefined ? {} : { javaTargetVersion: projectContext.javaTargetVersion }),
+        javaConfiguration: projectContext.javaConfiguration,
+        managedDependencyCount: projectContext.managedDependencyCount,
         ...(projectContext.dependencyTree === undefined ? {} : { transitiveDependencyCount: countTransitiveDependencies(projectContext.dependencyTree) }),
         dependencies: allDependencies.slice(0, maxDependencies),
         omittedDependencyCount: Math.max(0, allDependencies.length - maxDependencies)

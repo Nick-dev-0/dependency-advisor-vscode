@@ -1,0 +1,60 @@
+export type BuildTool = 'maven' | 'gradle';
+
+// A dependency tree entry. The Maven tree node type fits this shape, so Maven trees can be used as they are.
+export interface ProjectDependencyNode {
+    groupId: string;
+    artifactId: string;
+    version?: string;
+    scope?: string;
+    children?: ProjectDependencyNode[];
+}
+
+export interface ProjectCoordinate {
+    groupId?: string;
+    artifactId: string;
+    version?: string;
+}
+
+// A dependency the project declares itself.
+export interface DeclaredProjectDependency {
+    groupId: string;
+    artifactId: string;
+    version?: string;
+    scope?: string;
+    // True when the version comes from a BOM, a platform or a dependency management section and is not written next to the dependency.
+    versionManaged: boolean;
+}
+
+// A direct dependency as it can be found in the project, with the version and where that version came from.
+export interface KnownDirectDependency {
+    groupId: string;
+    artifactId: string;
+    version?: string;
+    versionSource?: string;
+}
+
+// How a recommended dependency is written for this project.
+export type SnippetStyle =
+    | { buildTool: 'maven' }
+    | { buildTool: 'gradle'; dsl: 'kotlin' | 'groovy'; versionCatalog: boolean };
+
+// What the recommendation pipeline needs to know about a project, whatever build tool it uses.
+export interface ProjectContext {
+    buildTool: BuildTool;
+    project: { groupId?: string; name: string };
+    parent?: ProjectCoordinate;
+    // BOMs for Maven, platforms for Gradle.
+    importedPlatforms: ProjectCoordinate[];
+    declaredDependencies: DeclaredProjectDependency[];
+    knownDirectDependencies: KnownDirectDependency[];
+    // The root has the direct dependencies as its children. Missing when the tree could not be read.
+    dependencyTree?: ProjectDependencyNode;
+    // Versions the build tool manages, keyed by groupId:artifactId. Only versions that are fully resolved are listed.
+    managedVersions: ReadonlyMap<string, string>;
+    managedDependencyCount: number;
+    javaTargetVersion?: number;
+    javaConfiguration: string;
+    // Facts that were not available, written as sentences for the person.
+    warnings: string[];
+    snippetStyle: SnippetStyle;
+}

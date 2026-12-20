@@ -14,8 +14,8 @@ import { MavenCentralJarSource } from '../compatibility/jar-download';
 import type { StateStore } from '../ai/ai-consent';
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
 import { MavenMetadataClient } from '../maven/maven-metadata-client';
-import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
-import type { MavenProjectContext } from '../models/maven-project-context';
+import type { ProjectContextStore } from '../project/project-context-store';
+import type { ProjectContext } from '../models/project-context';
 import type { ArtifactSearch } from '../recommend/candidate-retrieval';
 import { raceWithAbort } from '../recommend/concurrency';
 import { Conversation } from '../recommend/conversation';
@@ -64,7 +64,7 @@ export function readSummaryLimit(): number {
 }
 
 export interface RecommendDependenciesOptions {
-    projectContextStore: MavenProjectContextStore;
+    projectContextStore: ProjectContextStore;
     ensureProjectContext: () => Promise<boolean>;
     ai: AiSetupDependencies;
     outputChannel: vscode.OutputChannel;
@@ -72,7 +72,7 @@ export interface RecommendDependenciesOptions {
 }
 
 interface ProjectQuickPickItem extends vscode.QuickPickItem {
-    projectContext: MavenProjectContext;
+    projectContext: ProjectContext;
 }
 
 interface RecommendationQuickPickItem extends vscode.QuickPickItem {
@@ -91,7 +91,7 @@ export function createSearch(): ArtifactSearch {
     };
 }
 
-export async function chooseProject(projectContextStore: MavenProjectContextStore): Promise<MavenProjectContext | undefined> {
+export async function chooseProject(projectContextStore: ProjectContextStore): Promise<ProjectContext | undefined> {
     const projectContexts = [...projectContextStore.getAll().entries()];
 
     if (projectContexts.length === 0) {
@@ -104,7 +104,7 @@ export async function chooseProject(projectContextStore: MavenProjectContextStor
     }
 
     const items: ProjectQuickPickItem[] = projectContexts.map(([pomPath, projectContext]) => ({
-        label: projectContext.originalProject.artifactId,
+        label: projectContext.project.name,
         description: vscode.workspace.asRelativePath(path.dirname(pomPath)),
         projectContext
     }));
@@ -126,8 +126,8 @@ export async function ensureConsent(ai: AiSetupDependencies, host: string, isLoc
     return accepted;
 }
 
-export function conversationKey(projectContext: MavenProjectContext): string {
-    return `${projectContext.originalProject.groupId ?? ''}:${projectContext.originalProject.artifactId}`;
+export function conversationKey(projectContext: ProjectContext): string {
+    return `${projectContext.project.groupId ?? ''}:${projectContext.project.name}`;
 }
 
 async function askQuestion(prompt: string): Promise<string | undefined> {

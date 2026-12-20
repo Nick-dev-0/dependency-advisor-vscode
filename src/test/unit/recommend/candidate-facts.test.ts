@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
-import { createMavenProjectContext } from '../../../maven/maven-project-context';
+import { createMavenProjectContext } from '../maven-project-context-fixture';
 import type { MavenDependency, MavenDependencyTreeNode, MavenManagedDependency, MavenProject } from '../../../models/maven';
 import { buildCandidateFacts } from '../../../recommend/candidate-facts';
 import type { RetrievedCandidate } from '../../../recommend/candidate-retrieval';

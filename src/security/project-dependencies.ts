@@ -1,5 +1,4 @@
-import type { MavenDependencyTreeNode } from '../models/maven';
-import type { MavenProjectContext } from '../models/maven-project-context';
+import type { ProjectContext, ProjectDependencyNode } from '../models/project-context';
 import { isCheckableCoordinate } from './osv-client';
 import type { OsvCoordinate } from './osv-client';
 
@@ -22,12 +21,12 @@ function refKey(ref: OsvCoordinate): string {
     return `${ref.groupId}:${ref.artifactId}@${ref.version}`;
 }
 
-// Uses the versions Maven resolved, so what is checked is what the project really ships.
-export function collectProjectDependencies(projectContext: MavenProjectContext): ProjectDependencies {
+// Uses the versions the build tool resolved, so what is checked is what the project really ships.
+export function collectProjectDependencies(projectContext: ProjectContext): ProjectDependencies {
     const found = new Map<string, ProjectDependencyRef>();
     let skipped = 0;
 
-    const add = (node: MavenDependencyTreeNode, direct: boolean, via: string | undefined): void => {
+    const add = (node: ProjectDependencyNode, direct: boolean, via: string | undefined): void => {
         const coordinate = { groupId: node.groupId, artifactId: node.artifactId, version: node.version ?? '' };
 
         if (!isCheckableCoordinate(coordinate)) {
@@ -57,7 +56,7 @@ export function collectProjectDependencies(projectContext: MavenProjectContext):
 
         direct.forEach((node) => add(node, true, undefined));
 
-        const walk = (node: MavenDependencyTreeNode, via: string): void => {
+        const walk = (node: ProjectDependencyNode, via: string): void => {
             for (const child of node.children ?? []) {
                 add(child, false, via);
                 walk(child, via);
@@ -69,11 +68,8 @@ export function collectProjectDependencies(projectContext: MavenProjectContext):
         return { dependencies: [...found.values()], includesTransitive: true, skipped };
     }
 
-    for (const analysis of projectContext.analyzedDependencies) {
-        const version = analysis.resolvedDependency?.version ?? analysis.versionSelection.version;
-        const scope = analysis.resolvedDependency?.scope ?? analysis.declaredDependency.scope;
-
-        add({ ...analysis.declaredDependency, ...(version === undefined ? {} : { version }), ...(scope === undefined ? {} : { scope }) }, true, undefined);
+    for (const dependency of projectContext.declaredDependencies) {
+        add(dependency, true, undefined);
     }
 
     return { dependencies: [...found.values()], includesTransitive: false, skipped };
