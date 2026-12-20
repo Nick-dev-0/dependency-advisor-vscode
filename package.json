@@ -12,6 +12,8 @@
     ],
     "activationEvents": [
         "workspaceContains:**/pom.xml",
+        "workspaceContains:**/settings.gradle",
+        "workspaceContains:**/settings.gradle.kts",
         "onLanguage:xml"
     ],
     "main": "./out/extension.js",
@@ -78,7 +80,7 @@
                 "dependencyAdvisor.showInspectionOutput": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven projects."
+                    "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven and Gradle projects."
                 },
                 "dependencyAdvisor.ai.provider": {
                     "type": "string",

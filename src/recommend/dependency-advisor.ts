@@ -1,14 +1,13 @@
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
 import type { ChatProvider, ChatUsage } from '../ai/chat-provider';
 import { requestStructured } from '../ai/structured-output';
-import type { MavenProjectContext } from '../models/maven-project-context';
+import type { ProjectContext } from '../models/project-context';
 import { checkPackageHealth } from '../health/package-health';
 import type { HealthResult, PackageHealthChecker } from '../health/package-health';
 import { checkJavaFit } from '../compatibility/java-fit-checker';
 import type { JavaFitChecker } from '../compatibility/java-fit-checker';
 import type { FittingVersion, JavaFit } from '../compatibility/java-fit';
-import { getMavenJavaBytecodeTargetVersion } from '../maven/maven-project-context';
-import { findArtifactInProjectContext } from '../maven/maven-project-context-lookup';
+import { findArtifactInProjectContext } from '../project/project-context-lookup';
 import { buildCandidateFacts } from './candidate-facts';
 import type { CandidateFacts } from './candidate-facts';
 import { retrieveCandidates } from './candidate-retrieval';
@@ -17,6 +16,7 @@ import type { Exchange } from './conversation';
 import { createCandidateNames, replaceCandidateIds } from './model-text';
 import { createPlanMessages, createRankingMessages, normalizeQuestion } from './recommendation-prompts';
 import { createRankingValidator, RANKING_SCHEMA, SEARCH_PLAN_SCHEMA, validateSearchPlan } from './recommendation-schemas';
+import { createDependencySnippet } from './dependency-snippet';
 import type { Confidence, DependencyScope } from './recommendation-schemas';
 
 export const DEFAULT_ADVISOR_MAX_OUTPUT_TOKENS = 4000;
@@ -123,7 +123,7 @@ export interface AdvisorDependencies {
 }
 
 // Only artifacts that can be found in the project are kept, so the model cannot claim coverage that does not exist.
-function findCoveringArtifacts(claimed: readonly { groupId: string; artifactId: string }[], projectContext: MavenProjectContext): CoveringArtifact[] {
+function findCoveringArtifacts(claimed: readonly { groupId: string; artifactId: string }[], projectContext: ProjectContext): CoveringArtifact[] {
     return claimed.flatMap(({ groupId, artifactId }): CoveringArtifact[] => {
         const presence = findArtifactInProjectContext({ groupId, artifactId }, projectContext);
 
@@ -139,21 +139,6 @@ function findCoveringArtifacts(claimed: readonly { groupId: string; artifactId: 
 
         return [];
     });
-}
-
-function escapeXml(value: string): string {
-    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-export function createDependencySnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope): string {
-    return [
-        '<dependency>',
-        `    <groupId>${escapeXml(groupId)}</groupId>`,
-        `    <artifactId>${escapeXml(artifactId)}</artifactId>`,
-        ...(version === undefined ? [] : [`    <version>${escapeXml(version)}</version>`]),
-        ...(scope === 'compile' ? [] : [`    <scope>${scope}</scope>`]),
-        '</dependency>'
-    ].join('\n');
 }
 
 function addUsage(total: ChatUsage | undefined, usage: ChatUsage | undefined): ChatUsage | undefined {
@@ -185,7 +170,7 @@ function withUsage<T extends object>(result: T, usage: ChatUsage | undefined): T
 
 export async function recommendDependencies(
     dependencies: AdvisorDependencies,
-    projectContext: MavenProjectContext,
+    projectContext: ProjectContext,
     question: string,
     signal?: AbortSignal
 ): Promise<AdvisorResult> {
@@ -289,13 +274,7 @@ export async function recommendDependencies(
 
     const warnings = [...retrieval.warnings];
 
-    if (projectContext.effectiveProject === undefined) {
-        warnings.push('The effective POM was not available, so versions managed by a parent POM or BOM may not have been detected.');
-    }
-
-    if (projectContext.dependencyTree === undefined) {
-        warnings.push('The dependency tree was not available, so dependencies that arrive transitively may not have been detected.');
-    }
+    warnings.push(...projectContext.warnings);
 
     const pickedIds = new Set(rankingResult.value.picks.map((pick) => pick.id));
     const recommendations = rankingResult.value.picks.map((pick): Recommendation => {
@@ -317,14 +296,14 @@ export async function recommendDependencies(
             reason: withNames(pick.reason),
             ...(pick.tradeoffs === undefined ? {} : { tradeoffs: withNames(pick.tradeoffs) }),
             confidence: pick.confidence,
-            snippet: createDependencySnippet(entry.groupId, entry.artifactId, entry.versionManaged ? undefined : entry.version, pick.scope)
+            snippet: createDependencySnippet(entry.groupId, entry.artifactId, entry.versionManaged ? undefined : entry.version, pick.scope, projectContext.snippetStyle)
         };
     });
 
     const [withJavaFit, healthResults] = await Promise.all([
         dependencies.javaFit === undefined
             ? recommendations
-            : addJavaFit(dependencies.javaFit, recommendations, getMavenJavaBytecodeTargetVersion(projectContext.javaCompatibilityAnalysis), signal),
+            : addJavaFit(dependencies.javaFit, recommendations, projectContext.javaTargetVersion, signal),
         dependencies.health === undefined ? undefined : checkPackageHealth(dependencies.health, recommendations, signal === undefined ? {} : { signal })
     ]);
     const checkedRecommendations = withJavaFit.map((recommendation, index) => {

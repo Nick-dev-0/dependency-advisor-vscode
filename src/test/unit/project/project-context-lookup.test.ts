@@ -1,8 +1,9 @@
 import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import type { MavenDependency, MavenDependencyTreeNode, MavenProject } from '../../../models/maven';
-import type { MavenProjectContext } from '../../../models/maven-project-context';
-import { findArtifactInProjectContext } from '../../../maven/maven-project-context-lookup';
+import type { ProjectContext } from '../../../models/project-context';
+import { createMavenProjectContext } from '../maven-project-context-fixture';
+import { findArtifactInProjectContext } from '../../../project/project-context-lookup';
 
 function createProject(dependencies: MavenDependency[] = []): MavenProject {
     return {
@@ -15,21 +16,14 @@ function createProject(dependencies: MavenDependency[] = []): MavenProject {
     };
 }
 
-function createContext(options: { originalDependencies?: MavenDependency[]; effectiveDependencies?: MavenDependency[]; dependencyTree?: MavenDependencyTreeNode } = {}): MavenProjectContext {
+function createContext(options: { originalDependencies?: MavenDependency[]; effectiveDependencies?: MavenDependency[]; dependencyTree?: MavenDependencyTreeNode } = {}): ProjectContext {
     const effectiveProject = options.effectiveDependencies === undefined ? undefined : createProject(options.effectiveDependencies);
 
-    return {
-        originalProject: createProject(options.originalDependencies ?? []),
-        ...(effectiveProject === undefined ? {} : { effectiveProject }),
-        ...(options.dependencyTree === undefined ? {} : { dependencyTree: options.dependencyTree }),
-        analyzedDependencies: [],
-        dependencyAnalysisSource: effectiveProject ? 'effective-pom' : 'original-pom',
-        javaCompatibilityAnalysis: { source: 'unavailable', status: 'unavailable' }
-    };
+    return createMavenProjectContext(createProject(options.originalDependencies ?? []), effectiveProject, options.dependencyTree);
 }
 
-suite('Maven project context artifact lookup', () => {
-    test('identifies a dependency declared in the original POM as direct', () => {
+suite('Project context artifact lookup', () => {
+    test('identifies a dependency declared in the POM as direct', () => {
         const projectContext = createContext({
             originalDependencies: [{ groupId: 'com.example', artifactId: 'library', version: '1.0.0' }]
         });
@@ -40,7 +34,7 @@ suite('Maven project context artifact lookup', () => {
 
         if (result.status === 'direct') {
             assert.strictEqual(result.version, '1.0.0');
-            assert.strictEqual(result.versionSource, 'original POM');
+            assert.strictEqual(result.versionSource, 'declared');
         }
     });
 

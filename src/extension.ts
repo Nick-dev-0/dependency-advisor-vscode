@@ -1,26 +1,29 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { registerMavenCentralSearchCommand } from './commands/maven-central-search-command';
-import { inspectMavenWorkspace } from './maven/maven-project-inspector';
-import { MavenProjectContextStore } from './maven/maven-project-context-store';
+import { inspectWorkspace } from './project/workspace-inspector';
+import { ProjectContextStore } from './project/project-context-store';
 import { clearJarIndexCache } from './maven/jar-index-cache';
 import { registerAiSetupCommands } from './ai/vscode-ai-setup';
 import { registerRecommendDependenciesCommand } from './commands/recommend-dependencies-command';
 import { registerDependencyAdvisorPanel } from './panel/vscode-panel';
 
-function isPomUri(uri: vscode.Uri): boolean {
+const BUILD_FILE_NAMES = new Set(['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'libs.versions.toml']);
+const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml}';
+
+function isBuildFileUri(uri: vscode.Uri): boolean {
     return uri.scheme === 'file'
-        && path.basename(uri.fsPath).toLowerCase() === 'pom.xml';
+        && BUILD_FILE_NAMES.has(path.basename(uri.fsPath).toLowerCase());
 }
 
-function isPomEditor(editor: vscode.TextEditor | undefined): boolean {
-    return editor !== undefined && isPomUri(editor.document.uri);
+function isBuildFileEditor(editor: vscode.TextEditor | undefined): boolean {
+    return editor !== undefined && isBuildFileUri(editor.document.uri);
 }
 
 export function activate(context: vscode.ExtensionContext): void {
     console.log('Dependency Advisor is now active.');
 
-    const projectContextStore = new MavenProjectContextStore();
+    const projectContextStore = new ProjectContextStore();
     const jarIndexCacheDirectory = path.join(context.globalStorageUri.fsPath, 'jar-index-cache');
     const outputChannel = vscode.window.createOutputChannel('Dependency Advisor');
 
@@ -37,15 +40,15 @@ export function activate(context: vscode.ExtensionContext): void {
         projectContextStore.clear();
     };
 
-    const pomWatcher = vscode.workspace.createFileSystemWatcher('**/pom.xml');
+    const buildFileWatcher = vscode.workspace.createFileSystemWatcher(BUILD_FILE_GLOB);
 
     context.subscriptions.push(
-        pomWatcher,
-        pomWatcher.onDidChange(() => invalidateProjectContext()),
-        pomWatcher.onDidCreate(() => invalidateProjectContext()),
-        pomWatcher.onDidDelete(() => invalidateProjectContext()),
+        buildFileWatcher,
+        buildFileWatcher.onDidChange(() => invalidateProjectContext()),
+        buildFileWatcher.onDidCreate(() => invalidateProjectContext()),
+        buildFileWatcher.onDidDelete(() => invalidateProjectContext()),
         vscode.workspace.onDidSaveTextDocument((document) => {
-            if (isPomUri(document.uri) && vscode.workspace.getWorkspaceFolder(document.uri)) {
+            if (isBuildFileUri(document.uri) && vscode.workspace.getWorkspaceFolder(document.uri)) {
                 invalidateProjectContext();
             }
         }),
@@ -67,7 +70,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
         const currentInspection = (async (): Promise<boolean> => {
             try {
-                const inspectionCompleted = await inspectMavenWorkspace(
+                const inspectionCompleted = await inspectWorkspace(
                     outputChannel,
                     projectContextStore,
                     { showCompletionMessage, cacheDirectory: jarIndexCacheDirectory }
@@ -81,7 +84,7 @@ export function activate(context: vscode.ExtensionContext): void {
                     projectContextStore.clear();
                     hasCompletedInspection = false;
 
-                    vscode.window.showWarningMessage('A POM file or workspace change occurred during Maven inspection. The inspection results were discarded. Run the command again to refresh project context.');
+                    vscode.window.showWarningMessage('A build file or workspace change occurred during the inspection. The inspection results were discarded. Run the command again to refresh project context.');
 
                     return false;
                 }
@@ -146,7 +149,7 @@ export function activate(context: vscode.ExtensionContext): void {
     });
 
     const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {
-        if (hasTriggeredAutomaticInspection || !isPomEditor(editor)) {
+        if (hasTriggeredAutomaticInspection || !isBuildFileEditor(editor)) {
             return;
         }
 

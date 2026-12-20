@@ -1,5 +1,5 @@
 
-import { execFile } from 'node:child_process';
+import { CommandExecutionError, runCommand } from '../process/command-runner';
 import type { MavenEnvironment } from './maven-environment';
 
 export interface MavenExecutionResult {
@@ -31,52 +31,21 @@ export class MavenExecutionError extends Error {
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_BUFFER_BYTES = 1024 * 1024;
 
-export function runMavenCommand(environment: MavenEnvironment, mavenArguments: readonly string[], options: MavenExecutionOptions = {}): Promise<MavenExecutionResult> {
-    return new Promise((resolve, reject) => {
-        const isWindows = process.platform === 'win32';
-
-        if (isWindows && [environment.executable, ...mavenArguments].some((value) => /[%"\r\n]/.test(value))) {
-            reject(new MavenExecutionError(
-                'Maven executable paths and arguments cannot contain "%", quotation marks, or newline characters on Windows.',
-                '',
-                '',
-                null,
-                false
-            ));
-            return;
+export async function runMavenCommand(environment: MavenEnvironment, mavenArguments: readonly string[], options: MavenExecutionOptions = {}): Promise<MavenExecutionResult> {
+    try {
+        return await runCommand(environment.executable, mavenArguments, {
+            toolName: 'Maven',
+            maxBufferBytes: MAX_BUFFER_BYTES,
+            timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+            ...(options.cwd === undefined ? {} : { cwd: options.cwd })
+        });
+    } catch (error) {
+        if (error instanceof CommandExecutionError) {
+            throw new MavenExecutionError(error.message, error.stdout, error.stderr, error.exitCode, error.timedOut);
         }
 
-        const command = isWindows ? process.env.ComSpec || 'cmd.exe' : environment.executable;
-
-        const windowsCommand = [
-            `"${environment.executable}"`,
-            ...mavenArguments.map((argument) => `"${argument}"`)
-        ].join(' ');
-
-        const args = isWindows ? ['/d', '/v:off', '/s', '/c', `"${windowsCommand}"`] : [...mavenArguments];
-
-        execFile(command, args, {
-            cwd: options.cwd,
-            encoding: 'utf8',
-            timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-            maxBuffer: MAX_BUFFER_BYTES,
-            windowsHide: true,
-            windowsVerbatimArguments: isWindows
-        }, (error, stdout, stderr) => {
-            if (error) {
-                reject(new MavenExecutionError(
-                    error.message,
-                    stdout,
-                    stderr,
-                    typeof error.code === 'number' ? error.code : null,
-                    error.killed === true
-                ));
-                return;
-            }
-
-            resolve({ stdout, stderr });
-        });
-    });
+        throw error;
+    }
 }
 
 export function runMavenVersion(environment: MavenEnvironment, options: MavenExecutionOptions = {}): Promise<MavenExecutionResult> {

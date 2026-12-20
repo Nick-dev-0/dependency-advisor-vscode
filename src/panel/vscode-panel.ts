@@ -4,9 +4,10 @@ import { prepareChatProvider } from '../ai/chat-provider-factory';
 import { findAiProvider } from '../ai/ai-providers';
 import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
+import { detectWorkspaceBuildTools } from '../project/workspace-build-tools';
 import { chooseProject, conversationKey, createJavaFitChecker, createPackageHealthChecker, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
 import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
-import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
+import type { ProjectContextStore } from '../project/project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
 import { OsvClient, OsvError } from '../security/osv-client';
 import type { OsvCoordinate } from '../security/osv-client';
@@ -27,7 +28,7 @@ import { createAiStatusView } from './panel-view';
 export const PANEL_VIEW_ID = 'dependencyAdvisor.panel';
 
 export interface PanelOptions {
-    projectContextStore: MavenProjectContextStore;
+    projectContextStore: ProjectContextStore;
     ensureProjectContext: () => Promise<boolean>;
     ai: AiSetupDependencies;
     outputChannel: vscode.OutputChannel;
@@ -55,10 +56,11 @@ function createActions(options: PanelOptions): PanelActions {
 
             return createAiStatusView({ settings, hasStoredKey });
         },
+        readBuildTools: detectWorkspaceBuildTools,
         async runCommand(command) {
             await vscode.commands.executeCommand(COMMANDS[command]);
         },
-        async recommend(question, signal, conversation): Promise<RecommendOutcome> {
+        async recommend(question, signal, conversation, buildTool): Promise<RecommendOutcome> {
             const prepared = await prepareChatProvider(ai.configuration.read(), ai.keys);
 
             if (!prepared.ok) {
@@ -72,10 +74,10 @@ function createActions(options: PanelOptions): PanelActions {
             }
 
             if (!await options.ensureProjectContext()) {
-                return { kind: 'failed', message: 'The Maven project could not be inspected. See the Dependency Advisor Output channel for details.' };
+                return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
             }
 
-            const projectContext = await chooseProject(options.projectContextStore);
+            const projectContext = await chooseProject(options.projectContextStore, buildTool);
 
             if (projectContext === undefined) {
                 return { kind: 'declined' };
@@ -116,7 +118,7 @@ function createActions(options: PanelOptions): PanelActions {
                 return { kind: 'failed', message };
             }
         },
-        async checkVulnerabilities(request, signal): Promise<VulnerabilityOutcome> {
+        async checkVulnerabilities(request, signal, buildTool): Promise<VulnerabilityOutcome> {
             if (!await ensureOsvConsent(ai.consent, (disclosure) => ai.ui.confirmDisclosure(disclosure))) {
                 return { kind: 'declined' };
             }
@@ -130,10 +132,10 @@ function createActions(options: PanelOptions): PanelActions {
                 title = `${request.groupId}:${request.artifactId} ${request.version}`;
             } else {
                 if (!await options.ensureProjectContext()) {
-                    return { kind: 'failed', message: 'The Maven project could not be inspected. See the Dependency Advisor Output channel for details.' };
+                    return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
                 }
 
-                const projectContext = await chooseProject(options.projectContextStore);
+                const projectContext = await chooseProject(options.projectContextStore, buildTool);
 
                 if (projectContext === undefined) {
                     return { kind: 'declined' };
@@ -146,7 +148,7 @@ function createActions(options: PanelOptions): PanelActions {
                 }
 
                 coordinates = project.dependencies;
-                title = projectContext.originalProject.artifactId;
+                title = projectContext.project.name;
             }
 
             if (signal.aborted) {
@@ -178,7 +180,7 @@ function createActions(options: PanelOptions): PanelActions {
         },
         async copy(snippet, artifactId) {
             await vscode.env.clipboard.writeText(snippet);
-            void vscode.window.showInformationMessage(`Dependency Advisor: The Maven dependency for ${artifactId} was copied to the clipboard.`);
+            void vscode.window.showInformationMessage(`Dependency Advisor: The dependency for ${artifactId} was copied to the clipboard.`);
         }
     };
 }

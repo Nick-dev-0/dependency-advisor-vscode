@@ -14,8 +14,9 @@ import { MavenCentralJarSource } from '../compatibility/jar-download';
 import type { StateStore } from '../ai/ai-consent';
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
 import { MavenMetadataClient } from '../maven/maven-metadata-client';
-import type { MavenProjectContextStore } from '../maven/maven-project-context-store';
-import type { MavenProjectContext } from '../models/maven-project-context';
+import type { ProjectContextStore } from '../project/project-context-store';
+import type { BuildTool, ProjectContext } from '../models/project-context';
+import { BUILD_TOOL_LABELS, filterProjectsByBuildTool } from '../project/build-tool-choice';
 import type { ArtifactSearch } from '../recommend/candidate-retrieval';
 import { raceWithAbort } from '../recommend/concurrency';
 import { Conversation } from '../recommend/conversation';
@@ -64,7 +65,7 @@ export function readSummaryLimit(): number {
 }
 
 export interface RecommendDependenciesOptions {
-    projectContextStore: MavenProjectContextStore;
+    projectContextStore: ProjectContextStore;
     ensureProjectContext: () => Promise<boolean>;
     ai: AiSetupDependencies;
     outputChannel: vscode.OutputChannel;
@@ -72,7 +73,7 @@ export interface RecommendDependenciesOptions {
 }
 
 interface ProjectQuickPickItem extends vscode.QuickPickItem {
-    projectContext: MavenProjectContext;
+    projectContext: ProjectContext;
 }
 
 interface RecommendationQuickPickItem extends vscode.QuickPickItem {
@@ -91,11 +92,16 @@ export function createSearch(): ArtifactSearch {
     };
 }
 
-export async function chooseProject(projectContextStore: MavenProjectContextStore): Promise<MavenProjectContext | undefined> {
-    const projectContexts = [...projectContextStore.getAll().entries()];
+export async function chooseProject(projectContextStore: ProjectContextStore, buildTool?: BuildTool): Promise<ProjectContext | undefined> {
+    const allContexts = [...projectContextStore.getAll().entries()];
+    const projectContexts = filterProjectsByBuildTool(allContexts, buildTool);
 
     if (projectContexts.length === 0) {
-        void vscode.window.showInformationMessage('Dependency Advisor: No Maven project was found. Open a folder that contains a pom.xml and try again.');
+        void vscode.window.showInformationMessage(
+            buildTool !== undefined && allContexts.length > 0
+                ? `Dependency Advisor: No ${BUILD_TOOL_LABELS[buildTool]} project could be read. See the Dependency Advisor Output channel for details.`
+                : 'Dependency Advisor: No Maven or Gradle project was found. Open a folder that contains a pom.xml or a Gradle build and try again.'
+        );
         return undefined;
     }
 
@@ -103,13 +109,15 @@ export async function chooseProject(projectContextStore: MavenProjectContextStor
         return projectContexts[0][1];
     }
 
-    const items: ProjectQuickPickItem[] = projectContexts.map(([pomPath, projectContext]) => ({
-        label: projectContext.originalProject.artifactId,
-        description: vscode.workspace.asRelativePath(path.dirname(pomPath)),
+    const mixed = projectContextStore.getBuildTools().length > 1 && buildTool === undefined;
+
+    const items: ProjectQuickPickItem[] = projectContexts.map(([buildFilePath, projectContext]) => ({
+        label: projectContext.project.name,
+        description: `${vscode.workspace.asRelativePath(path.dirname(buildFilePath))}${mixed ? ` (${BUILD_TOOL_LABELS[projectContext.buildTool]})` : ''}`,
         projectContext
     }));
 
-    return (await vscode.window.showQuickPick(items, { title: TITLE, placeHolder: 'Choose the Maven project', ignoreFocusOut: true }))?.projectContext;
+    return (await vscode.window.showQuickPick(items, { title: TITLE, placeHolder: 'Choose the project', ignoreFocusOut: true }))?.projectContext;
 }
 
 export async function ensureConsent(ai: AiSetupDependencies, host: string, isLocal: boolean, apiKeyRequired: boolean): Promise<boolean> {
@@ -126,8 +134,8 @@ export async function ensureConsent(ai: AiSetupDependencies, host: string, isLoc
     return accepted;
 }
 
-export function conversationKey(projectContext: MavenProjectContext): string {
-    return `${projectContext.originalProject.groupId ?? ''}:${projectContext.originalProject.artifactId}`;
+export function conversationKey(projectContext: ProjectContext): string {
+    return `${projectContext.project.groupId ?? ''}:${projectContext.project.name}`;
 }
 
 async function askQuestion(prompt: string): Promise<string | undefined> {
@@ -153,7 +161,7 @@ async function showRecommendations(result: Extract<AdvisorResult, { kind: 'recom
 
     const selected = await vscode.window.showQuickPick(items, {
         title: TITLE,
-        placeHolder: `Select a recommendation to copy its Maven dependency. ${describeConsidered(result.considered)}`,
+        placeHolder: `Select a recommendation to copy its dependency. ${describeConsidered(result.considered)}`,
         matchOnDescription: true,
         matchOnDetail: true,
         ignoreFocusOut: true
@@ -161,7 +169,7 @@ async function showRecommendations(result: Extract<AdvisorResult, { kind: 'recom
 
     if (selected !== undefined) {
         await vscode.env.clipboard.writeText(selected.recommendation.snippet);
-        void vscode.window.showInformationMessage(`Dependency Advisor: The Maven dependency for ${selected.recommendation.artifactId} was copied to the clipboard.`);
+        void vscode.window.showInformationMessage(`Dependency Advisor: The dependency for ${selected.recommendation.artifactId} was copied to the clipboard.`);
     }
 }
 

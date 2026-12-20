@@ -3,8 +3,8 @@ import * as vscode from 'vscode';
 import type { MavenCentralArtifact, MavenCentralArtifactSearchResult } from '../models/maven-central-artifact';
 import type { MavenCentralArtifactVersionRelease } from '../models/maven-central-artifact-version';
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
-import { MavenProjectContextStore } from '../maven/maven-project-context-store';
-import { findArtifactInProjectContext } from '../maven/maven-project-context-lookup';
+import { ProjectContextStore } from '../project/project-context-store';
+import { findArtifactInProjectContext } from '../project/project-context-lookup';
 import { createArtifactDetails, createArtifactQuickPickItem, createArtifactVersionQuickPickItem, createLoadMoreQuickPickItem, createLoadMoreVersionsQuickPickItem, createMavenCoordinates, createVersionCoordinates, createVersionReleaseDetails, getMavenCentralSearchValidationMessage } from './maven-central-search-helpers';
 import type { ArtifactQuickPickItem, ArtifactVersionQuickPickItem, LoadMoreQuickPickItem, LoadMoreVersionsQuickPickItem, MavenCentralSearchValidationMessage } from './maven-central-search-helpers';
 
@@ -49,7 +49,7 @@ async function copyMavenCoordinates(coordinates: string): Promise<void> {
     }
 }
 
-function createArtifactProjectContextDetails(artifact: MavenCentralArtifact, projectContextStore: MavenProjectContextStore): string {
+function createArtifactProjectContextDetails(artifact: MavenCentralArtifact, projectContextStore: ProjectContextStore): string {
     const projectContexts = projectContextStore.getAll();
 
     if (projectContexts.size === 0) {
@@ -276,7 +276,7 @@ function promptForMavenCentralSearch(artifactService: MavenCentralArtifactServic
     });
 }
 
-export function registerMavenCentralSearchCommand(context: vscode.ExtensionContext, projectContextStore: MavenProjectContextStore, ensureProjectContext: () => Promise<boolean>): void {
+export function registerMavenCentralSearchCommand(context: vscode.ExtensionContext, projectContextStore: ProjectContextStore, ensureProjectContext: () => Promise<boolean>): void {
     const artifactService = new MavenCentralArtifactService();
 
     const command = vscode.commands.registerCommand('dependency-advisor.searchMavenCentral', async () => {

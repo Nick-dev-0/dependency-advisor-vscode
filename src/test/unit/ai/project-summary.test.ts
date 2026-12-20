@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { createProjectSummary, DEFAULT_MAX_SUMMARY_DEPENDENCIES, formatProjectSummary } from '../../../ai/project-summary';
 import type { MavenDependency, MavenDependencyTreeNode, MavenManagedDependency, MavenProject } from '../../../models/maven';
-import { createMavenProjectContext } from '../../../maven/maven-project-context';
+import { createMavenProjectContext } from '../maven-project-context-fixture';
 
 function createProject(dependencies: MavenDependency[] = [], managedDependencies: MavenManagedDependency[] = []): MavenProject {
     return {
