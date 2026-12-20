@@ -14,7 +14,7 @@ export interface CommandOptions {
 }
 
 export class CommandExecutionError extends Error {
-    constructor(message: string, readonly stdout: string, readonly stderr: string, readonly exitCode: number | null, readonly timedOut: boolean) {
+    constructor(message: string, readonly stdout: string, readonly stderr: string, readonly exitCode: number | null, readonly timedOut: boolean, readonly outputTooLarge = false) {
         super(message);
         this.name = 'CommandExecutionError';
     }
@@ -58,12 +58,16 @@ export function runCommand(executable: string, commandArguments: readonly string
             windowsVerbatimArguments: isWindows
         }, (error, stdout, stderr) => {
             if (error) {
+                // Node stops the program in both cases, so only the error code tells them apart.
+                const outputTooLarge = (error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+
                 reject(new CommandExecutionError(
-                    error.message,
+                    outputTooLarge ? `${options.toolName} printed more output than expected and was stopped.` : error.message,
                     stdout,
                     stderr,
                     typeof error.code === 'number' ? error.code : null,
-                    error.killed === true
+                    error.killed === true && !outputTooLarge,
+                    outputTooLarge
                 ));
                 return;
             }

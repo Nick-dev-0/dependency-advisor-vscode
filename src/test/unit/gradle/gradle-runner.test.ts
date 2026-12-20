@@ -196,3 +196,14 @@ suite('Gradle runner', () => {
         });
     });
 });
+
+suite('Gradle runner output limit', () => {
+    test('says the output was too large instead of a timeout', async () => {
+        await assert.rejects(
+            readGradleReport('/project/gradlew', '/project', async () => {
+                throw new CommandExecutionError('Gradle printed more output than expected and was stopped.', 'out', 'err', null, false, true);
+            }),
+            (error: unknown) => error instanceof GradleExecutionError && !error.timedOut && error.message === 'Gradle printed more output than expected and was stopped.'
+        );
+    });
+});
