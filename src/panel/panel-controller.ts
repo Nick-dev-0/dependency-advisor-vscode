@@ -1,3 +1,5 @@
+import type { BuildTool } from '../models/project-context';
+import { resolveBuildTool } from '../project/build-tool-choice';
 import type { AdvisorResult } from '../recommend/dependency-advisor';
 import { Conversation } from '../recommend/conversation';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
@@ -25,10 +27,12 @@ export type VulnerabilityOutcome =
 
 export interface PanelActions {
     readStatus(): Promise<AiStatusView>;
+    // The build tools the workspace uses, found from its files without running anything.
+    readBuildTools(): Promise<BuildTool[]>;
     runCommand(command: PanelCommand): Promise<void>;
-    recommend(question: string, signal: AbortSignal, conversation: Conversation): Promise<RecommendOutcome>;
+    recommend(question: string, signal: AbortSignal, conversation: Conversation, buildTool: BuildTool | undefined): Promise<RecommendOutcome>;
     copy(snippet: string, artifactId: string): Promise<void>;
-    checkVulnerabilities(request: VulnerabilityRequest, signal: AbortSignal): Promise<VulnerabilityOutcome>;
+    checkVulnerabilities(request: VulnerabilityRequest, signal: AbortSignal, buildTool: BuildTool | undefined): Promise<VulnerabilityOutcome>;
 }
 
 export interface PanelHost {
@@ -59,6 +63,8 @@ export class PanelController {
     private checking = false;
     private checkAbortController: AbortController | undefined;
     private readonly conversation = new Conversation();
+    private buildTools: BuildTool[] = [];
+    private selectedBuildTool: BuildTool | undefined;
 
     public constructor(private readonly actions: PanelActions, private readonly host: PanelHost) {}
 
@@ -71,7 +77,11 @@ export class PanelController {
 
         switch (message.type) {
             case 'ready':
+                await this.loadBuildTools();
                 await this.refresh();
+                return;
+            case 'setBuildTool':
+                await this.setBuildTool(message.buildTool);
                 return;
             case 'setUp':
             case 'removeKey':
@@ -112,7 +122,16 @@ export class PanelController {
         }
 
         try {
-            this.host.post({ type: 'state', status: await this.actions.readStatus(), busy: this.busy, canStartOver: !this.conversation.isEmpty });
+            const buildTool = resolveBuildTool(this.buildTools, this.selectedBuildTool);
+
+            this.host.post({
+                type: 'state',
+                status: await this.actions.readStatus(),
+                busy: this.busy,
+                canStartOver: !this.conversation.isEmpty,
+                buildTools: this.buildTools.length > 1 ? this.buildTools : [],
+                ...(buildTool === undefined ? {} : { buildTool })
+            });
         } catch {
             this.host.post({ type: 'problem', message: 'The AI status could not be read.' });
         }
@@ -122,6 +141,30 @@ export class PanelController {
         this.disposed = true;
         this.abortController?.abort();
         this.checkAbortController?.abort();
+    }
+
+    private async loadBuildTools(): Promise<void> {
+        try {
+            this.buildTools = await this.actions.readBuildTools();
+        } catch {
+            this.buildTools = [];
+        }
+    }
+
+    // The results and the conversation belong to one project, so they are cleared when the build tool changes.
+    private async setBuildTool(buildTool: BuildTool): Promise<void> {
+        if (this.busy || this.checking || this.commandRunning || !this.buildTools.includes(buildTool)) {
+            return;
+        }
+
+        if (resolveBuildTool(this.buildTools, this.selectedBuildTool) !== buildTool) {
+            this.selectedBuildTool = buildTool;
+            this.conversation.clear();
+            this.copyTargets = [];
+            this.host.post({ type: 'reset' });
+        }
+
+        await this.refresh();
     }
 
     private async startOver(): Promise<void> {
@@ -167,7 +210,7 @@ export class PanelController {
         post({ state: 'checking' });
 
         try {
-            const outcome = await this.actions.checkVulnerabilities(request, controller.signal);
+            const outcome = await this.actions.checkVulnerabilities(request, controller.signal, resolveBuildTool(this.buildTools, this.selectedBuildTool));
 
             if (outcome.kind === 'result') {
                 post({ state: 'done', view: outcome.view });
@@ -207,7 +250,7 @@ export class PanelController {
         await this.refresh();
 
         try {
-            const outcome = await this.actions.recommend(question, controller.signal, this.conversation);
+            const outcome = await this.actions.recommend(question, controller.signal, this.conversation, resolveBuildTool(this.buildTools, this.selectedBuildTool));
 
             // Failures are not recorded, because they say nothing about what the person needs.
             if (outcome.kind === 'result') {

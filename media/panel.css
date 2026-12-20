@@ -73,6 +73,7 @@ button.secondary:hover:not(:disabled) {
 }
 
 button:focus-visible,
+select:focus-visible,
 textarea:focus-visible {
     outline: 1px solid var(--vscode-focusBorder);
     outline-offset: 1px;
@@ -236,4 +237,33 @@ a {
 .detail-heading {
     margin: 8px 0 0;
     font-weight: 600;
+}
+
+select {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 4px 6px;
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    color: var(--vscode-dropdown-foreground);
+    background: var(--vscode-dropdown-background);
+    font-family: inherit;
+    font-size: inherit;
+}
+
+select:disabled {
+    opacity: 0.5;
+}
+
+.build-tool {
+    margin-top: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.build-tool h2 {
+    margin-top: 0;
+}
+
+.build-tool p {
+    margin: 0 0 8px;
 }

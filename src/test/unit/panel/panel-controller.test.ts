@@ -2,6 +2,7 @@ import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { PanelController } from '../../../panel/panel-controller';
 import type { PanelActions, PanelCommand, RecommendOutcome, VulnerabilityOutcome, VulnerabilityRequest } from '../../../panel/panel-controller';
+import type { BuildTool } from '../../../models/project-context';
 import type { AiStatusView, PanelMessage } from '../../../panel/panel-protocol';
 import type { AdvisorResult } from '../../../recommend/dependency-advisor';
 
@@ -30,12 +31,15 @@ class Harness {
     public readonly checks: VulnerabilityRequest[] = [];
     public checkSignal: AbortSignal | undefined;
     public checkImplementation: (request: VulnerabilityRequest) => Promise<VulnerabilityOutcome> = async () => ({ kind: 'result', view: { headline: 'None.', entries: [], notes: [] } });
+    public buildTools: BuildTool[] = [];
+    public readonly seenBuildTools: Array<BuildTool | undefined> = [];
     public statusError = false;
     public commandError = false;
     public copyError = false;
     public recommendImplementation: (signal: AbortSignal) => Promise<RecommendOutcome> = async () => ({ kind: 'result', result: RESULT, projectNote: 'note' });
 
     public readonly controller = new PanelController({
+        readBuildTools: async () => this.buildTools,
         readStatus: async () => {
             if (this.statusError) {
                 throw new Error('boom');
@@ -50,14 +54,16 @@ class Harness {
                 throw new Error('boom');
             }
         },
-        recommend: async (question, signal) => {
+        recommend: async (question, signal, _conversation, buildTool) => {
             this.questions.push(question);
+            this.seenBuildTools.push(buildTool);
             this.signal = signal;
 
             return await this.recommendImplementation(signal);
         },
-        checkVulnerabilities: async (request, signal) => {
+        checkVulnerabilities: async (request, signal, buildTool) => {
             this.checks.push(request);
+            this.seenBuildTools.push(buildTool);
             this.checkSignal = signal;
 
             return await this.checkImplementation(request);
@@ -82,7 +88,7 @@ suite('Panel controller', () => {
 
         await harness.controller.handle({ type: 'ready' });
 
-        assert.deepStrictEqual(harness.posted, [{ type: 'state', status: STATUS, busy: false, canStartOver: false }]);
+        assert.deepStrictEqual(harness.posted, [{ type: 'state', status: STATUS, busy: false, canStartOver: false, buildTools: [] }]);
     });
 
     test('reports a problem when the status cannot be read', async () => {
@@ -131,6 +137,7 @@ suite('Panel controller', () => {
         const gate = new Promise<void>((resolve) => { release = resolve; });
         const controller = new PanelController({
             readStatus: async () => STATUS,
+            readBuildTools: async () => [],
             runCommand: async (command) => { harness.commands.push(command); await gate; },
             recommend: async () => ({ kind: 'declined' }),
             copy: async () => undefined,
@@ -352,6 +359,7 @@ suite('Panel conversation', () => {
         const histories: unknown[] = [];
         const controller = new PanelController({
             readStatus: async () => STATUS,
+            readBuildTools: async () => [],
             runCommand: async () => undefined,
             recommend: async (_question, _signal, conversation) => {
                 histories.push(conversation.historyFor('g:demo'));
@@ -429,6 +437,7 @@ suite('Panel conversation', () => {
         let finish: (outcome: RecommendOutcome) => void = () => undefined;
         const controller = new PanelController({
             readStatus: async () => STATUS,
+            readBuildTools: async () => [],
             runCommand: async () => undefined,
             recommend: () => new Promise((resolve) => { finish = resolve; }),
             copy: async () => undefined,
@@ -575,5 +584,111 @@ suite('Panel vulnerability checks', () => {
         harness.controller.dispose();
 
         assert.strictEqual(harness.checkSignal?.aborted, true);
+    });
+});
+
+suite('Panel controller build tool choice', () => {
+    test('offers no choice when the workspace uses one build tool', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['gradle'];
+        await harness.controller.handle({ type: 'ready' });
+
+        assert.deepStrictEqual(harness.posted, [{ type: 'state', status: STATUS, busy: false, canStartOver: false, buildTools: [] }]);
+    });
+
+    test('offers the choice and starts with Maven when the workspace uses both', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.handle({ type: 'ready' });
+
+        assert.deepStrictEqual(harness.posted, [{ type: 'state', status: STATUS, busy: false, canStartOver: false, buildTools: ['maven', 'gradle'], buildTool: 'maven' }]);
+    });
+
+    test('uses the chosen build tool for questions and project checks', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.handle({ type: 'ready' });
+        await harness.controller.handle({ type: 'setBuildTool', buildTool: 'gradle' });
+        await harness.controller.handle({ type: 'ask', question: 'parse csv' });
+        await harness.controller.handle({ type: 'checkProject' });
+
+        assert.deepStrictEqual(harness.seenBuildTools, ['gradle', 'gradle']);
+
+        const lastState = harness.posted.filter((message) => message.type === 'state').pop();
+
+        assert.ok(lastState?.type === 'state' && lastState.buildTool === 'gradle');
+    });
+
+    test('passes no build tool when there is nothing to choose', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven'];
+        await harness.controller.handle({ type: 'ready' });
+        await harness.controller.handle({ type: 'ask', question: 'parse csv' });
+
+        assert.deepStrictEqual(harness.seenBuildTools, [undefined]);
+    });
+
+    test('clears the results when the build tool changes', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.handle({ type: 'ready' });
+        await harness.controller.handle({ type: 'ask', question: 'parse csv' });
+        harness.posted.length = 0;
+        await harness.controller.handle({ type: 'setBuildTool', buildTool: 'gradle' });
+        await harness.controller.handle({ type: 'copy', index: 0 });
+
+        assert.deepStrictEqual(harness.types(), ['reset', 'state']);
+        assert.deepStrictEqual(harness.copied, []);
+
+        const last = harness.posted[1];
+
+        assert.ok(last.type === 'state' && !last.canStartOver);
+    });
+
+    test('keeps everything when the same build tool is chosen again', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.handle({ type: 'ready' });
+        await harness.controller.handle({ type: 'ask', question: 'parse csv' });
+        harness.posted.length = 0;
+        await harness.controller.handle({ type: 'setBuildTool', buildTool: 'maven' });
+
+        assert.deepStrictEqual(harness.types(), ['state']);
+    });
+
+    test('ignores a build tool the workspace does not use', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.handle({ type: 'ready' });
+        harness.posted.length = 0;
+        await harness.controller.handle({ type: 'setBuildTool', buildTool: 'npm' });
+
+        assert.deepStrictEqual(harness.posted, []);
+    });
+
+    test('shows no choice when the files could not be checked', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven', 'gradle'];
+
+        const failing = new PanelController({
+            readStatus: async () => STATUS,
+            readBuildTools: async () => { throw new Error('boom'); },
+            runCommand: async () => undefined,
+            recommend: async () => ({ kind: 'declined' }),
+            copy: async () => undefined,
+            checkVulnerabilities: async () => ({ kind: 'declined' })
+        } satisfies PanelActions, { post: (message) => harness.posted.push(message) });
+
+        await failing.handle({ type: 'ready' });
+
+        assert.deepStrictEqual(harness.posted, [{ type: 'state', status: STATUS, busy: false, canStartOver: false, buildTools: [] }]);
     });
 });

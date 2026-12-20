@@ -49,6 +49,13 @@ export function createPanelHtml(options: PanelHtmlOptions): string {
         </div>
     </section>
 
+    <section id="build-tool-section" class="build-tool" aria-labelledby="build-tool-heading" hidden>
+        <h2 id="build-tool-heading">Build tool</h2>
+        <p class="muted">This workspace has Maven and Gradle projects. Choose the one to use for recommendations and checks.</p>
+        <label for="build-tool" class="visually-hidden">Build tool</label>
+        <select id="build-tool"></select>
+    </section>
+
     <section class="security" aria-labelledby="security-heading">
         <h2 id="security-heading">Check known vulnerabilities</h2>
         <p class="muted">Checks the dependencies of your project against OSV. Only the group, name and version of each one are sent.</p>

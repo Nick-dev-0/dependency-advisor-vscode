@@ -15,7 +15,8 @@ import type { StateStore } from '../ai/ai-consent';
 import { MavenCentralArtifactService } from '../maven/maven-central-artifact-service';
 import { MavenMetadataClient } from '../maven/maven-metadata-client';
 import type { ProjectContextStore } from '../project/project-context-store';
-import type { ProjectContext } from '../models/project-context';
+import type { BuildTool, ProjectContext } from '../models/project-context';
+import { BUILD_TOOL_LABELS, filterProjectsByBuildTool } from '../project/build-tool-choice';
 import type { ArtifactSearch } from '../recommend/candidate-retrieval';
 import { raceWithAbort } from '../recommend/concurrency';
 import { Conversation } from '../recommend/conversation';
@@ -91,11 +92,16 @@ export function createSearch(): ArtifactSearch {
     };
 }
 
-export async function chooseProject(projectContextStore: ProjectContextStore): Promise<ProjectContext | undefined> {
-    const projectContexts = [...projectContextStore.getAll().entries()];
+export async function chooseProject(projectContextStore: ProjectContextStore, buildTool?: BuildTool): Promise<ProjectContext | undefined> {
+    const allContexts = [...projectContextStore.getAll().entries()];
+    const projectContexts = filterProjectsByBuildTool(allContexts, buildTool);
 
     if (projectContexts.length === 0) {
-        void vscode.window.showInformationMessage('Dependency Advisor: No Maven or Gradle project was found. Open a folder that contains a pom.xml or a Gradle build and try again.');
+        void vscode.window.showInformationMessage(
+            buildTool !== undefined && allContexts.length > 0
+                ? `Dependency Advisor: No ${BUILD_TOOL_LABELS[buildTool]} project could be read. See the Dependency Advisor Output channel for details.`
+                : 'Dependency Advisor: No Maven or Gradle project was found. Open a folder that contains a pom.xml or a Gradle build and try again.'
+        );
         return undefined;
     }
 
@@ -103,9 +109,11 @@ export async function chooseProject(projectContextStore: ProjectContextStore): P
         return projectContexts[0][1];
     }
 
-    const items: ProjectQuickPickItem[] = projectContexts.map(([pomPath, projectContext]) => ({
+    const mixed = projectContextStore.getBuildTools().length > 1 && buildTool === undefined;
+
+    const items: ProjectQuickPickItem[] = projectContexts.map(([buildFilePath, projectContext]) => ({
         label: projectContext.project.name,
-        description: vscode.workspace.asRelativePath(path.dirname(pomPath)),
+        description: `${vscode.workspace.asRelativePath(path.dirname(buildFilePath))}${mixed ? ` (${BUILD_TOOL_LABELS[projectContext.buildTool]})` : ''}`,
         projectContext
     }));
 

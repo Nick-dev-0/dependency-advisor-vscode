@@ -19,8 +19,12 @@
         message: byId('message'),
         results: byId('results'),
         checkProject: byId('check-project'),
-        projectCheck: byId('project-check')
+        projectCheck: byId('project-check'),
+        buildToolSection: byId('build-tool-section'),
+        buildTool: byId('build-tool')
     };
+
+    const BUILD_TOOL_LABELS = { maven: 'Maven', gradle: 'Gradle' };
 
     let ready = false;
     let busy = false;
@@ -55,6 +59,7 @@
         elements.setUp.disabled = busy;
         elements.openSettings.disabled = busy;
         elements.checkProject.disabled = busy || checking;
+        elements.buildTool.disabled = busy || checking;
 
         for (const button of document.querySelectorAll('.check-button')) {
             button.disabled = busy || checking;
@@ -72,7 +77,29 @@
         elements.message.hidden = true;
     }
 
-    function renderState(status, isBusy, hasConversation) {
+    // The choice is only shown when the workspace uses more than one build tool.
+    function renderBuildTools(buildTools, selected) {
+        const tools = Array.isArray(buildTools) ? buildTools.filter((tool) => BUILD_TOOL_LABELS[tool] !== undefined) : [];
+
+        elements.buildToolSection.hidden = tools.length < 2;
+
+        // The list is only rebuilt when it changed, so the dropdown keeps its focus while the page updates.
+        if (tools.join() !== Array.from(elements.buildTool.options, (option) => option.value).join()) {
+            elements.buildTool.replaceChildren(...tools.map((tool) => {
+                const option = create('option', undefined, BUILD_TOOL_LABELS[tool]);
+
+                option.value = tool;
+
+                return option;
+            }));
+        }
+
+        if (selected !== undefined && tools.includes(selected)) {
+            elements.buildTool.value = selected;
+        }
+    }
+
+    function renderState(status, isBusy, hasConversation, buildTools, buildTool) {
         ready = status.ready;
         busy = isBusy;
         canStartOver = hasConversation === true;
@@ -82,6 +109,7 @@
         elements.setUp.textContent = status.setUpLabel;
         elements.testConnection.disabled = !status.canTest || isBusy;
         elements.removeKey.disabled = !status.canRemoveKey || isBusy;
+        renderBuildTools(buildTools, buildTool);
         updateControls();
     }
 
@@ -316,6 +344,7 @@
         }
     });
     elements.startOver.addEventListener('click', () => vscode.postMessage({ type: 'startOver' }));
+    elements.buildTool.addEventListener('change', () => vscode.postMessage({ type: 'setBuildTool', buildTool: elements.buildTool.value }));
 
     elements.question.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -332,7 +361,7 @@
         }
 
         if (message.type === 'state') {
-            renderState(message.status, message.busy, message.canStartOver);
+            renderState(message.status, message.busy, message.canStartOver, message.buildTools, message.buildTool);
         } else if (message.type === 'result') {
             clearMessage();
             renderResult(message.result);

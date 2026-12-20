@@ -1,3 +1,5 @@
+import type { BuildTool } from '../models/project-context';
+import { isBuildTool } from '../project/build-tool-choice';
 import type { VulnerabilityView } from '../security/vulnerability-display';
 
 export const MAX_PANEL_QUESTION_INPUT_LENGTH = 10_000;
@@ -18,6 +20,7 @@ export type WebviewMessage =
     | { type: 'startOver' }
     | { type: 'checkCard'; index: number }
     | { type: 'checkProject' }
+    | { type: 'setBuildTool'; buildTool: BuildTool }
     | { type: 'copy'; index: number };
 
 const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver', 'checkProject'] as const;
@@ -42,6 +45,10 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
         }
 
         return { type: 'ask', question: message.question };
+    }
+
+    if (type === 'setBuildTool') {
+        return isBuildTool(message.buildTool) ? { type: 'setBuildTool', buildTool: message.buildTool } : undefined;
     }
 
     if (type === 'copy' || type === 'checkCard') {
@@ -109,7 +116,8 @@ export type VulnerabilityUpdate =
 
 /** Messages the extension sends to the panel page. */
 export type PanelMessage =
-    | { type: 'state'; status: AiStatusView; busy: boolean; canStartOver: boolean }
+    // buildTools has more than one entry only when the workspace uses several, and then buildTool is the one in use.
+    | { type: 'state'; status: AiStatusView; busy: boolean; canStartOver: boolean; buildTools: BuildTool[]; buildTool?: BuildTool }
     | { type: 'reset' }
     | { type: 'clearResults' }
     | ({ type: 'vulnerabilities'; target: VulnerabilityTarget } & VulnerabilityUpdate)

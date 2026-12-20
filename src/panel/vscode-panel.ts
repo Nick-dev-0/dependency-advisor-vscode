@@ -4,6 +4,7 @@ import { prepareChatProvider } from '../ai/chat-provider-factory';
 import { findAiProvider } from '../ai/ai-providers';
 import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
+import { detectWorkspaceBuildTools } from '../project/workspace-build-tools';
 import { chooseProject, conversationKey, createJavaFitChecker, createPackageHealthChecker, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
 import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
 import type { ProjectContextStore } from '../project/project-context-store';
@@ -55,10 +56,11 @@ function createActions(options: PanelOptions): PanelActions {
 
             return createAiStatusView({ settings, hasStoredKey });
         },
+        readBuildTools: detectWorkspaceBuildTools,
         async runCommand(command) {
             await vscode.commands.executeCommand(COMMANDS[command]);
         },
-        async recommend(question, signal, conversation): Promise<RecommendOutcome> {
+        async recommend(question, signal, conversation, buildTool): Promise<RecommendOutcome> {
             const prepared = await prepareChatProvider(ai.configuration.read(), ai.keys);
 
             if (!prepared.ok) {
@@ -75,7 +77,7 @@ function createActions(options: PanelOptions): PanelActions {
                 return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
             }
 
-            const projectContext = await chooseProject(options.projectContextStore);
+            const projectContext = await chooseProject(options.projectContextStore, buildTool);
 
             if (projectContext === undefined) {
                 return { kind: 'declined' };
@@ -116,7 +118,7 @@ function createActions(options: PanelOptions): PanelActions {
                 return { kind: 'failed', message };
             }
         },
-        async checkVulnerabilities(request, signal): Promise<VulnerabilityOutcome> {
+        async checkVulnerabilities(request, signal, buildTool): Promise<VulnerabilityOutcome> {
             if (!await ensureOsvConsent(ai.consent, (disclosure) => ai.ui.confirmDisclosure(disclosure))) {
                 return { kind: 'declined' };
             }
@@ -133,7 +135,7 @@ function createActions(options: PanelOptions): PanelActions {
                     return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
                 }
 
-                const projectContext = await chooseProject(options.projectContextStore);
+                const projectContext = await chooseProject(options.projectContextStore, buildTool);
 
                 if (projectContext === undefined) {
                     return { kind: 'declined' };
