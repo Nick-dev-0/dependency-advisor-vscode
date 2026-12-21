@@ -83,4 +83,35 @@ suite('Project context store build tools', () => {
         store.add('m', createProjectContext('m'));
         assert.deepStrictEqual(store.getBuildTools(), ['maven', 'gradle']);
     });
+
+    suite('per build tool', () => {
+        function gradleContext(): ProjectContext {
+            return { ...createProjectContext('gradle-app'), buildTool: 'gradle' };
+        }
+
+        test('replaces the projects of one build tool and keeps the others', () => {
+            const store = new ProjectContextStore();
+            const maven = createProjectContext('maven-app');
+            const gradle = gradleContext();
+            const newGradle = gradleContext();
+
+            store.replace(new Map([['C:\\m\\pom.xml', maven]]));
+            store.add('C:\\g\\build.gradle', gradle);
+            store.replaceBuildTool('gradle', new Map([['C:\\g2\\build.gradle', newGradle]]));
+
+            assert.deepStrictEqual([...store.getAll().keys()], ['C:\\m\\pom.xml', 'C:\\g2\\build.gradle']);
+            assert.strictEqual(store.getAll().get('C:\\m\\pom.xml'), maven);
+        });
+
+        test('clears the projects of one build tool and keeps the others', () => {
+            const store = new ProjectContextStore();
+
+            store.add('C:\\m\\pom.xml', createProjectContext('maven-app'));
+            store.add('C:\\g\\build.gradle', gradleContext());
+            store.clearBuildTool('maven');
+
+            assert.deepStrictEqual(store.getBuildTools(), ['gradle']);
+            assert.deepStrictEqual([...store.getAll().keys()], ['C:\\g\\build.gradle']);
+        });
+    });
 });

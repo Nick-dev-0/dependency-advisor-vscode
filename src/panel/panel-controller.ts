@@ -65,6 +65,8 @@ export class PanelController {
     private readonly conversation = new Conversation();
     private buildTools: BuildTool[] = [];
     private selectedBuildTool: BuildTool | undefined;
+    // A build file was added or deleted while the panel was working, so the build tools are read once it is done.
+    private buildToolsStale = false;
 
     public constructor(private readonly actions: PanelActions, private readonly host: PanelHost) {}
 
@@ -137,6 +139,20 @@ export class PanelController {
         }
     }
 
+    // A build file was added or deleted, so the workspace may use other build tools than before.
+    public async buildFilesChanged(): Promise<void> {
+        if (this.disposed) {
+            return;
+        }
+
+        if (this.busy || this.checking || this.commandRunning) {
+            this.buildToolsStale = true;
+            return;
+        }
+
+        await this.reloadBuildTools();
+    }
+
     public dispose(): void {
         this.disposed = true;
         this.abortController?.abort();
@@ -149,6 +165,38 @@ export class PanelController {
         } catch {
             this.buildTools = [];
         }
+    }
+
+    // The build tool in use, which is the only one when the workspace has one.
+    private currentBuildTool(): BuildTool | undefined {
+        return resolveBuildTool(this.buildTools, this.selectedBuildTool) ?? this.buildTools[0];
+    }
+
+    private async reloadBuildTools(): Promise<void> {
+        this.buildToolsStale = false;
+
+        const before = this.currentBuildTool();
+
+        await this.loadBuildTools();
+
+        // The results belong to the project of the build tool that was used, so they go when that tool is no longer the one in use.
+        if (before !== undefined && this.currentBuildTool() !== before) {
+            this.conversation.clear();
+            this.copyTargets = [];
+            this.host.post({ type: 'reset' });
+        }
+
+        await this.refresh();
+    }
+
+    // Shows the state again after work, and reads the build tools first when files changed meanwhile.
+    private async finishWork(): Promise<void> {
+        if (this.buildToolsStale && !this.disposed) {
+            await this.reloadBuildTools();
+            return;
+        }
+
+        await this.refresh();
     }
 
     // The results and the conversation belong to one project, so they are cleared when the build tool changes.
@@ -193,7 +241,7 @@ export class PanelController {
             this.commandRunning = false;
         }
 
-        await this.refresh();
+        await this.finishWork();
     }
 
     private async check(target: VulnerabilityTarget, request: VulnerabilityRequest): Promise<void> {
@@ -224,6 +272,10 @@ export class PanelController {
         } finally {
             this.checking = false;
             this.checkAbortController = undefined;
+        }
+
+        if (this.buildToolsStale) {
+            await this.reloadBuildTools();
         }
     }
 
@@ -267,7 +319,7 @@ export class PanelController {
             this.abortController = undefined;
         }
 
-        await this.refresh();
+        await this.finishWork();
     }
 
     private show(outcome: RecommendOutcome): void {

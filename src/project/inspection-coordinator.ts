@@ -1,0 +1,101 @@
+import type { BuildTool } from '../models/project-context';
+import { BUILD_TOOLS } from './build-tool-choice';
+import type { ProjectContextStore } from './project-context-store';
+
+export interface InspectionRequest {
+    // The build tools that are needed. All of them when left out.
+    buildTools?: readonly BuildTool[];
+    // Inspect again even when the projects were read before.
+    force?: boolean;
+    // Passed on so the person can be told what was found.
+    showCompletionMessage?: boolean;
+}
+
+export type InspectBuildTools = (buildTools: BuildTool[], showCompletionMessage: boolean) => Promise<boolean>;
+
+/**
+ * Decides what still has to be inspected. Build tools are tracked one by one, so reading
+ * Gradle does not repeat Maven and a change to a pom.xml does not repeat Gradle.
+ * Only one inspection runs at a time.
+ */
+export class InspectionCoordinator {
+    private readonly completed = new Set<BuildTool>();
+    private readonly revisions: Record<BuildTool, number> = { maven: 0, gradle: 0 };
+    private running: { promise: Promise<boolean>; buildTools: readonly BuildTool[] } | undefined;
+
+    public constructor(
+        private readonly store: ProjectContextStore,
+        private readonly inspect: InspectBuildTools,
+        // Called when a build file changed while the inspection ran, so its results were thrown away.
+        private readonly discarded: () => void
+    ) {}
+
+    // A build file changed. The projects of that build tool are forgotten, or all of them without a build tool.
+    public invalidate(buildTool?: BuildTool): void {
+        for (const tool of buildTool === undefined ? BUILD_TOOLS : [buildTool]) {
+            this.revisions[tool]++;
+            this.completed.delete(tool);
+            this.store.clearBuildTool(tool);
+        }
+    }
+
+    public async ensure(request: InspectionRequest = {}): Promise<boolean> {
+        const wanted = request.buildTools ?? BUILD_TOOLS;
+        // The build tools that a run which was already going has just read, so a forced request does not repeat them.
+        const justRead = new Set<BuildTool>();
+
+        while (this.running !== undefined) {
+            const { promise, buildTools } = this.running;
+            const succeeded = await promise;
+
+            buildTools.forEach((tool) => justRead.add(tool));
+
+            // A run that failed or was cancelled for the build tools that are needed is not asked again straight away.
+            if (!succeeded && buildTools.some((tool) => wanted.includes(tool) && !this.completed.has(tool))) {
+                return false;
+            }
+        }
+
+        const pending = wanted.filter((tool) => !this.completed.has(tool) || (request.force === true && !justRead.has(tool)));
+
+        if (pending.length === 0) {
+            return true;
+        }
+
+        const run = { promise: this.run(pending, request.showCompletionMessage === true), buildTools: pending };
+
+        this.running = run;
+
+        try {
+            return await run.promise;
+        } finally {
+            if (this.running === run) {
+                this.running = undefined;
+            }
+        }
+    }
+
+    private async run(pending: BuildTool[], showCompletionMessage: boolean): Promise<boolean> {
+        const revisionsAtStart = { ...this.revisions };
+
+        pending.forEach((tool) => this.completed.delete(tool));
+
+        if (!await this.inspect(pending, showCompletionMessage)) {
+            return false;
+        }
+
+        // A build tool whose file changed during the run is read again next time. The others are fine.
+        const changed = pending.filter((tool) => this.revisions[tool] !== revisionsAtStart[tool]);
+
+        pending.filter((tool) => !changed.includes(tool)).forEach((tool) => this.completed.add(tool));
+
+        if (changed.length > 0) {
+            changed.forEach((tool) => this.store.clearBuildTool(tool));
+            this.discarded();
+
+            return false;
+        }
+
+        return true;
+    }
+}

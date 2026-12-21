@@ -7,6 +7,19 @@ export const BUILD_TOOL_LABELS: Record<BuildTool, string> = {
     gradle: 'Gradle'
 };
 
+const GRADLE_FILE_NAMES = new Set(['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'libs.versions.toml']);
+
+// The build tool a file belongs to, or nothing when it is not a build file.
+export function buildToolOfFile(fileName: string): BuildTool | undefined {
+    const name = fileName.toLowerCase();
+
+    if (name === 'pom.xml') {
+        return 'maven';
+    }
+
+    return GRADLE_FILE_NAMES.has(name) ? 'gradle' : undefined;
+}
+
 export function isBuildTool(value: unknown): value is BuildTool {
     return typeof value === 'string' && (BUILD_TOOLS as readonly string[]).includes(value);
 }

@@ -39,9 +39,11 @@ async function requestGradleApproval(): Promise<GradleApprovalChoice> {
     return selected?.choice ?? 'cancel';
 }
 
-// Adds the Gradle projects to the store. The Maven inspection runs first and sets the store.
+// Replaces the Gradle projects in the store and leaves the Maven projects as they are.
 export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore): Promise<boolean> {
     if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
+        projectContextStore.clearBuildTool('gradle');
+
         return true;
     }
 
@@ -53,6 +55,8 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
     const builds = selectGradleBuilds(settingsFiles.map((file) => file.fsPath), buildFiles.map((file) => file.fsPath));
 
     if (builds.length === 0) {
+        projectContextStore.clearBuildTool('gradle');
+
         return true;
     }
 
@@ -61,9 +65,12 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
 
     const approval = await requestGradleApproval();
 
+    // Cancelling leaves the projects that were read before as they are.
     if (approval === 'cancel') {
         return false;
     }
+
+    projectContextStore.clearBuildTool('gradle');
 
     if (approval === 'skip') {
         outputChannel.appendLine('Gradle projects were skipped.');
