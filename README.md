@@ -68,7 +68,7 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - Detects whether the project uses Kotlin or Groovy build scripts and whether it has a version catalog, so recommendations are written in the right form.
 - Only the root project of a build is read. When the build has subprojects, the extension says so and the dependencies of the subprojects are not included yet.
 - A project without a Gradle Wrapper is skipped with a note. Add one with `gradle wrapper`.
-- When a workspace has both Maven and Gradle projects, the panel shows a **Build tool** dropdown so you choose which one recommendations and checks use.
+- When a workspace has both Maven and Gradle projects, the panel shows a **Build tool** dropdown so you choose which one recommendations and checks use. Only the chosen build tool is run, and the other one is left alone until you choose it. The dropdown follows the workspace, so it appears or goes away when you add or delete a `pom.xml` or a Gradle build file.
 
 ### Dependency JAR inspection and Java bytecode compatibility
 
@@ -182,7 +182,7 @@ code .
 
 1. In VS Code, press `Ctrl + F5` to launch the Extension Development Host without the debugger. Plain `F5` also works, but an attached debugger slows inspections down and can make AI requests appear to hang.
 2. Open a folder that contains a Maven or Gradle project.
-3. Open a `pom.xml` or a Gradle build file to start an automatic inspection, or run **Dependency Advisor: Inspect Current Project** from the Command Palette (`Ctrl + Shift + P`).
+3. Open a `pom.xml` or a Gradle build file to start an automatic inspection of that build tool, or run **Dependency Advisor: Inspect Current Project** from the Command Palette (`Ctrl + Shift + P`).
 4. Approve Maven or Gradle execution when asked.
 5. Read the results in the **Dependency Advisor** Output channel.
 6. To try recommendations, run **Dependency Advisor: Set Up AI Provider**, then open the Dependency Advisor view in the Activity Bar and describe what you need.
