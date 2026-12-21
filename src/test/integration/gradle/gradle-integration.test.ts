@@ -189,4 +189,33 @@ gradleSuite('Gradle integration', () => {
             (error: unknown) => error instanceof GradleExecutionError && /broken on purpose/.test(error.message)
         );
     });
+
+    test('reads every module of a build and keeps the modules apart', async () => {
+        const repo = `file://${repositoryUri()}`;
+        const module = (dependencies: string): string => `plugins { id 'java-library' }\nrepositories { maven { url = uri('${repo}') } }\ndependencies {\n${dependencies}\n}\n`;
+        const folder = await createProject('modules', {
+            'settings.gradle': "rootProject.name = 'modules'\ninclude 'app', 'core', 'util'\n"
+        });
+
+        for (const [name, dependencies] of Object.entries({
+            app: "implementation project(':core')\nimplementation project(':util')\nimplementation 'org.demo:rt:1.0'\ntestImplementation 'org.demo:testkit:1.0'",
+            core: "implementation 'org.demo:lib-a:1.0'",
+            util: "implementation 'org.demo:testkit:1.0'"
+        })) {
+            await mkdir(path.join(folder, name), { recursive: true });
+            await writeFile(path.join(folder, name, 'build.gradle'), module(dependencies));
+        }
+
+        const contexts = await inspectAll(folder);
+        const byName = new Map(contexts.map((context) => [context.project.name, context]));
+        const names = (context: ProjectContext | undefined): string[] => (context?.dependencyTree?.children ?? []).map((node) => node.artifactId).sort();
+
+        // The root has no Java plugin, so it is left out.
+        assert.deepStrictEqual([...byName.keys()].sort(), ['app', 'core', 'util']);
+        assert.deepStrictEqual(names(byName.get('app')), ['rt']);
+        assert.deepStrictEqual(names(byName.get('core')), ['lib-a']);
+        assert.deepStrictEqual(names(byName.get('util')), ['testkit']);
+        assert.deepStrictEqual(byName.get('app')?.declaredDependencies.map((dependency) => dependency.artifactId).sort(), ['rt', 'testkit']);
+        assert.deepStrictEqual(byName.get('app')?.warnings, []);
+    });
 });
