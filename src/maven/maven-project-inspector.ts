@@ -166,7 +166,7 @@ function logJavaCompatibilityAnalysis(outputChannel: vscode.OutputChannel, analy
 export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore, options: MavenProjectInspectionOptions = {}): Promise<boolean> {
     const inspectedProjectContexts = new Map<string, ProjectContext>();
 
-    projectContextStore.replace(inspectedProjectContexts);
+    projectContextStore.replaceBuildTool('maven', inspectedProjectContexts);
 
     const workspaceFolders = vscode.workspace.workspaceFolders;
 
@@ -702,7 +702,7 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
         }
     }
 
-    projectContextStore.replace(inspectedProjectContexts);
+    projectContextStore.replaceBuildTool('maven', inspectedProjectContexts);
 
     const showInspectionOutput = vscode.workspace.getConfiguration('dependencyAdvisor').get<boolean>('showInspectionOutput', false);
 

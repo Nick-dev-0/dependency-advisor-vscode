@@ -7,6 +7,23 @@ export class ProjectContextStore {
         this.projectContexts = new Map(projectContexts);
     }
 
+    // Replaces the projects of one build tool and leaves the others as they are.
+    public replaceBuildTool(buildTool: BuildTool, projectContexts: ReadonlyMap<string, ProjectContext>): void {
+        this.clearBuildTool(buildTool);
+
+        for (const [key, projectContext] of projectContexts) {
+            this.projectContexts.set(key, projectContext);
+        }
+    }
+
+    public clearBuildTool(buildTool: BuildTool): void {
+        for (const [key, projectContext] of [...this.projectContexts]) {
+            if (projectContext.buildTool === buildTool) {
+                this.projectContexts.delete(key);
+            }
+        }
+    }
+
     public add(key: string, projectContext: ProjectContext): void {
         this.projectContexts.set(key, projectContext);
     }
