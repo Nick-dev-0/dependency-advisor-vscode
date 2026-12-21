@@ -26,12 +26,16 @@ import type { PanelActions, PanelCommand, RecommendOutcome, VulnerabilityOutcome
 import { createNonce, createPanelHtml } from './panel-html';
 import { createAiStatusView } from './panel-view';
 
+const BUILD_FILES_DEBOUNCE_MS = 500;
+
 export const PANEL_VIEW_ID = 'dependencyAdvisor.panel';
 
 export interface PanelOptions {
     projectContextStore: ProjectContextStore;
     // Inspects the given build tool only. Every build tool when none is given.
     ensureProjectContext: (buildTool: BuildTool | undefined) => Promise<boolean>;
+    // Fires when a build file was added or deleted or the workspace folders changed.
+    buildFilesAddedOrRemoved: vscode.Event<void>;
     ai: AiSetupDependencies;
     outputChannel: vscode.OutputChannel;
     secretsChanged: (listener: () => void) => vscode.Disposable;
@@ -221,6 +225,9 @@ class DependencyAdvisorPanelProvider implements vscode.WebviewViewProvider {
             void controller.refresh();
         };
 
+        // Build files often change in bunches, for example when a branch is switched, so the panel waits a moment.
+        let buildFilesTimer: ReturnType<typeof setTimeout> | undefined;
+
         const subscriptions = [
             webview.onDidReceiveMessage((message: unknown) => {
                 void controller.handle(message);
@@ -235,10 +242,17 @@ class DependencyAdvisorPanelProvider implements vscode.WebviewViewProvider {
                     refresh();
                 }
             }),
-            this.options.secretsChanged(refresh)
+            this.options.secretsChanged(refresh),
+            this.options.buildFilesAddedOrRemoved(() => {
+                clearTimeout(buildFilesTimer);
+                buildFilesTimer = setTimeout(() => {
+                    void controller.buildFilesChanged();
+                }, BUILD_FILES_DEBOUNCE_MS);
+            })
         ];
 
         webviewView.onDidDispose(() => {
+            clearTimeout(buildFilesTimer);
             controller.dispose();
             subscriptions.forEach((subscription) => subscription.dispose());
         });

@@ -692,3 +692,119 @@ suite('Panel controller build tool choice', () => {
         assert.deepStrictEqual(harness.posted, [{ type: 'state', status: STATUS, busy: false, canStartOver: false, buildTools: [] }]);
     });
 });
+
+suite('Panel controller build files changing', () => {
+    test('offers the choice once a second build tool appears and keeps the results', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven'];
+        await harness.controller.handle({ type: 'ready' });
+        await harness.controller.handle({ type: 'ask', question: 'parse csv' });
+        harness.posted.length = 0;
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.buildFilesChanged();
+        await harness.controller.handle({ type: 'copy', index: 0 });
+
+        const [state] = harness.posted;
+
+        assert.deepStrictEqual(harness.types(), ['state']);
+        assert.ok(state.type === 'state' && state.buildTools.join() === 'maven,gradle' && state.buildTool === 'maven');
+        assert.strictEqual(harness.copied.length, 1);
+    });
+
+    test('takes the choice away when only one build tool is left', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.handle({ type: 'ready' });
+        harness.posted.length = 0;
+        harness.buildTools = ['maven'];
+        await harness.controller.buildFilesChanged();
+
+        assert.deepStrictEqual(harness.posted, [{ type: 'state', status: STATUS, busy: false, canStartOver: false, buildTools: [] }]);
+    });
+
+    test('clears the results when the build tool in use is gone', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.handle({ type: 'ready' });
+        await harness.controller.handle({ type: 'setBuildTool', buildTool: 'gradle' });
+        await harness.controller.handle({ type: 'ask', question: 'parse csv' });
+        harness.posted.length = 0;
+        harness.buildTools = ['maven'];
+        await harness.controller.buildFilesChanged();
+        await harness.controller.handle({ type: 'copy', index: 0 });
+
+        assert.deepStrictEqual(harness.types(), ['reset', 'state']);
+        assert.deepStrictEqual(harness.copied, []);
+    });
+
+    test('clears the results when the only build tool is replaced by another', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['gradle'];
+        await harness.controller.handle({ type: 'ready' });
+        harness.posted.length = 0;
+        harness.buildTools = ['maven'];
+        await harness.controller.buildFilesChanged();
+
+        assert.deepStrictEqual(harness.types(), ['reset', 'state']);
+    });
+
+    test('goes back to the chosen build tool when it returns', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.handle({ type: 'ready' });
+        await harness.controller.handle({ type: 'setBuildTool', buildTool: 'gradle' });
+        harness.buildTools = ['maven'];
+        await harness.controller.buildFilesChanged();
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.buildFilesChanged();
+
+        const last = harness.posted.filter((message) => message.type === 'state').pop();
+
+        assert.ok(last?.type === 'state' && last.buildTool === 'gradle');
+    });
+
+    test('waits for a running request before it reads the build tools', async () => {
+        const harness = new Harness();
+        let release: () => void = () => undefined;
+
+        harness.buildTools = ['maven'];
+        await harness.controller.handle({ type: 'ready' });
+        harness.recommendImplementation = () => new Promise((resolve) => {
+            release = () => resolve({ kind: 'declined' });
+        });
+
+        const pending = harness.controller.handle({ type: 'ask', question: 'one' });
+
+        await nextTick();
+        harness.buildTools = ['maven', 'gradle'];
+        harness.posted.length = 0;
+        await harness.controller.buildFilesChanged();
+
+        assert.deepStrictEqual(harness.types(), []);
+
+        release();
+        await pending;
+
+        const last = harness.posted.filter((message) => message.type === 'state').pop();
+
+        assert.ok(last?.type === 'state' && last.buildTools.length === 2 && !last.busy);
+    });
+
+    test('does nothing after the panel was disposed', async () => {
+        const harness = new Harness();
+
+        harness.buildTools = ['maven'];
+        await harness.controller.handle({ type: 'ready' });
+        harness.controller.dispose();
+        harness.posted.length = 0;
+        harness.buildTools = ['maven', 'gradle'];
+        await harness.controller.buildFilesChanged();
+
+        assert.deepStrictEqual(harness.types(), []);
+    });
+});

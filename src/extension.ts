@@ -41,22 +41,33 @@ export function activate(context: vscode.ExtensionContext): void {
         }
     );
 
+    // Tells the panel that a build tool may have appeared or gone, so it can offer the right choice.
+    const buildFilesAddedOrRemoved = new vscode.EventEmitter<void>();
+
     const buildFileWatcher = vscode.workspace.createFileSystemWatcher(BUILD_FILE_GLOB);
-    const invalidateFile = (uri: vscode.Uri): void => {
+    const invalidateFile = (uri: vscode.Uri, addedOrRemoved: boolean): void => {
         coordinator.invalidate(buildToolOfFile(path.basename(uri.fsPath)));
+
+        if (addedOrRemoved) {
+            buildFilesAddedOrRemoved.fire();
+        }
     };
 
     context.subscriptions.push(
+        buildFilesAddedOrRemoved,
         buildFileWatcher,
-        buildFileWatcher.onDidChange((uri) => invalidateFile(uri)),
-        buildFileWatcher.onDidCreate((uri) => invalidateFile(uri)),
-        buildFileWatcher.onDidDelete((uri) => invalidateFile(uri)),
+        buildFileWatcher.onDidChange((uri) => invalidateFile(uri, false)),
+        buildFileWatcher.onDidCreate((uri) => invalidateFile(uri, true)),
+        buildFileWatcher.onDidDelete((uri) => invalidateFile(uri, true)),
         vscode.workspace.onDidSaveTextDocument((document) => {
             if (isBuildFileUri(document.uri) && vscode.workspace.getWorkspaceFolder(document.uri)) {
-                invalidateFile(document.uri);
+                invalidateFile(document.uri, false);
             }
         }),
-        vscode.workspace.onDidChangeWorkspaceFolders(() => coordinator.invalidate())
+        vscode.workspace.onDidChangeWorkspaceFolders(() => {
+            coordinator.invalidate();
+            buildFilesAddedOrRemoved.fire();
+        })
     );
 
     // Without build tools, every one of them is inspected. With them, only those.
@@ -114,6 +125,7 @@ export function activate(context: vscode.ExtensionContext): void {
     registerDependencyAdvisorPanel(context, {
         projectContextStore,
         ensureProjectContext: (buildTool) => runProjectInspection(buildTool === undefined ? undefined : [buildTool], false, false),
+        buildFilesAddedOrRemoved: buildFilesAddedOrRemoved.event,
         ai: aiDependencies,
         outputChannel,
         secretsChanged: (listener) => context.secrets.onDidChange(() => listener()),
