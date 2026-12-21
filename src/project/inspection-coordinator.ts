@@ -21,7 +21,7 @@ export type InspectBuildTools = (buildTools: BuildTool[], showCompletionMessage:
 export class InspectionCoordinator {
     private readonly completed = new Set<BuildTool>();
     private readonly revisions: Record<BuildTool, number> = { maven: 0, gradle: 0 };
-    private running: Promise<boolean> | undefined;
+    private running: { promise: Promise<boolean>; buildTools: readonly BuildTool[] } | undefined;
 
     public constructor(
         private readonly store: ProjectContextStore,
@@ -40,30 +40,34 @@ export class InspectionCoordinator {
     }
 
     public async ensure(request: InspectionRequest = {}): Promise<boolean> {
-        let force = request.force === true;
+        const wanted = request.buildTools ?? BUILD_TOOLS;
+        // The build tools that a run which was already going has just read, so a forced request does not repeat them.
+        const justRead = new Set<BuildTool>();
 
-        // A run that is already going decides the outcome for everyone who asked while it ran.
         while (this.running !== undefined) {
-            if (!await this.running) {
+            const { promise, buildTools } = this.running;
+            const succeeded = await promise;
+
+            buildTools.forEach((tool) => justRead.add(tool));
+
+            // A run that failed or was cancelled for the build tools that are needed is not asked again straight away.
+            if (!succeeded && buildTools.some((tool) => wanted.includes(tool) && !this.completed.has(tool))) {
                 return false;
             }
-
-            force = false;
         }
 
-        const wanted = request.buildTools ?? BUILD_TOOLS;
-        const pending = force ? [...wanted] : wanted.filter((tool) => !this.completed.has(tool));
+        const pending = wanted.filter((tool) => !this.completed.has(tool) || (request.force === true && !justRead.has(tool)));
 
         if (pending.length === 0) {
             return true;
         }
 
-        const run = this.run(pending, request.showCompletionMessage === true);
+        const run = { promise: this.run(pending, request.showCompletionMessage === true), buildTools: pending };
 
         this.running = run;
 
         try {
-            return await run;
+            return await run.promise;
         } finally {
             if (this.running === run) {
                 this.running = undefined;
@@ -80,7 +84,10 @@ export class InspectionCoordinator {
             return false;
         }
 
+        // A build tool whose file changed during the run is read again next time. The others are fine.
         const changed = pending.filter((tool) => this.revisions[tool] !== revisionsAtStart[tool]);
+
+        pending.filter((tool) => !changed.includes(tool)).forEach((tool) => this.completed.add(tool));
 
         if (changed.length > 0) {
             changed.forEach((tool) => this.store.clearBuildTool(tool));
@@ -88,8 +95,6 @@ export class InspectionCoordinator {
 
             return false;
         }
-
-        pending.forEach((tool) => this.completed.add(tool));
 
         return true;
     }

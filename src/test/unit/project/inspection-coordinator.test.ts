@@ -28,9 +28,12 @@ class Harness {
                 this.store.add('build.gradle', GRADLE);
             }
 
+            // The outcome is fixed when the run starts, so a test can change it for the next run while this one waits.
+            const result = this.result;
+
             await this.duringRun();
 
-            return this.result;
+            return result;
         },
         () => {
             this.discardedCount++;
@@ -164,6 +167,85 @@ suite('Inspection coordinator', () => {
         harness.duringRun = async () => undefined;
 
         assert.strictEqual(await harness.coordinator.ensure(), true);
-        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven', 'gradle'], ['maven', 'gradle']]);
+        // Maven was fine, so only Gradle is read again.
+        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven', 'gradle'], ['gradle']]);
+    });
+
+    test('keeps the results of the build tools that did not change when a run is discarded', async () => {
+        const harness = new Harness();
+        let release: () => void = () => undefined;
+
+        harness.duringRun = () => new Promise((resolve) => {
+            release = resolve;
+        });
+
+        const first = harness.coordinator.ensure();
+        const waiting = harness.coordinator.ensure({ buildTools: ['maven'] });
+
+        harness.coordinator.invalidate('gradle');
+        release();
+
+        assert.strictEqual(await first, false);
+        assert.strictEqual(await waiting, true);
+        assert.strictEqual(harness.runs.length, 1);
+    });
+
+    test('still forces a build tool that the running inspection did not cover', async () => {
+        const harness = new Harness();
+        let release: () => void = () => undefined;
+
+        await harness.coordinator.ensure({ buildTools: ['gradle'] });
+
+        harness.duringRun = () => new Promise((resolve) => {
+            release = resolve;
+        });
+
+        const running = harness.coordinator.ensure({ buildTools: ['maven'] });
+        const forced = harness.coordinator.ensure({ buildTools: ['gradle'], force: true });
+
+        harness.duringRun = async () => undefined;
+        release();
+        await running;
+        await forced;
+
+        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['gradle'], ['maven'], ['gradle']]);
+    });
+
+    test('does not repeat a forced build tool that the running inspection just read', async () => {
+        const harness = new Harness();
+        let release: () => void = () => undefined;
+
+        harness.duringRun = () => new Promise((resolve) => {
+            release = resolve;
+        });
+
+        const running = harness.coordinator.ensure({ buildTools: ['gradle'], force: true });
+        const forced = harness.coordinator.ensure({ buildTools: ['gradle'], force: true });
+
+        release();
+        await Promise.all([running, forced]);
+
+        assert.strictEqual(harness.runs.length, 1);
+    });
+
+    test('does not hold back a request for a build tool that a cancelled run did not cover', async () => {
+        const harness = new Harness();
+        let release: () => void = () => undefined;
+
+        harness.result = false;
+        harness.duringRun = () => new Promise((resolve) => {
+            release = resolve;
+        });
+
+        const cancelled = harness.coordinator.ensure({ buildTools: ['maven'] });
+        const other = harness.coordinator.ensure({ buildTools: ['gradle'] });
+
+        harness.result = true;
+        harness.duringRun = async () => undefined;
+        release();
+
+        assert.strictEqual(await cancelled, false);
+        assert.strictEqual(await other, true);
+        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven'], ['gradle']]);
     });
 });
