@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { registerMavenCentralSearchCommand } from './commands/maven-central-search-command';
 import { inspectWorkspace } from './project/workspace-inspector';
+import { AutomaticInspectionTracker } from './project/automatic-inspection';
 import { buildToolOfFile } from './project/build-tool-choice';
 import { InspectionCoordinator } from './project/inspection-coordinator';
 import { ProjectContextStore } from './project/project-context-store';
@@ -31,7 +32,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     context.subscriptions.push(outputChannel);
 
-    let hasTriggeredAutomaticInspection = false;
+    const automaticInspection = new AutomaticInspectionTracker();
 
     const coordinator = new InspectionCoordinator(
         projectContextStore,
@@ -92,7 +93,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     const inspectProjectCommand = vscode.commands.registerCommand(
         'dependency-advisor.inspectCurrentProject', async () => {
-            hasTriggeredAutomaticInspection = true;
+            automaticInspection.markAllStarted();
             await runProjectInspection(undefined, true, true);
         }
     );
@@ -132,9 +133,9 @@ export function activate(context: vscode.ExtensionContext): void {
         state: context.globalState
     });
 
-    // Opening a build file reads the projects of its own build tool. The other one is read when it is needed.
+    // Opening a build file reads the projects of its own build tool, once. The other build tool is read when its own file is opened or when it is needed.
     const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {
-        if (hasTriggeredAutomaticInspection || editor === undefined || !isBuildFileEditor(editor)) {
+        if (editor === undefined || !isBuildFileEditor(editor)) {
             return;
         }
 
@@ -144,7 +145,15 @@ export function activate(context: vscode.ExtensionContext): void {
             return;
         }
 
-        hasTriggeredAutomaticInspection = true;
+        const decision = automaticInspection.decide(buildTool, vscode.workspace.isTrusted);
+
+        if (decision.showUntrustedNotice) {
+            vscode.window.showWarningMessage('Dependency Advisor does not run Maven or Gradle in an untrusted workspace. Trust this workspace to inspect the project.');
+        }
+
+        if (!decision.start) {
+            return;
+        }
 
         runProjectInspection([buildTool], false, true).then(undefined, (error: unknown) => {
             vscode.window.showErrorMessage(`Dependency Advisor could not start the inspection: ${error instanceof Error ? error.message : String(error)}`);
@@ -153,14 +162,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     context.subscriptions.push(
         vscode.window.onDidChangeActiveTextEditor(triggerAutomaticInspection),
-        vscode.workspace.onDidGrantWorkspaceTrust(() => {
-            const editor = vscode.window.activeTextEditor;
-            const buildTool = editor === undefined ? undefined : buildToolOfFile(path.basename(editor.document.uri.fsPath));
-
-            if (buildTool !== undefined) {
-                void runProjectInspection([buildTool], false, false);
-            }
-        })
+        vscode.workspace.onDidGrantWorkspaceTrust(() => triggerAutomaticInspection(vscode.window.activeTextEditor))
     );
 
     triggerAutomaticInspection(vscode.window.activeTextEditor);
