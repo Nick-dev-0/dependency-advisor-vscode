@@ -63,7 +63,7 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - Reads the dependency graph Gradle resolved for the compile and runtime classpaths. Test dependencies are known to the extension, but they are not part of the resolved tree and are not included in vulnerability checks of the project.
 - Reads the Java version from the release option, the Java toolchain or the source and target compatibility settings, in that order. When a build sets none of them, Gradle uses the JDK it runs on, so the Java version shown may just be that JDK.
 - Builds that have only a `build.gradle` or `build.gradle.kts` and no settings file are read too.
-- Tested with Gradle 8.14 and 9.4. The read only script needs Gradle 7.4 or newer, and older versions may fail. Java 25 needs Gradle 9.1 or newer.
+- Tested with Gradle 7.6, 8.14 and 9.4. The read only script needs Gradle 7.4 or newer, and older versions may fail. Java 25 needs Gradle 9.1 or newer.
 - Constraints from a platform or BOM that your build declares are used as managed versions. Versions that only the Spring dependency management plugin supplies are not seen, so the extension may show no version for those.
 - Detects whether the project uses Kotlin or Groovy build scripts and whether it has a version catalog, so recommendations are written in the right form.
 - Only the root project of a build is read. When the build has subprojects, the extension says so and the dependencies of the subprojects are not included yet.
@@ -314,6 +314,12 @@ This compiles the project, runs ESLint and runs the unit tests. The same command
 
 ```bash
 npm run test:extension
+```
+
+To run the Gradle integration tests, which use a real Gradle against small projects with a local dependency folder and need no network, set `DEPENDENCY_ADVISOR_GRADLE` to the path of a `gradle` executable first. Without it the tests are skipped. In GitHub Actions they run on Gradle 7.6, 8.14 and 9.4, and on Windows.
+
+```bash
+DEPENDENCY_ADVISOR_GRADLE=/path/to/gradle npm run test:gradle
 ```
 
 Other development commands:

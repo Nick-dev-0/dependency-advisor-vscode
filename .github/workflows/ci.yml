@@ -39,3 +39,58 @@ jobs:
 
       - name: Compile, lint and test
         run: npm test
+
+  # Runs a real Gradle against small projects whose dependencies come from a local folder.
+  # Gradle is downloaded directly, so no third party action is needed. Each entry pairs a Gradle version with a JDK it supports.
+  gradle:
+    name: gradle ${{ matrix.gradle }} on ${{ matrix.os }} with Java ${{ matrix.java }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, gradle: '7.6.4', java: '17' }
+          - { os: ubuntu-latest, gradle: '8.14.3', java: '21' }
+          - { os: ubuntu-latest, gradle: '9.4.1', java: '25' }
+          - { os: windows-latest, gradle: '8.14.3', java: '21' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+
+      - name: Install Gradle
+        shell: bash
+        env:
+          GRADLE_VERSION: ${{ matrix.gradle }}
+        run: |
+          url="https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
+          mkdir -p "$RUNNER_TEMP/gradle"
+          cd "$RUNNER_TEMP/gradle"
+          curl -fsSL --retry 3 -o gradle.zip "$url"
+          curl -fsSL --retry 3 -o gradle.zip.sha256 "$url.sha256"
+          echo "$(cat gradle.zip.sha256)  gradle.zip" | sha256sum -c -
+          jar xf gradle.zip
+          chmod +x "gradle-${GRADLE_VERSION}/bin/gradle"
+          executable="$PWD/gradle-${GRADLE_VERSION}/bin/gradle"
+          if [ "$RUNNER_OS" = "Windows" ]; then executable="$(cygpath -w "$PWD/gradle-${GRADLE_VERSION}/bin/gradle.bat")"; fi
+          echo "DEPENDENCY_ADVISOR_GRADLE=$executable" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the Gradle integration tests
+        run: npm run test:gradle

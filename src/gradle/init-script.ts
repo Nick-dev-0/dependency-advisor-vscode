@@ -36,9 +36,24 @@ gradle.rootProject { root ->
                 return text.readLines().first().take(300)
             }
 
+            // Older Gradle versions hand out the category as plain text, so it is read by its name and not by its type.
+            def categoryName = { attributes ->
+                if (attributes == null) {
+                    return null
+                }
+
+                def key = attributes.keySet().find { it.name == 'org.gradle.category' }
+                def value = key == null ? null : attributes.getAttribute(key)
+
+                return value == null ? null : (value instanceof org.gradle.api.Named ? value.name : value.toString())
+            }
+
+            def isPlatformCategory = { String category ->
+                return category == Category.REGULAR_PLATFORM || category == Category.ENFORCED_PLATFORM
+            }
+
             def isPlatformVariant = { variant ->
-                def category = variant?.attributes?.getAttribute(Category.CATEGORY_ATTRIBUTE)
-                return category != null && (category.name == Category.REGULAR_PLATFORM || category.name == Category.ENFORCED_PLATFORM)
+                return isPlatformCategory(categoryName(variant?.attributes))
             }
 
             def unresolved = []
@@ -121,14 +136,13 @@ gradle.rootProject { root ->
                         if (dependency instanceof org.gradle.api.artifacts.ExternalModuleDependency && dependency.group != null) {
                             def constraint = dependency.versionConstraint
                             def version = [constraint.strictVersion, constraint.requiredVersion, constraint.preferredVersion].find { it }
-                            def category = dependency.attributes.getAttribute(Category.CATEGORY_ATTRIBUTE)
                             def entry = [configuration: name, group: dependency.group, name: dependency.name]
 
                             if (version != null) {
                                 entry.version = version
                             }
 
-                            if (category != null && (category.name == Category.REGULAR_PLATFORM || category.name == Category.ENFORCED_PLATFORM)) {
+                            if (isPlatformCategory(categoryName(dependency.attributes))) {
                                 entry.platform = true
                             }
 

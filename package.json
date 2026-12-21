@@ -153,6 +153,8 @@
         "watch": "tsc -watch -p ./",
         "pretest": "npm run compile && npm run lint",
         "test": "mocha --ui tdd \"out/test/unit/**/*.test.js\"",
+        "pretest:gradle": "npm run compile",
+        "test:gradle": "mocha --ui tdd --timeout 240000 \"out/test/integration/**/*.test.js\"",
         "test:extension": "npm run compile && npm run lint && vscode-test",
         "lint": "eslint src"
     },
