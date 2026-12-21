@@ -140,7 +140,7 @@ suite('Gradle runner', () => {
                 return { stdout: '', stderr: '' };
             });
 
-            assert.strictEqual(report.project.name, 'lab-app');
+            assert.strictEqual(report.modules[0].project.name, 'lab-app');
             assert.strictEqual(seen?.executable, '/project/gradlew');
             assert.strictEqual(seen?.options.cwd, '/project');
             assert.ok(seen?.args.includes('dependencyAdvisorReport'));

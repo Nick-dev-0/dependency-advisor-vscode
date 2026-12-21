@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ProjectContextStore } from '../project/project-context-store';
+import { selectGradleModules } from './gradle-module-selection';
 import { selectGradleBuilds } from './gradle-build-discovery';
 import { describeGradleInspection } from './gradle-inspection-text';
 import { createProjectContextFromGradle } from './gradle-project-context';
@@ -103,11 +104,25 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
         outputChannel.appendLine(`Gradle wrapper: ${wrapper}`);
 
         try {
-            const [report, style] = await Promise.all([readGradleReport(wrapper, projectDirectory), detectGradleBuildStyle(projectDirectory)]);
-            const projectContext = createProjectContextFromGradle(report, style);
+            const report = await readGradleReport(wrapper, projectDirectory);
+            const selection = await selectGradleModules(report, projectDirectory);
 
-            projectContextStore.add(build.file, projectContext);
-            describeGradleInspection(report, projectContext).forEach((line) => outputChannel.appendLine(line));
+            for (const failure of report.failed) {
+                outputChannel.appendLine(`Gradle project ${failure.path} could not be read. ${failure.message}`);
+            }
+
+            selection.skipped.forEach((line) => outputChannel.appendLine(line));
+
+            if (selection.selected.length === 0) {
+                outputChannel.appendLine('No Gradle project with the Java plugin was found in this build.');
+            }
+
+            for (const { module, buildFile, directory } of selection.selected) {
+                const projectContext = createProjectContextFromGradle(module, await detectGradleBuildStyle(directory));
+
+                projectContextStore.add(buildFile, projectContext);
+                describeGradleInspection(module, projectContext).forEach((line) => outputChannel.appendLine(line));
+            }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
 

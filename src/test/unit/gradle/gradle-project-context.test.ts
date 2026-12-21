@@ -7,12 +7,12 @@ import type { GradleReport } from '../../../gradle/gradle-report';
 import { createProjectSummary, formatProjectSummary } from '../../../ai/project-summary';
 import { findArtifactInProjectContext } from '../../../project/project-context-lookup';
 import { collectProjectDependencies } from '../../../security/project-dependencies';
-import { SAMPLE_GRADLE_REPORT } from './gradle-report-fixture';
+import { MULTI_MODULE_GRADLE_REPORT, SAMPLE_GRADLE_REPORT } from './gradle-report-fixture';
 
 const STYLE: GradleBuildStyle = { dsl: 'kotlin', versionCatalog: false };
 
 function sample(change: (report: GradleReport) => void = () => undefined): GradleReport {
-    const report = parseGradleReport(SAMPLE_GRADLE_REPORT);
+    const report = parseGradleReport(SAMPLE_GRADLE_REPORT).modules[0];
 
     change(report);
 
@@ -105,10 +105,22 @@ suite('Gradle project context', () => {
         assert.strictEqual(context.javaConfiguration, 'unavailable');
     });
 
-    test('says that only the root project was read when there are subprojects', () => {
-        const context = createProjectContextFromGradle(sample((report) => { report.subprojectCount = 3; }), STYLE);
+    test('says which project does not use the Java plugin', () => {
+        const root = createProjectContextFromGradle(sample((report) => { report.javaProject = false; }), STYLE);
+        const module = createProjectContextFromGradle(sample((report) => { report.javaProject = false; report.path = ':docs'; }), STYLE);
 
-        assert.ok(context.warnings.some((warning) => warning.includes('3 subproject(s)') && warning.includes('root project')));
+        assert.ok(root.warnings.some((warning) => warning.startsWith('The root Gradle project does not use the Java plugin')));
+        assert.ok(module.warnings.some((warning) => warning.startsWith('The Gradle project :docs does not use the Java plugin')));
+    });
+
+    test('reads a module of a build with the dependencies of that module only', () => {
+        const build = parseGradleReport(MULTI_MODULE_GRADLE_REPORT);
+        const app = build.modules.find((module) => module.path === ':app') as GradleReport;
+        const context = createProjectContextFromGradle(app, STYLE);
+
+        assert.strictEqual(context.project.name, 'app');
+        assert.deepStrictEqual(context.declaredDependencies.map((dependency) => dependency.artifactId).sort(), ['rt', 'testkit']);
+        assert.deepStrictEqual((context.dependencyTree?.children ?? []).map((node) => node.artifactId), ['rt']);
     });
 
     test('warns and keeps going when a graph could not be resolved', () => {

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { suite, suiteSetup, suiteTeardown, test } from 'mocha';
+import { selectGradleModules } from '../../../gradle/gradle-module-selection';
 import { createProjectContextFromGradle } from '../../../gradle/gradle-project-context';
 import { detectGradleBuildStyle, GradleExecutionError, readGradleReport } from '../../../gradle/gradle-runner';
 import type { ProjectContext } from '../../../models/project-context';
@@ -95,10 +96,15 @@ gradleSuite('Gradle integration', () => {
         return folder;
     }
 
-    async function inspect(folder: string): Promise<ProjectContext> {
+    async function inspectAll(folder: string): Promise<ProjectContext[]> {
         const report = await readGradleReport(GRADLE as string, folder);
+        const selection = await selectGradleModules(report, folder);
 
-        return createProjectContextFromGradle(report, await detectGradleBuildStyle(folder));
+        return Promise.all(selection.selected.map(async ({ module, directory }) => createProjectContextFromGradle(module, await detectGradleBuildStyle(directory))));
+    }
+
+    async function inspect(folder: string): Promise<ProjectContext> {
+        return (await inspectAll(folder))[0];
     }
 
     const repositoryUri = (): string => repository.replace(/\\/g, '/').replace(/^([A-Za-z]):/, '/$1:');

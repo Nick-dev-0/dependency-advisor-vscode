@@ -3,11 +3,12 @@ import { suite, test } from 'mocha';
 import { describeGradleInspection } from '../../../gradle/gradle-inspection-text';
 import { createProjectContextFromGradle } from '../../../gradle/gradle-project-context';
 import { parseGradleReport } from '../../../gradle/gradle-report';
-import { SAMPLE_GRADLE_REPORT } from './gradle-report-fixture';
+import type { GradleReport } from '../../../gradle/gradle-report';
+import { MULTI_MODULE_GRADLE_REPORT, SAMPLE_GRADLE_REPORT } from './gradle-report-fixture';
 
 suite('Gradle inspection text', () => {
     test('writes what was read from the project', () => {
-        const report = parseGradleReport(SAMPLE_GRADLE_REPORT);
+        const report = parseGradleReport(SAMPLE_GRADLE_REPORT).modules[0];
         const lines = describeGradleInspection(report, createProjectContextFromGradle(report, { dsl: 'kotlin', versionCatalog: false }));
 
         assert.deepStrictEqual(lines, [
@@ -20,14 +21,22 @@ suite('Gradle inspection text', () => {
     });
 
     test('adds the notes about what could not be read', () => {
-        const report = parseGradleReport(SAMPLE_GRADLE_REPORT);
+        const report = parseGradleReport(SAMPLE_GRADLE_REPORT).modules[0];
 
-        report.subprojectCount = 2;
         report.java = {};
+        report.javaProject = false;
 
         const lines = describeGradleInspection(report, createProjectContextFromGradle(report, { dsl: 'groovy', versionCatalog: false }));
 
         assert.ok(lines.includes('Java target: unknown'));
-        assert.ok(lines.some((line) => line.startsWith('Note: This Gradle build has 2 subproject(s)')));
+        assert.ok(lines.some((line) => line.startsWith('Note: The root Gradle project does not use the Java plugin')));
+    });
+
+    test('names the module when the build has more than one project', () => {
+        const report = parseGradleReport(MULTI_MODULE_GRADLE_REPORT).modules.find((module) => module.path === ':core') as GradleReport;
+        const lines = describeGradleInspection(report, createProjectContextFromGradle(report, { dsl: 'groovy', versionCatalog: false }));
+
+        assert.strictEqual(lines[0], 'Module: :core');
+        assert.ok(lines.includes('Project: multi:core'));
     });
 });
