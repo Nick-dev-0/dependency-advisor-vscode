@@ -139,6 +139,7 @@ gradleSuite('Gradle integration', () => {
         assert.ok(libraryA?.children?.some((child) => child.artifactId === 'utils'));
         assert.strictEqual(treeNode(context, 'rt')?.scope, 'runtime');
         assert.strictEqual(treeNode(context, 'testkit'), undefined);
+        assert.strictEqual(treeNode(context, 'demo-bom'), undefined);
 
         const known = (artifactId: string) => context.knownDirectDependencies.find((dependency) => dependency.artifactId === artifactId);
 
