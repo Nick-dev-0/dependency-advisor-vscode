@@ -316,6 +316,12 @@ This compiles the project, runs ESLint and runs the unit tests. The same command
 npm run test:extension
 ```
 
+To run the Gradle integration tests, which use a real Gradle against small projects with a local dependency folder and need no network, set `DEPENDENCY_ADVISOR_GRADLE` to the path of a `gradle` executable first. Without it the tests are skipped. In GitHub Actions they run on Gradle 7.6, 8.14 and 9.4, and on Windows.
+
+```bash
+DEPENDENCY_ADVISOR_GRADLE=/path/to/gradle npm run test:gradle
+```
+
 Other development commands:
 
 ```bash
