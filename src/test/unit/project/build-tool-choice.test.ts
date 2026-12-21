@@ -1,7 +1,8 @@
 import * as assert from 'node:assert/strict';
+import * as path from 'node:path';
 import { suite, test } from 'mocha';
 import type { ProjectContext } from '../../../models/project-context';
-import { buildToolOfFile, filterProjectsByBuildTool, isBuildTool, resolveBuildTool } from '../../../project/build-tool-choice';
+import { buildToolOfFile, filterProjectsByBuildTool, findProjectOfFile, isBuildTool, resolveBuildTool } from '../../../project/build-tool-choice';
 import { parseWebviewMessage } from '../../../panel/panel-protocol';
 import { createMavenProjectContext } from '../maven-project-context-fixture';
 
@@ -56,5 +57,27 @@ suite('Build tool of a file', () => {
         assert.strictEqual(buildToolOfFile('POM.XML'), 'maven');
         assert.strictEqual(buildToolOfFile('pom.xml.bak'), undefined);
         assert.strictEqual(buildToolOfFile('readme.md'), undefined);
+    });
+});
+
+suite('Project of a file', () => {
+    const root = path.resolve('workspace', 'modules');
+    const project = (...parts: string[]): [string, ProjectContext] => [path.join(root, ...parts, 'build.gradle'), GRADLE];
+    const projects = [project('app'), project('core'), project('core', 'api'), project('util')];
+
+    test('finds the project whose folder holds the file', () => {
+        assert.strictEqual(findProjectOfFile(projects, path.join(root, 'app', 'src', 'Main.java'))?.[0], projects[0][0]);
+        assert.strictEqual(findProjectOfFile(projects, path.join(root, 'util', 'build.gradle'))?.[0], projects[3][0]);
+    });
+
+    test('prefers the deepest folder when projects are nested', () => {
+        assert.strictEqual(findProjectOfFile(projects, path.join(root, 'core', 'api', 'src', 'Api.java'))?.[0], projects[2][0]);
+        assert.strictEqual(findProjectOfFile(projects, path.join(root, 'core', 'src', 'Core.java'))?.[0], projects[1][0]);
+    });
+
+    test('finds nothing for a file outside every project', () => {
+        assert.strictEqual(findProjectOfFile(projects, path.join(root, 'docs', 'readme.md')), undefined);
+        assert.strictEqual(findProjectOfFile(projects, path.join(root, 'application', 'Main.java')), undefined);
+        assert.strictEqual(findProjectOfFile([], path.join(root, 'app', 'Main.java')), undefined);
     });
 });

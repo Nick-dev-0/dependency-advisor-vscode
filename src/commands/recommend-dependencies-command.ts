@@ -16,7 +16,7 @@ import { MavenCentralArtifactService } from '../maven/maven-central-artifact-ser
 import { MavenMetadataClient } from '../maven/maven-metadata-client';
 import type { ProjectContextStore } from '../project/project-context-store';
 import type { BuildTool, ProjectContext } from '../models/project-context';
-import { BUILD_TOOL_LABELS, filterProjectsByBuildTool } from '../project/build-tool-choice';
+import { BUILD_TOOL_LABELS, filterProjectsByBuildTool, findProjectOfFile } from '../project/build-tool-choice';
 import type { ArtifactSearch } from '../recommend/candidate-retrieval';
 import { raceWithAbort } from '../recommend/concurrency';
 import { Conversation } from '../recommend/conversation';
@@ -107,6 +107,14 @@ export async function chooseProject(projectContextStore: ProjectContextStore, bu
 
     if (projectContexts.length === 1) {
         return projectContexts[0][1];
+    }
+
+    // With several projects, the one that holds the open file is used. Otherwise the person is asked.
+    const activeFile = vscode.window.activeTextEditor?.document.uri;
+    const ofActiveFile = activeFile?.scheme === 'file' ? findProjectOfFile(projectContexts, activeFile.fsPath) : undefined;
+
+    if (ofActiveFile !== undefined) {
+        return ofActiveFile[1];
     }
 
     const mixed = projectContextStore.getBuildTools().length > 1 && buildTool === undefined;
