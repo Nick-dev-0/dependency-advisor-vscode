@@ -94,6 +94,20 @@ suite('Gradle runner', () => {
 
             assert.strictEqual((await detectGradleBuildStyle(folder)).versionCatalog, true);
         });
+
+        test('finds the catalog and the settings file in the folder of the build for a module', async () => {
+            const folder = await createFolder('style-module', { 'settings.gradle.kts': '', 'gradle/libs.versions.toml': '[versions]', 'core/build.gradle': '', 'app/build.gradle.kts': '', 'docs/readme.txt': '' });
+
+            assert.deepStrictEqual(await detectGradleBuildStyle(path.join(folder, 'core'), folder), { dsl: 'groovy', versionCatalog: true });
+            assert.deepStrictEqual(await detectGradleBuildStyle(path.join(folder, 'app'), folder), { dsl: 'kotlin', versionCatalog: true });
+            assert.deepStrictEqual(await detectGradleBuildStyle(path.join(folder, 'docs'), folder), { dsl: 'kotlin', versionCatalog: true });
+        });
+
+        test('does not look for a catalog inside the module', async () => {
+            const folder = await createFolder('style-module-catalog', { 'settings.gradle': '', 'core/build.gradle': '', 'core/gradle/libs.versions.toml': '[versions]' });
+
+            assert.strictEqual((await detectGradleBuildStyle(path.join(folder, 'core'), folder)).versionCatalog, false);
+        });
     });
 
     suite('failure messages', () => {

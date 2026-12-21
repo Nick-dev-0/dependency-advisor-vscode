@@ -1,11 +1,9 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ProjectContextStore } from '../project/project-context-store';
-import { selectGradleModules } from './gradle-module-selection';
 import { selectGradleBuilds } from './gradle-build-discovery';
-import { describeGradleInspection } from './gradle-inspection-text';
-import { createProjectContextFromGradle } from './gradle-project-context';
-import { detectGradleBuildStyle, findGradleWrapper, readGradleReport } from './gradle-runner';
+import { readGradleBuild } from './gradle-build-reader';
+import { findGradleWrapper } from './gradle-runner';
 
 type GradleApprovalChoice = 'run' | 'skip' | 'cancel';
 
@@ -104,24 +102,13 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
         outputChannel.appendLine(`Gradle wrapper: ${wrapper}`);
 
         try {
-            const report = await readGradleReport(wrapper, projectDirectory);
-            const selection = await selectGradleModules(report, projectDirectory);
+            const read = await readGradleBuild(wrapper, projectDirectory);
 
-            for (const failure of report.failed) {
-                outputChannel.appendLine(`Gradle project ${failure.path} could not be read. ${failure.message}`);
-            }
+            read.notes.forEach((line) => outputChannel.appendLine(line));
 
-            selection.skipped.forEach((line) => outputChannel.appendLine(line));
-
-            if (selection.selected.length === 0) {
-                outputChannel.appendLine('No Gradle project with the Java plugin was found in this build.');
-            }
-
-            for (const { module, buildFile, directory } of selection.selected) {
-                const projectContext = createProjectContextFromGradle(module, await detectGradleBuildStyle(directory));
-
-                projectContextStore.add(buildFile, projectContext);
-                describeGradleInspection(module, projectContext).forEach((line) => outputChannel.appendLine(line));
+            for (const project of read.projects) {
+                projectContextStore.add(project.buildFile, project.context);
+                project.description.forEach((line) => outputChannel.appendLine(line));
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
