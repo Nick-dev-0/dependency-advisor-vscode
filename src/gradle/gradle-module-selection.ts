@@ -42,7 +42,11 @@ export async function selectGradleModules(report: GradleBuildReport, buildDirect
 
     for (const module of report.modules) {
         if (module.buildFile === undefined) {
-            skipped.push(`Project ${module.path} was skipped because it has no build file.`);
+            // A root that only groups the modules usually has no build file, so it is not worth a line.
+            if (module.path !== ':') {
+                skipped.push(`Project ${module.path} was skipped because it has no build file.`);
+            }
+
             continue;
         }
 

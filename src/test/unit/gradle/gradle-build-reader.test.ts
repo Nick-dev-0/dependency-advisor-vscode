@@ -42,7 +42,7 @@ suite('Gradle build reader', () => {
         assert.deepStrictEqual(read.projects.map((project) => project.context.project.name), ['app', 'core', 'util']);
         assert.deepStrictEqual(read.projects.map((project) => project.buildFile), ['app', 'core', 'util'].map((name) => path.join(root, name, 'build.gradle')));
         assert.deepStrictEqual(read.projects.map((project) => project.context.snippetStyle), Array(3).fill({ buildTool: 'gradle', dsl: 'groovy', versionCatalog: true }));
-        assert.deepStrictEqual(read.notes, ['Project : was skipped because it has no build file.']);
+        assert.deepStrictEqual(read.notes, []);
         assert.strictEqual(read.projects[0].description[0], 'Module: :app');
     });
 

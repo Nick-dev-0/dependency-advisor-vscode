@@ -74,7 +74,14 @@ suite('Gradle module selection', () => {
         const selection = await selectGradleModules(build(root, [module(root, ':', { java: false, buildFile: null }), module(root, ':app', { java: false })]), root);
 
         assert.deepStrictEqual(selection.selected, []);
-        assert.ok(selection.skipped.includes('Project : was skipped because it has no build file.'));
+        assert.deepStrictEqual(selection.skipped, []);
+    });
+
+    test('says when a module that is not the root has no build file', async () => {
+        const selection = await selectGradleModules(build(root, [module(root, ':app'), module(root, ':docs', { buildFile: null })]), root);
+
+        assert.deepStrictEqual(selection.selected.map((entry) => entry.module.path), [':app']);
+        assert.deepStrictEqual(selection.skipped, ['Project :docs was skipped because it has no build file.']);
     });
 
     test('leaves out a project whose files are outside the build folder', async () => {
