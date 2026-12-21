@@ -4,6 +4,7 @@ import { prepareChatProvider } from '../ai/chat-provider-factory';
 import { findAiProvider } from '../ai/ai-providers';
 import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
+import type { BuildTool } from '../models/project-context';
 import { detectWorkspaceBuildTools } from '../project/workspace-build-tools';
 import { chooseProject, conversationKey, createJavaFitChecker, createPackageHealthChecker, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
 import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
@@ -29,7 +30,8 @@ export const PANEL_VIEW_ID = 'dependencyAdvisor.panel';
 
 export interface PanelOptions {
     projectContextStore: ProjectContextStore;
-    ensureProjectContext: () => Promise<boolean>;
+    // Inspects the given build tool only. Every build tool when none is given.
+    ensureProjectContext: (buildTool: BuildTool | undefined) => Promise<boolean>;
     ai: AiSetupDependencies;
     outputChannel: vscode.OutputChannel;
     secretsChanged: (listener: () => void) => vscode.Disposable;
@@ -73,7 +75,7 @@ function createActions(options: PanelOptions): PanelActions {
                 return { kind: 'declined' };
             }
 
-            if (!await options.ensureProjectContext()) {
+            if (!await options.ensureProjectContext(buildTool)) {
                 return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
             }
 
@@ -131,7 +133,7 @@ function createActions(options: PanelOptions): PanelActions {
                 coordinates = [{ groupId: request.groupId, artifactId: request.artifactId, version: request.version }];
                 title = `${request.groupId}:${request.artifactId} ${request.version}`;
             } else {
-                if (!await options.ensureProjectContext()) {
+                if (!await options.ensureProjectContext(buildTool)) {
                     return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
                 }
 

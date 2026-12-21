@@ -2,18 +2,20 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { registerMavenCentralSearchCommand } from './commands/maven-central-search-command';
 import { inspectWorkspace } from './project/workspace-inspector';
+import { buildToolOfFile } from './project/build-tool-choice';
+import { InspectionCoordinator } from './project/inspection-coordinator';
 import { ProjectContextStore } from './project/project-context-store';
+import type { BuildTool } from './models/project-context';
 import { clearJarIndexCache } from './maven/jar-index-cache';
 import { registerAiSetupCommands } from './ai/vscode-ai-setup';
 import { registerRecommendDependenciesCommand } from './commands/recommend-dependencies-command';
 import { registerDependencyAdvisorPanel } from './panel/vscode-panel';
 
-const BUILD_FILE_NAMES = new Set(['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'libs.versions.toml']);
 const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml}';
 
 function isBuildFileUri(uri: vscode.Uri): boolean {
     return uri.scheme === 'file'
-        && BUILD_FILE_NAMES.has(path.basename(uri.fsPath).toLowerCase());
+        && buildToolOfFile(path.basename(uri.fsPath)) !== undefined;
 }
 
 function isBuildFileEditor(editor: vscode.TextEditor | undefined): boolean {
@@ -29,33 +31,36 @@ export function activate(context: vscode.ExtensionContext): void {
 
     context.subscriptions.push(outputChannel);
 
-    let inspectionPromise: Promise<boolean> | undefined;
-    let hasCompletedInspection = false;
     let hasTriggeredAutomaticInspection = false;
-    let inspectionRevision = 0;
 
-    const invalidateProjectContext = (): void => {
-        inspectionRevision++;
-        hasCompletedInspection = false;
-        projectContextStore.clear();
-    };
+    const coordinator = new InspectionCoordinator(
+        projectContextStore,
+        (buildTools, showCompletionMessage) => inspectWorkspace(outputChannel, projectContextStore, { buildTools, showCompletionMessage, cacheDirectory: jarIndexCacheDirectory }),
+        () => {
+            vscode.window.showWarningMessage('A build file or workspace change occurred during the inspection. The inspection results were discarded. Run the command again to refresh project context.');
+        }
+    );
 
     const buildFileWatcher = vscode.workspace.createFileSystemWatcher(BUILD_FILE_GLOB);
+    const invalidateFile = (uri: vscode.Uri): void => {
+        coordinator.invalidate(buildToolOfFile(path.basename(uri.fsPath)));
+    };
 
     context.subscriptions.push(
         buildFileWatcher,
-        buildFileWatcher.onDidChange(() => invalidateProjectContext()),
-        buildFileWatcher.onDidCreate(() => invalidateProjectContext()),
-        buildFileWatcher.onDidDelete(() => invalidateProjectContext()),
+        buildFileWatcher.onDidChange((uri) => invalidateFile(uri)),
+        buildFileWatcher.onDidCreate((uri) => invalidateFile(uri)),
+        buildFileWatcher.onDidDelete((uri) => invalidateFile(uri)),
         vscode.workspace.onDidSaveTextDocument((document) => {
             if (isBuildFileUri(document.uri) && vscode.workspace.getWorkspaceFolder(document.uri)) {
-                invalidateProjectContext();
+                invalidateFile(document.uri);
             }
         }),
-        vscode.workspace.onDidChangeWorkspaceFolders(() => invalidateProjectContext())
+        vscode.workspace.onDidChangeWorkspaceFolders(() => coordinator.invalidate())
     );
 
-    const runProjectInspection = async (force: boolean, showCompletionMessage: boolean): Promise<boolean> => {
+    // Without build tools, every one of them is inspected. With them, only those.
+    const runProjectInspection = async (buildTools: readonly BuildTool[] | undefined, force: boolean, showCompletionMessage: boolean): Promise<boolean> => {
         if (!vscode.workspace.isTrusted) {
             // Maven and Gradle run project code, so they are only started in a trusted workspace.
             if (showCompletionMessage) {
@@ -65,61 +70,19 @@ export function activate(context: vscode.ExtensionContext): void {
             return false;
         }
 
-        if (inspectionPromise) {
-            return await inspectionPromise;
-        }
-
-        if (!force && hasCompletedInspection) {
-            return true;
-        }
-
-        hasCompletedInspection = false;
-
-        const revisionAtStart = inspectionRevision;
-
-        const currentInspection = (async (): Promise<boolean> => {
-            try {
-                const inspectionCompleted = await inspectWorkspace(
-                    outputChannel,
-                    projectContextStore,
-                    { showCompletionMessage, cacheDirectory: jarIndexCacheDirectory }
-                );
-
-                if (!inspectionCompleted) {
-                    return false;
-                }
-
-                if (revisionAtStart !== inspectionRevision) {
-                    projectContextStore.clear();
-                    hasCompletedInspection = false;
-
-                    vscode.window.showWarningMessage('A build file or workspace change occurred during the inspection. The inspection results were discarded. Run the command again to refresh project context.');
-
-                    return false;
-                }
-
-                hasCompletedInspection = true;
-                return true;
-            } finally {
-                inspectionPromise = undefined;
-            }
-        })();
-
-        inspectionPromise = currentInspection;
-
-        return await currentInspection;
+        return await coordinator.ensure({ ...(buildTools === undefined ? {} : { buildTools }), force, showCompletionMessage });
     };
 
     registerMavenCentralSearchCommand(
         context,
         projectContextStore,
-        () => runProjectInspection(false, false)
+        () => runProjectInspection(undefined, false, false)
     );
 
     const inspectProjectCommand = vscode.commands.registerCommand(
         'dependency-advisor.inspectCurrentProject', async () => {
             hasTriggeredAutomaticInspection = true;
-            await runProjectInspection(true, true);
+            await runProjectInspection(undefined, true, true);
         }
     );
 
@@ -142,7 +105,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     registerRecommendDependenciesCommand(context, {
         projectContextStore,
-        ensureProjectContext: () => runProjectInspection(false, false),
+        ensureProjectContext: () => runProjectInspection(undefined, false, false),
         ai: aiDependencies,
         outputChannel,
         state: context.globalState
@@ -150,21 +113,28 @@ export function activate(context: vscode.ExtensionContext): void {
 
     registerDependencyAdvisorPanel(context, {
         projectContextStore,
-        ensureProjectContext: () => runProjectInspection(false, false),
+        ensureProjectContext: (buildTool) => runProjectInspection(buildTool === undefined ? undefined : [buildTool], false, false),
         ai: aiDependencies,
         outputChannel,
         secretsChanged: (listener) => context.secrets.onDidChange(() => listener()),
         state: context.globalState
     });
 
+    // Opening a build file reads the projects of its own build tool. The other one is read when it is needed.
     const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {
-        if (hasTriggeredAutomaticInspection || !isBuildFileEditor(editor)) {
+        if (hasTriggeredAutomaticInspection || editor === undefined || !isBuildFileEditor(editor)) {
+            return;
+        }
+
+        const buildTool = buildToolOfFile(path.basename(editor.document.uri.fsPath));
+
+        if (buildTool === undefined) {
             return;
         }
 
         hasTriggeredAutomaticInspection = true;
 
-        void vscode.commands.executeCommand('dependency-advisor.inspectCurrentProject').then(undefined, (error: unknown) => {
+        runProjectInspection([buildTool], false, true).then(undefined, (error: unknown) => {
             vscode.window.showErrorMessage(`Dependency Advisor could not start the inspection: ${error instanceof Error ? error.message : String(error)}`);
         });
     };
@@ -172,8 +142,11 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
         vscode.window.onDidChangeActiveTextEditor(triggerAutomaticInspection),
         vscode.workspace.onDidGrantWorkspaceTrust(() => {
-            if (isBuildFileEditor(vscode.window.activeTextEditor)) {
-                void runProjectInspection(false, false);
+            const editor = vscode.window.activeTextEditor;
+            const buildTool = editor === undefined ? undefined : buildToolOfFile(path.basename(editor.document.uri.fsPath));
+
+            if (buildTool !== undefined) {
+                void runProjectInspection([buildTool], false, false);
             }
         })
     );
