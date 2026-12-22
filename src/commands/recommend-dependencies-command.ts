@@ -100,7 +100,7 @@ export async function chooseProject(projectContextStore: ProjectContextStore, bu
         void vscode.window.showInformationMessage(
             buildTool !== undefined && allContexts.length > 0
                 ? `Dependency Advisor: No ${BUILD_TOOL_LABELS[buildTool]} project could be read. See the Dependency Advisor Output channel for details.`
-                : 'Dependency Advisor: No Maven or Gradle project was found. Open a folder that contains a pom.xml or a Gradle build and try again.'
+                : 'Dependency Advisor: No Maven or Gradle project could be read. Open a folder that contains a pom.xml or a Gradle build, or see the Dependency Advisor Output channel for details.'
         );
         return undefined;
     }

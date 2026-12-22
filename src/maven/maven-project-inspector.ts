@@ -20,6 +20,8 @@ import { JarIndexCache } from './jar-index-cache';
 export interface MavenProjectInspectionOptions {
     showCompletionMessage?: boolean;
     cacheDirectory?: string;
+    // False keeps what is already in the Output channel.
+    clearOutput?: boolean;
 }
 
 type MavenAnalysisApprovalChoice = 'run' | 'skip' | 'cancel';
@@ -180,7 +182,12 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
 
     const pomFiles = await vscode.workspace.findFiles('**/pom.xml');
 
-    outputChannel.clear();
+    if (options.clearOutput === false) {
+        outputChannel.appendLine('');
+    } else {
+        outputChannel.clear();
+    }
+
     outputChannel.appendLine('Dependency Advisor - Current Workspace');
     outputChannel.appendLine(`Detected ${workspaceFolders.length} workspace folder(s).`);
     outputChannel.appendLine('');

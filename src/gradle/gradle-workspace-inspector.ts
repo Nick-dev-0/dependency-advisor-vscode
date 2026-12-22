@@ -38,12 +38,15 @@ async function requestGradleApproval(): Promise<GradleApprovalChoice> {
     return selected?.choice ?? 'cancel';
 }
 
+// 'failed' means that there are Gradle builds but not one project could be read from them.
+export type GradleInspectionResult = 'done' | 'failed' | 'cancelled';
+
 // Replaces the Gradle projects in the store and leaves the Maven projects as they are.
-export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore): Promise<boolean> {
+export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore): Promise<GradleInspectionResult> {
     if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
         projectContextStore.clearBuildTool('gradle');
 
-        return true;
+        return 'done';
     }
 
     const ignored = '**/{node_modules,.gradle,build,buildSrc}/**';
@@ -56,7 +59,7 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
     if (builds.length === 0) {
         projectContextStore.clearBuildTool('gradle');
 
-        return true;
+        return 'done';
     }
 
     outputChannel.appendLine(`Found ${builds.length} Gradle build(s).`);
@@ -66,7 +69,7 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
 
     // Cancelling leaves the projects that were read before as they are.
     if (approval === 'cancel') {
-        return false;
+        return 'cancelled';
     }
 
     projectContextStore.clearBuildTool('gradle');
@@ -75,7 +78,7 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
         outputChannel.appendLine('Gradle projects were skipped.');
         outputChannel.appendLine('');
 
-        return true;
+        return 'done';
     }
 
     for (const build of builds) {
@@ -119,5 +122,5 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
         outputChannel.appendLine('');
     }
 
-    return true;
+    return projectContextStore.getBuildTools().includes('gradle') ? 'done' : 'failed';
 }
