@@ -105,7 +105,19 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
         outputChannel.appendLine(`Gradle wrapper: ${wrapper}`);
 
         try {
-            const read = await readGradleBuild(wrapper, projectDirectory);
+            // Gradle can take minutes on the first run, so the person is shown that it is still working.
+            const read = await vscode.window.withProgress(
+                {
+                    location: vscode.ProgressLocation.Notification,
+                    title: `Dependency Advisor: Analyzing ${path.basename(projectDirectory)}`,
+                    cancellable: false
+                },
+                async (progress) => {
+                    progress.report({ message: 'Reading the Gradle dependencies. The first run can take a while.' });
+
+                    return await readGradleBuild(wrapper, projectDirectory);
+                }
+            );
 
             read.notes.forEach((line) => outputChannel.appendLine(line));
 
