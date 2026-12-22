@@ -99,14 +99,11 @@ suite('Gradle module selection', () => {
         assert.deepStrictEqual(selection.selected.map((entry) => entry.module.path), [':app']);
     });
 
-    test('compares real paths and stores the project under the folder that was given', async function () {
-        if (process.platform === 'win32') {
-            this.skip();
-        }
-
+    test('compares real paths and stores the project under the folder that was given', async () => {
         const link = path.join(path.dirname(root), `${path.basename(root)}-link`);
 
-        await symlink(root, link, 'dir');
+        // A junction needs no extra rights on Windows. Other systems ignore the type and make a symbolic link.
+        await symlink(root, link, 'junction');
 
         try {
             // Gradle reports the real folder while VS Code found the build through the link.
