@@ -46,6 +46,12 @@ export interface SiblingDependency {
     modules: string[];
 }
 
+export interface CatalogLibrary {
+    // The part after libs. in a build file.
+    accessor: string;
+    version?: string;
+}
+
 // What the recommendation pipeline needs to know about a project, whatever build tool it uses.
 export interface ProjectContext {
     buildTool: BuildTool;
@@ -67,4 +73,6 @@ export interface ProjectContext {
     snippetStyle: SnippetStyle;
     // Only for builds with several modules.
     siblingDependencies?: SiblingDependency[];
+    // Libraries the Gradle version catalog already has, keyed by groupId:artifactId.
+    catalogLibraries?: ReadonlyMap<string, CatalogLibrary>;
 }

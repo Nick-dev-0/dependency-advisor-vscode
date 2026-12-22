@@ -60,7 +60,16 @@ export interface GradleModuleFailure {
     message: string;
 }
 
+export interface GradleCatalogLibrary {
+    // As Gradle reports it, for example junit.jupiter
+    alias: string;
+    group: string;
+    name: string;
+    version?: string;
+}
+
 export interface GradleBuildReport {
+    catalog: GradleCatalogLibrary[];
     gradleVersion: string;
     rootDirectory: string;
     modules: GradleReport[];
@@ -80,6 +89,9 @@ const MAX_DEPTH = 64;
 const MAX_NODES = 20_000;
 const MAX_DECLARED = 2_000;
 const MAX_MODULES = 200;
+const MAX_CATALOG_LIBRARIES = 500;
+// The alias is written into a snippet the person copies, so only the characters Gradle allows are accepted.
+const CATALOG_ALIAS = /^[a-zA-Z][a-zA-Z0-9._-]{0,199}$/;
 const MAX_PATH_LENGTH = 1_024;
 const GRAPH_NAMES: readonly GradleGraphName[] = ['compileClasspath', 'runtimeClasspath', 'testRuntimeClasspath'];
 
@@ -231,6 +243,22 @@ function parseModule(raw: Json, gradleVersion: string): GradleReport {
     };
 }
 
+function parseCatalog(raw: unknown): GradleCatalogLibrary[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+
+    return raw.slice(0, MAX_CATALOG_LIBRARIES).flatMap((entry): GradleCatalogLibrary[] => {
+        if (!isObject(entry) || typeof entry.alias !== 'string' || !CATALOG_ALIAS.test(entry.alias)) {
+            return [];
+        }
+
+        const version = optionalText(entry.version, 'catalog.version');
+
+        return [{ alias: entry.alias, group: text(entry.group, 'catalog.group'), name: text(entry.name, 'catalog.name'), ...(version === undefined ? {} : { version }) }];
+    });
+}
+
 export function parseGradleReport(content: string): GradleBuildReport {
     let raw: unknown;
 
@@ -261,5 +289,5 @@ export function parseGradleReport(content: string): GradleBuildReport {
         modules.push(parseModule(entry, gradleVersion));
     }
 
-    return { gradleVersion, rootDirectory: pathText(raw.rootDirectory, 'rootDirectory'), modules, failed };
+    return { gradleVersion, rootDirectory: pathText(raw.rootDirectory, 'rootDirectory'), modules, failed, catalog: parseCatalog(raw.catalog) };
 }

@@ -76,5 +76,16 @@ export async function readGradleBuild(wrapper: string, buildDirectory: string, r
 
     addSiblingDependencies(projects);
 
+    if (report.catalog.length > 0) {
+        const libraries = new Map(report.catalog.map((library) => [`${library.group}:${library.name}`, {
+            accessor: library.alias.replace(/[-_]/g, '.'),
+            ...(library.version === undefined ? {} : { version: library.version })
+        }]));
+
+        for (const project of projects) {
+            project.context.catalogLibraries = libraries;
+        }
+    }
+
     return { projects, notes };
 }

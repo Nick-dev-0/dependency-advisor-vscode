@@ -296,7 +296,7 @@ export async function recommendDependencies(
             reason: withNames(pick.reason),
             ...(pick.tradeoffs === undefined ? {} : { tradeoffs: withNames(pick.tradeoffs) }),
             confidence: pick.confidence,
-            snippet: createDependencySnippet(entry.groupId, entry.artifactId, entry.versionManaged ? undefined : entry.version, pick.scope, projectContext.snippetStyle)
+            snippet: createDependencySnippet(entry.groupId, entry.artifactId, entry.versionManaged ? undefined : entry.version, pick.scope, projectContext.snippetStyle, projectContext.catalogLibraries?.get(`${entry.groupId}:${entry.artifactId}`))
         };
     });
 

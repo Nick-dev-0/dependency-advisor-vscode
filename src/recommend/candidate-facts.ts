@@ -47,11 +47,13 @@ export function buildCandidateFacts(candidates: readonly RetrievedCandidate[], p
             ? undefined
             : projectContext.siblingDependencies?.find((dependency) => dependency.groupId === candidate.groupId && dependency.artifactId === candidate.artifactId);
 
+        const catalogVersion = presence.status === 'direct' ? undefined : projectContext.catalogLibraries?.get(`${candidate.groupId}:${candidate.artifactId}`)?.version;
+
         const facts: CandidateFacts = {
             id: `c${index + 1}`,
             groupId: candidate.groupId,
             artifactId: candidate.artifactId,
-            version: managedVersion ?? sibling?.version ?? candidate.version,
+            version: managedVersion ?? sibling?.version ?? catalogVersion ?? candidate.version,
             versionManaged: managedVersion !== undefined,
             presence: presence.status
         };

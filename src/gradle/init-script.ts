@@ -228,7 +228,35 @@ gradle.rootProject { root ->
                 throw new GradleException('The dependencyAdvisorOutput property is missing.')
             }
 
+            // The entries of the version catalog, so an entry that exists is not written a second time.
+            def catalog = []
+
+            try {
+                def libs = root.extensions.findByName('versionCatalogs')?.find('libs')
+
+                if (libs != null && libs.isPresent()) {
+                    libs.get().libraryAliases.take(500).each { alias ->
+                        libs.get().findLibrary(alias).ifPresent { provider ->
+                            def library = provider.get()
+                            def constraint = library.versionConstraint
+                            def version = [constraint.strictVersion, constraint.requiredVersion, constraint.preferredVersion].find { it }
+                            def entry = [alias: alias, group: library.module.group, name: library.module.name]
+
+                            if (version != null) {
+                                entry.version = version
+                            }
+
+                            catalog.add(entry)
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Without the entries, a new one is suggested.
+                catalog.clear()
+            }
+
             def report = [
+                catalog      : catalog,
                 schema       : 2,
                 gradleVersion: gradle.gradleVersion,
                 rootDirectory: root.projectDir.absolutePath,
