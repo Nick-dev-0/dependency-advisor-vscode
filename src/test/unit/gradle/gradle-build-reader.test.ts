@@ -46,6 +46,17 @@ suite('Gradle build reader', () => {
         assert.strictEqual(read.projects[0].description[0], 'Module: :app');
     });
 
+    test('tells each project what the other modules use and it does not', async () => {
+        const read = await readGradleBuild('/project/gradlew', root, gradleThatReports());
+        const [app, core] = read.projects.map((project) => project.context);
+        const names = (context: typeof app): string[] => (context.siblingDependencies ?? []).map((dependency) => dependency.artifactId).sort();
+        const own = new Set(app.declaredDependencies.map((dependency) => dependency.artifactId));
+
+        assert.ok(names(app).includes('lib-a'));
+        assert.ok(names(app).every((name) => !own.has(name)));
+        assert.deepStrictEqual(core.siblingDependencies?.find((dependency) => dependency.artifactId === 'rt')?.modules, ['app']);
+    });
+
     test('says so when no project could be read', async () => {
         const nothing: CommandRunner = async (_executable, args) => {
             const output = args.find((argument) => argument.startsWith('-PdependencyAdvisorOutput='))?.split('=').slice(1).join('=') as string;

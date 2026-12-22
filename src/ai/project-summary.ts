@@ -26,7 +26,11 @@ export interface ProjectSummary {
     transitiveDependencyCount?: number;
     dependencies: ProjectSummaryDependency[];
     omittedDependencyCount: number;
+    // Libraries that other modules of the same build use, as one line each.
+    otherModuleDependencies?: string[];
 }
+
+const MAX_OTHER_MODULE_DEPENDENCIES = 40;
 
 type CleanText = (value: string) => string;
 
@@ -76,7 +80,11 @@ export function createProjectSummary(projectContext: ProjectContext, options: Pr
         managedDependencyCount: projectContext.managedDependencyCount,
         ...(projectContext.dependencyTree === undefined ? {} : { transitiveDependencyCount: countTransitiveDependencies(projectContext.dependencyTree) }),
         dependencies: allDependencies.slice(0, maxDependencies),
-        omittedDependencyCount: Math.max(0, allDependencies.length - maxDependencies)
+        omittedDependencyCount: Math.max(0, allDependencies.length - maxDependencies),
+        ...(projectContext.siblingDependencies === undefined || maxDependencies === 0 ? {} : {
+            otherModuleDependencies: projectContext.siblingDependencies.slice(0, MAX_OTHER_MODULE_DEPENDENCIES)
+                .map((dependency) => `${formatCoordinate([dependency.groupId, dependency.artifactId], clean)} ${clean(dependency.version)} (${clean(dependency.modules.join(', '))})`)
+        })
     };
 }
 
@@ -112,6 +120,11 @@ export function formatProjectSummary(summary: ProjectSummary): string {
 
     if (summary.omittedDependencyCount > 0) {
         lines.push(`- ... and ${summary.omittedDependencyCount} more not shown`);
+    }
+
+    if (summary.otherModuleDependencies !== undefined) {
+        lines.push('Used by other modules of this build:');
+        summary.otherModuleDependencies.forEach((dependency) => lines.push(`- ${dependency}`));
     }
 
     return lines.join('\n');

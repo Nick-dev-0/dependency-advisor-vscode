@@ -149,4 +149,12 @@ suite('Gradle report', () => {
 
         assert.throws(() => parseGradleReport(text), /unexpected format/);
     });
+
+    test('drops catalog entries with an alias that could not be written in a build file', () => {
+        const report = parseGradleReport(mutatedBuild((value) => {
+            value.catalog = [{ alias: 'junit.jupiter', group: 'g', name: 'a', version: '1' }, { alias: 'x); evil(', group: 'g', name: 'b' }];
+        }));
+
+        assert.deepStrictEqual(report.catalog, [{ alias: 'junit.jupiter', group: 'g', name: 'a', version: '1' }]);
+    });
 });

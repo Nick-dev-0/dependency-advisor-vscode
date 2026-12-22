@@ -1,4 +1,4 @@
-import type { SnippetStyle } from '../models/project-context';
+import type { CatalogLibrary, SnippetStyle } from '../models/project-context';
 import type { DependencyScope } from './recommendation-schemas';
 
 const MAVEN_STYLE: SnippetStyle = { buildTool: 'maven' };
@@ -60,9 +60,19 @@ function createMavenSnippet(groupId: string, artifactId: string, version: string
     ].join('\n');
 }
 
-function createGradleSnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope, style: Extract<SnippetStyle, { buildTool: 'gradle' }>): string {
+function createGradleSnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope, style: Extract<SnippetStyle, { buildTool: 'gradle' }>, catalogLibrary?: CatalogLibrary): string {
     const configuration = GRADLE_CONFIGURATION[scope];
     const buildFile = style.dsl === 'kotlin' ? 'build.gradle.kts' : 'build.gradle';
+
+    // An entry with the same version is used as it is, so the catalog does not need a change.
+    if (style.versionCatalog && catalogLibrary !== undefined && catalogLibrary.version === version) {
+        const accessor = `libs.${withoutControlCharacters(catalogLibrary.accessor)}`;
+
+        return [
+            `// ${buildFile}, the version catalog already has this library`,
+            style.dsl === 'kotlin' ? `${configuration}(${accessor})` : `${configuration} ${accessor}`
+        ].join('\n');
+    }
 
     if (style.versionCatalog) {
         const alias = createCatalogAlias(artifactId);
@@ -88,8 +98,8 @@ function createGradleSnippet(groupId: string, artifactId: string, version: strin
         : `${configuration} '${groovyString(coordinate)}'`;
 }
 
-export function createDependencySnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope, style: SnippetStyle = MAVEN_STYLE): string {
+export function createDependencySnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope, style: SnippetStyle = MAVEN_STYLE, catalogLibrary?: CatalogLibrary): string {
     return style.buildTool === 'gradle'
-        ? createGradleSnippet(groupId, artifactId, version, scope, style)
+        ? createGradleSnippet(groupId, artifactId, version, scope, style, catalogLibrary)
         : createMavenSnippet(groupId, artifactId, version, scope);
 }

@@ -192,7 +192,7 @@ gradleSuite('Gradle integration', () => {
         const module = (dependencies: string): string => `plugins { id 'java-library' }\nrepositories { maven { url = uri('${repo}') } }\ndependencies {\n${dependencies}\n}\n`;
         const folder = await createProject('modules', {
             'settings.gradle': "rootProject.name = 'modules'\ninclude 'app', 'core', 'util'\n",
-            'gradle/libs.versions.toml': '[versions]\n'
+            'gradle/libs.versions.toml': '[libraries]\nlib-a = { module = "org.demo:lib-a", version = "1.0" }\n'
         });
 
         for (const [name, dependencies] of Object.entries({
@@ -214,6 +214,8 @@ gradleSuite('Gradle integration', () => {
         // The root has no Java plugin, so it is left out.
         assert.deepStrictEqual([...byName.keys()].sort(), ['app', 'core', 'util']);
         assert.deepStrictEqual(names(byName.get('app')), ['rt']);
+        assert.deepStrictEqual(byName.get('app')?.catalogLibraries?.get('org.demo:lib-a'), { accessor: 'lib.a', version: '1.0' });
+        assert.deepStrictEqual(byName.get('app')?.siblingDependencies?.find((dependency) => dependency.artifactId === 'lib-a')?.modules, ['core']);
         assert.deepStrictEqual(names(byName.get('core')), ['lib-a']);
         assert.deepStrictEqual(names(byName.get('util')), ['testkit']);
         assert.deepStrictEqual(byName.get('app')?.declaredDependencies.map((dependency) => dependency.artifactId).sort(), ['rt', 'testkit']);

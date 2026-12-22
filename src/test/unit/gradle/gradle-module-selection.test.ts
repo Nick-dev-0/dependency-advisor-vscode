@@ -27,7 +27,7 @@ function module(root: string, modulePath: string, options: { java?: boolean; bui
 }
 
 function build(root: string, modules: GradleReport[]): GradleBuildReport {
-    return { gradleVersion: '8.14.3', rootDirectory: root, modules, failed: [] };
+    return { gradleVersion: '8.14.3', rootDirectory: root, modules, failed: [], catalog: [] };
 }
 
 suite('Gradle module selection', () => {

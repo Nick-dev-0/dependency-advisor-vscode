@@ -20,6 +20,8 @@ export interface CandidateFacts {
     lastReleased?: string;
     monthsSinceRelease?: number;
     versionCount?: number;
+    // The other modules of the build that use this library.
+    usedByModules?: string[];
 }
 
 // Months are counted as whole periods of about 30 days, so zero can still fall in the previous calendar month.
@@ -40,14 +42,25 @@ export function buildCandidateFacts(candidates: readonly RetrievedCandidate[], p
         const presence = findArtifactInProjectContext(candidate, projectContext);
         const managedVersion = findManagedVersion(candidate, projectContext);
 
+        // A library another module already uses is offered at that version, so the build stays consistent.
+        const sibling = presence.status === 'direct'
+            ? undefined
+            : projectContext.siblingDependencies?.find((dependency) => dependency.groupId === candidate.groupId && dependency.artifactId === candidate.artifactId);
+
+        const catalogVersion = presence.status === 'direct' ? undefined : projectContext.catalogLibraries?.get(`${candidate.groupId}:${candidate.artifactId}`)?.version;
+
         const facts: CandidateFacts = {
             id: `c${index + 1}`,
             groupId: candidate.groupId,
             artifactId: candidate.artifactId,
-            version: managedVersion ?? candidate.version,
+            version: managedVersion ?? sibling?.version ?? catalogVersion ?? candidate.version,
             versionManaged: managedVersion !== undefined,
             presence: presence.status
         };
+
+        if (sibling !== undefined) {
+            facts.usedByModules = sibling.modules;
+        }
 
         if (facts.version !== candidate.version) {
             facts.newestVersion = candidate.version;
