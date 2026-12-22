@@ -69,6 +69,8 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - Builds with several modules are read with one Gradle run. Each module with the Java plugin becomes a project of its own, and a root that only groups modules is left out. With several projects, the one that holds the open file is used, and the extension asks which one when no project holds it.
 - Each module shows only its own libraries. A dependency on another module of the build, such as `project(":core")`, is not a library, so what that module brings in shows up in that module.
 - The version catalog is looked for in the folder of the build, and the build file of each module decides between Kotlin and Groovy.
+- A library that other modules already use is offered at their version, so the modules stay consistent. The model is told the names and versions of those libraries.
+- When the version catalog already has the recommended library at that version, the snippet only has the line for the build file.
 - Included builds, `buildSrc`, Android modules and Kotlin Multiplatform modules are not read. Modules whose folder is outside the build folder are skipped with a note.
 - A project without a Gradle Wrapper is skipped with a note. Add one with `gradle wrapper`.
 - When a workspace has both Maven and Gradle projects, the panel shows a **Build tool** dropdown so you choose which one recommendations and checks use. Only the chosen build tool is run, and the other one is left alone until you choose it. The dropdown follows the workspace, so it appears or goes away when you add or delete a `pom.xml` or a Gradle build file.
