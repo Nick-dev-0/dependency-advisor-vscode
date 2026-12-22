@@ -9,6 +9,7 @@ export function describeGradleInspection(report: GradleReport, projectContext: P
         : `${projectContext.javaTargetVersion} (${projectContext.javaConfiguration})`;
 
     return [
+        ...(report.path === ':' ? [] : [`Module: ${report.path}`]),
         `Gradle version: ${report.gradleVersion}`,
         `Project: ${projectContext.project.groupId === undefined ? '' : `${projectContext.project.groupId}:`}${projectContext.project.name}`,
         `Java target: ${javaText}`,

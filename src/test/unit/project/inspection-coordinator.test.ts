@@ -12,7 +12,7 @@ class Harness {
     public readonly store = new ProjectContextStore();
     public readonly runs: Array<{ buildTools: BuildTool[]; message: boolean }> = [];
     public discardedCount = 0;
-    public result = true;
+    public result: boolean | { retry: BuildTool[] } = true;
     public duringRun: () => Promise<void> = async () => undefined;
 
     public readonly coordinator = new InspectionCoordinator(
@@ -247,5 +247,37 @@ suite('Inspection coordinator', () => {
         assert.strictEqual(await cancelled, false);
         assert.strictEqual(await other, true);
         assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven'], ['gradle']]);
+    });
+
+    test('reads a build tool again when it could not be read', async () => {
+        const harness = new Harness();
+
+        harness.result = { retry: ['gradle'] };
+
+        assert.strictEqual(await harness.coordinator.ensure(), true);
+
+        harness.result = true;
+        await harness.coordinator.ensure();
+        await harness.coordinator.ensure();
+
+        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven', 'gradle'], ['gradle']]);
+    });
+
+    test('does not repeat a failed read for a request that waited for it', async () => {
+        const harness = new Harness();
+        let release: () => void = () => undefined;
+
+        harness.result = { retry: ['gradle'] };
+        harness.duringRun = () => new Promise((resolve) => {
+            release = resolve;
+        });
+
+        const first = harness.coordinator.ensure({ buildTools: ['gradle'] });
+        const waiting = harness.coordinator.ensure({ buildTools: ['gradle'] });
+
+        release();
+
+        assert.deepStrictEqual(await Promise.all([first, waiting]), [true, true]);
+        assert.strictEqual(harness.runs.length, 1);
     });
 });

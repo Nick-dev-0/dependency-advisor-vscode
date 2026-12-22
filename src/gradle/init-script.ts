@@ -9,16 +9,217 @@ import org.gradle.api.attributes.Category
 // Dependency Advisor reads the dependency graph Gradle resolved and writes it as JSON.
 // It only reads. It does not change the build or any project file.
 gradle.rootProject { root ->
+    def results = java.util.Collections.synchronizedList([])
+
+    def messageOf = { Throwable error ->
+        Throwable cause = error
+        while (cause.cause != null && cause.cause != cause) {
+            cause = cause.cause
+        }
+        String text = (cause.message ?: error.message ?: error.class.name).toString()
+        return text.readLines().first().take(300)
+    }
+
+    // Older Gradle versions hand out the category as plain text, so it is read by its name and not by its type.
+    def categoryName = { attributes ->
+        if (attributes == null) {
+            return null
+        }
+
+        def key = attributes.keySet().find { it.name == 'org.gradle.category' }
+        def value = key == null ? null : attributes.getAttribute(key)
+
+        return value == null ? null : (value instanceof org.gradle.api.Named ? value.name : value.toString())
+    }
+
+    def isPlatformCategory = { String category ->
+        return category == Category.REGULAR_PLATFORM || category == Category.ENFORCED_PLATFORM
+    }
+
+    def isPlatformVariant = { variant ->
+        return isPlatformCategory(categoryName(variant?.attributes))
+    }
+
+    // Reads one project. It runs inside the task of that project, so the project resolves its own configurations.
+    def readModule = { org.gradle.api.Project module ->
+        def unresolved = []
+
+        def walk
+        walk = { ResolvedDependencyResult edge, Set expanded ->
+            def selected = edge.selected
+
+            // Another module of the build is read as a module of its own, so it is not part of this tree.
+            if (!(selected.id instanceof ModuleComponentIdentifier)) {
+                return null
+            }
+
+            def coordinate = selected.moduleVersion
+            def node = [group: coordinate.group, name: coordinate.name, version: coordinate.version]
+
+            if (isPlatformVariant(edge.resolvedVariant)) {
+                node.platform = true
+                node.constraints = selected.dependencies
+                    .findAll { it.constraint && it instanceof ResolvedDependencyResult && it.selected.id instanceof ModuleComponentIdentifier }
+                    .collect { [group: it.selected.moduleVersion.group, name: it.selected.moduleVersion.name, version: it.selected.moduleVersion.version] }
+                return node
+            }
+
+            def key = coordinate.group + ':' + coordinate.name + ':' + coordinate.version
+            def edges = selected.dependencies.findAll { !it.constraint }
+
+            if (edges.any { it instanceof ResolvedDependencyResult }) {
+                if (expanded.contains(key)) {
+                    node.repeated = true
+                } else {
+                    expanded.add(key)
+                    def children = edges.findAll { it instanceof ResolvedDependencyResult }
+                        .collect { walk(it, expanded) }
+                        .findAll { it != null }
+
+                    if (!children.isEmpty()) {
+                        node.children = children
+                    }
+                }
+            }
+
+            edges.findAll { it instanceof UnresolvedDependencyResult }.each { unresolved.add(it.requested.displayName) }
+
+            return node
+        }
+
+        def readGraph = { String name ->
+            def configuration = module.configurations.findByName(name)
+
+            if (configuration == null || !configuration.canBeResolved) {
+                return [available: false]
+            }
+
+            try {
+                def result = configuration.incoming.resolutionResult
+                def rootComponent = result.hasProperty('rootComponent') ? result.rootComponent.get() : result.root
+                def expanded = new HashSet()
+                def children = rootComponent.dependencies
+                    .findAll { !it.constraint && it instanceof ResolvedDependencyResult }
+                    .collect { walk(it, expanded) }
+                    .findAll { it != null }
+                rootComponent.dependencies
+                    .findAll { !it.constraint && it instanceof UnresolvedDependencyResult }
+                    .each { unresolved.add(it.requested.displayName) }
+
+                return [available: true, children: children]
+            } catch (Throwable error) {
+                return [available: true, error: messageOf(error)]
+            }
+        }
+
+        def declaredConfigurations = ['api', 'implementation', 'compileOnly', 'runtimeOnly', 'testImplementation', 'testCompileOnly', 'testRuntimeOnly']
+        def declared = []
+
+        declaredConfigurations.each { name ->
+            def configuration = module.configurations.findByName(name)
+
+            if (configuration != null) {
+                configuration.dependencies.each { dependency ->
+                    if (dependency instanceof org.gradle.api.artifacts.ExternalModuleDependency && dependency.group != null) {
+                        def constraint = dependency.versionConstraint
+                        def version = [constraint.strictVersion, constraint.requiredVersion, constraint.preferredVersion].find { it }
+                        def entry = [configuration: name, group: dependency.group, name: dependency.name]
+
+                        if (version != null) {
+                            entry.version = version
+                        }
+
+                        if (isPlatformCategory(categoryName(dependency.attributes))) {
+                            entry.platform = true
+                        }
+
+                        declared.add(entry)
+                    }
+                }
+            }
+        }
+
+        def java = [:]
+        def javaExtension = module.extensions.findByName('java')
+
+        // A problem while reading the Java settings must not lose the dependencies, so the whole block is guarded.
+        try {
+            java.gradleJdk = org.gradle.api.JavaVersion.current().majorVersion.toInteger()
+
+            if (javaExtension != null) {
+                def compileJava = module.tasks.findByName('compileJava')
+                def release = compileJava?.options?.release?.getOrNull()
+                def toolchain = javaExtension.toolchain.languageVersion.getOrNull()
+
+                if (release != null) {
+                    java.release = release.intValue()
+                }
+
+                if (toolchain != null) {
+                    java.toolchain = toolchain.asInt()
+                } else {
+                    java.sourceCompatibility = javaExtension.sourceCompatibility.toString()
+                    java.targetCompatibility = javaExtension.targetCompatibility.toString()
+                }
+            }
+        } catch (Throwable ignored) {
+            // The Java version stays unknown.
+        }
+
+        def entry = [
+            path       : module.path,
+            directory  : module.projectDir.absolutePath,
+            project    : [group: module.group?.toString() ?: '', name: module.name, version: module.version?.toString() ?: ''],
+            javaProject: module.plugins.hasPlugin('java') || module.plugins.hasPlugin('java-library'),
+            java       : java,
+            declared   : declared,
+            graphs     : [
+                compileClasspath    : readGraph('compileClasspath'),
+                runtimeClasspath    : readGraph('runtimeClasspath'),
+                testRuntimeClasspath: readGraph('testRuntimeClasspath')
+            ],
+            unresolved : unresolved.unique().take(50)
+        ]
+
+        if (module.buildFile != null && module.buildFile.exists()) {
+            entry.buildFile = module.buildFile.absolutePath
+        }
+
+        return entry
+    }
+
+    root.allprojects { module ->
+        module.tasks.register('dependencyAdvisorModule') {
+            group = 'help'
+            description = 'Reads the resolved dependencies of this project for Dependency Advisor.'
+            def self = delegate
+
+            // Older Gradle versions do not have this method. They do not need it either.
+            if (self.metaClass.respondsTo(self, 'notCompatibleWithConfigurationCache', String)) {
+                notCompatibleWithConfigurationCache('Dependency Advisor reads the resolved graph while the task runs.')
+            }
+
+            doLast {
+                try {
+                    results.add(readModule(module))
+                } catch (Throwable error) {
+                    // One project that cannot be read must not lose the others.
+                    results.add([path: module.path, directory: module.projectDir.absolutePath, error: messageOf(error)])
+                }
+            }
+        }
+    }
+
     root.tasks.register('dependencyAdvisorReport') {
         group = 'help'
-        description = 'Writes the resolved dependencies of the root project as JSON for Dependency Advisor.'
+        description = 'Writes the resolved dependencies of every project of the build as JSON for Dependency Advisor.'
         def self = delegate
 
-        // Older Gradle versions do not have this method. They do not need it either.
         if (self.metaClass.respondsTo(self, 'notCompatibleWithConfigurationCache', String)) {
             notCompatibleWithConfigurationCache('Dependency Advisor reads the resolved graph while the task runs.')
         }
 
+        dependsOn { root.allprojects.collect { it.tasks.named('dependencyAdvisorModule') } }
 
         doLast {
             def outputPath = root.findProperty('dependencyAdvisorOutput')
@@ -27,172 +228,11 @@ gradle.rootProject { root ->
                 throw new GradleException('The dependencyAdvisorOutput property is missing.')
             }
 
-            def messageOf = { Throwable error ->
-                Throwable cause = error
-                while (cause.cause != null && cause.cause != cause) {
-                    cause = cause.cause
-                }
-                String text = (cause.message ?: error.message ?: error.class.name).toString()
-                return text.readLines().first().take(300)
-            }
-
-            // Older Gradle versions hand out the category as plain text, so it is read by its name and not by its type.
-            def categoryName = { attributes ->
-                if (attributes == null) {
-                    return null
-                }
-
-                def key = attributes.keySet().find { it.name == 'org.gradle.category' }
-                def value = key == null ? null : attributes.getAttribute(key)
-
-                return value == null ? null : (value instanceof org.gradle.api.Named ? value.name : value.toString())
-            }
-
-            def isPlatformCategory = { String category ->
-                return category == Category.REGULAR_PLATFORM || category == Category.ENFORCED_PLATFORM
-            }
-
-            def isPlatformVariant = { variant ->
-                return isPlatformCategory(categoryName(variant?.attributes))
-            }
-
-            def unresolved = []
-
-            def walk
-            walk = { ResolvedDependencyResult edge, Set expanded ->
-                def selected = edge.selected
-
-                if (!(selected.id instanceof ModuleComponentIdentifier)) {
-                    return null
-                }
-
-                def module = selected.moduleVersion
-                def node = [group: module.group, name: module.name, version: module.version]
-
-                if (isPlatformVariant(edge.resolvedVariant)) {
-                    node.platform = true
-                    node.constraints = selected.dependencies
-                        .findAll { it.constraint && it instanceof ResolvedDependencyResult && it.selected.id instanceof ModuleComponentIdentifier }
-                        .collect { [group: it.selected.moduleVersion.group, name: it.selected.moduleVersion.name, version: it.selected.moduleVersion.version] }
-                    return node
-                }
-
-                def key = module.group + ':' + module.name + ':' + module.version
-                def edges = selected.dependencies.findAll { !it.constraint }
-
-                if (edges.any { it instanceof ResolvedDependencyResult }) {
-                    if (expanded.contains(key)) {
-                        node.repeated = true
-                    } else {
-                        expanded.add(key)
-                        def children = edges.findAll { it instanceof ResolvedDependencyResult }
-                            .collect { walk(it, expanded) }
-                            .findAll { it != null }
-
-                        if (!children.isEmpty()) {
-                            node.children = children
-                        }
-                    }
-                }
-
-                edges.findAll { it instanceof UnresolvedDependencyResult }.each { unresolved.add(it.requested.displayName) }
-
-                return node
-            }
-
-            def readGraph = { String name ->
-                def configuration = root.configurations.findByName(name)
-
-                if (configuration == null || !configuration.canBeResolved) {
-                    return [available: false]
-                }
-
-                try {
-                    def result = configuration.incoming.resolutionResult
-                    def rootComponent = result.hasProperty('rootComponent') ? result.rootComponent.get() : result.root
-                    def expanded = new HashSet()
-                    def children = rootComponent.dependencies
-                        .findAll { !it.constraint && it instanceof ResolvedDependencyResult }
-                        .collect { walk(it, expanded) }
-                        .findAll { it != null }
-                    rootComponent.dependencies
-                        .findAll { !it.constraint && it instanceof UnresolvedDependencyResult }
-                        .each { unresolved.add(it.requested.displayName) }
-
-                    return [available: true, children: children]
-                } catch (Throwable error) {
-                    return [available: true, error: messageOf(error)]
-                }
-            }
-
-            def declaredConfigurations = ['api', 'implementation', 'compileOnly', 'runtimeOnly', 'testImplementation', 'testCompileOnly', 'testRuntimeOnly']
-            def declared = []
-
-            declaredConfigurations.each { name ->
-                def configuration = root.configurations.findByName(name)
-
-                if (configuration != null) {
-                    configuration.dependencies.each { dependency ->
-                        if (dependency instanceof org.gradle.api.artifacts.ExternalModuleDependency && dependency.group != null) {
-                            def constraint = dependency.versionConstraint
-                            def version = [constraint.strictVersion, constraint.requiredVersion, constraint.preferredVersion].find { it }
-                            def entry = [configuration: name, group: dependency.group, name: dependency.name]
-
-                            if (version != null) {
-                                entry.version = version
-                            }
-
-                            if (isPlatformCategory(categoryName(dependency.attributes))) {
-                                entry.platform = true
-                            }
-
-                            declared.add(entry)
-                        }
-                    }
-                }
-            }
-
-            def java = [:]
-            def javaExtension = root.extensions.findByName('java')
-
-            // A problem while reading the Java settings must not lose the dependencies, so the whole block is guarded.
-            try {
-                java.gradleJdk = org.gradle.api.JavaVersion.current().majorVersion.toInteger()
-
-                if (javaExtension != null) {
-                    def compileJava = root.tasks.findByName('compileJava')
-                    def release = compileJava?.options?.release?.getOrNull()
-                    def toolchain = javaExtension.toolchain.languageVersion.getOrNull()
-
-                    if (release != null) {
-                        java.release = release.intValue()
-                    }
-
-                    if (toolchain != null) {
-                        java.toolchain = toolchain.asInt()
-                    } else {
-                        java.sourceCompatibility = javaExtension.sourceCompatibility.toString()
-                        java.targetCompatibility = javaExtension.targetCompatibility.toString()
-                    }
-                }
-            } catch (Throwable ignored) {
-                // The Java version stays unknown.
-            }
-
             def report = [
-                schema         : 1,
-                gradleVersion  : gradle.gradleVersion,
-                project        : [group: root.group?.toString() ?: '', name: root.name, version: root.version?.toString() ?: ''],
-                javaProject    : root.plugins.hasPlugin('java') || root.plugins.hasPlugin('java-library'),
-                subprojectCount: root.subprojects.size(),
-                java           : java,
-                declared       : declared,
-                graphs         : [
-                    compileClasspath    : readGraph('compileClasspath'),
-                    runtimeClasspath    : readGraph('runtimeClasspath'),
-                    testRuntimeClasspath: readGraph('testRuntimeClasspath')
-                ],
-                unresolved     : unresolved.unique().take(50)
+                schema       : 2,
+                gradleVersion: gradle.gradleVersion,
+                rootDirectory: root.projectDir.absolutePath,
+                modules      : results.toList().sort { it.path }
             ]
 
             new File(outputPath.toString()).setText(JsonOutput.toJson(report), 'UTF-8')

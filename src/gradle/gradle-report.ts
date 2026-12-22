@@ -39,15 +39,33 @@ export interface GradleJavaSettings {
     gradleJdk?: number;
 }
 
+// One project of the build. A build with subprojects has one of these for each project.
 export interface GradleReport {
     gradleVersion: string;
+    // The Gradle path of the project, for example :core. The root project is :
+    path: string;
+    directory: string;
+    // Missing when the project has no build file of its own.
+    buildFile?: string;
     project: { group: string; name: string; version: string };
     javaProject: boolean;
-    subprojectCount: number;
     java: GradleJavaSettings;
     declared: GradleDeclaredDependency[];
     graphs: Record<GradleGraphName, GradleGraph>;
     unresolved: string[];
+}
+
+export interface GradleModuleFailure {
+    path: string;
+    message: string;
+}
+
+export interface GradleBuildReport {
+    gradleVersion: string;
+    rootDirectory: string;
+    modules: GradleReport[];
+    // Projects Gradle could not read. The others are still in modules.
+    failed: GradleModuleFailure[];
 }
 
 export class GradleReportError extends Error {
@@ -61,6 +79,8 @@ const MAX_TEXT_LENGTH = 300;
 const MAX_DEPTH = 64;
 const MAX_NODES = 20_000;
 const MAX_DECLARED = 2_000;
+const MAX_MODULES = 200;
+const MAX_PATH_LENGTH = 1_024;
 const GRAPH_NAMES: readonly GradleGraphName[] = ['compileClasspath', 'runtimeClasspath', 'testRuntimeClasspath'];
 
 type Json = Record<string, unknown>;
@@ -76,6 +96,14 @@ function text(value: unknown, field: string, required = true): string {
 
     if (!required && value === undefined) {
         return '';
+    }
+
+    throw new GradleReportError(`The Gradle report has an invalid value for ${field}.`);
+}
+
+function pathText(value: unknown, field: string): string {
+    if (typeof value === 'string' && value.length > 0 && value.length <= MAX_PATH_LENGTH) {
+        return value;
     }
 
     throw new GradleReportError(`The Gradle report has an invalid value for ${field}.`);
@@ -151,16 +179,8 @@ function parseGraph(value: unknown, name: string, counter: { nodes: number }): G
     };
 }
 
-export function parseGradleReport(content: string): GradleReport {
-    let raw: unknown;
-
-    try {
-        raw = JSON.parse(content);
-    } catch {
-        throw new GradleReportError('The Gradle report is not valid JSON.');
-    }
-
-    if (!isObject(raw) || raw.schema !== 1 || !isObject(raw.project) || !isObject(raw.graphs) || !Array.isArray(raw.declared)) {
+function parseModule(raw: Json, gradleVersion: string): GradleReport {
+    if (!isObject(raw.project) || !isObject(raw.graphs) || !Array.isArray(raw.declared)) {
         throw new GradleReportError('The Gradle report has an unexpected format.');
     }
 
@@ -178,10 +198,12 @@ export function parseGradleReport(content: string): GradleReport {
     }
 
     return {
-        gradleVersion: text(raw.gradleVersion, 'gradleVersion'),
+        gradleVersion,
+        path: text(raw.path, 'path'),
+        directory: pathText(raw.directory, 'directory'),
+        ...(raw.buildFile === undefined || raw.buildFile === null ? {} : { buildFile: pathText(raw.buildFile, 'buildFile') }),
         project: { group: text(raw.project.group, 'project.group', false), name: text(raw.project.name, 'project.name'), version: text(raw.project.version, 'project.version', false) },
         javaProject: raw.javaProject === true,
-        subprojectCount: wholeNumber(raw.subprojectCount, 'subprojectCount') ?? 0,
         java: {
             ...(release === undefined ? {} : { release }),
             ...(toolchain === undefined ? {} : { toolchain }),
@@ -207,4 +229,37 @@ export function parseGradleReport(content: string): GradleReport {
         graphs,
         unresolved: Array.isArray(raw.unresolved) ? raw.unresolved.slice(0, 50).map((entry) => text(entry, 'unresolved')) : []
     };
+}
+
+export function parseGradleReport(content: string): GradleBuildReport {
+    let raw: unknown;
+
+    try {
+        raw = JSON.parse(content);
+    } catch {
+        throw new GradleReportError('The Gradle report is not valid JSON.');
+    }
+
+    if (!isObject(raw) || raw.schema !== 2 || !Array.isArray(raw.modules) || raw.modules.length > MAX_MODULES) {
+        throw new GradleReportError('The Gradle report has an unexpected format.');
+    }
+
+    const gradleVersion = text(raw.gradleVersion, 'gradleVersion');
+    const modules: GradleReport[] = [];
+    const failed: GradleModuleFailure[] = [];
+
+    for (const entry of raw.modules) {
+        if (!isObject(entry)) {
+            throw new GradleReportError('The Gradle report has an unexpected format.');
+        }
+
+        if (entry.error !== undefined) {
+            failed.push({ path: text(entry.path, 'path'), message: shortText(entry.error, 'error') ?? '' });
+            continue;
+        }
+
+        modules.push(parseModule(entry, gradleVersion));
+    }
+
+    return { gradleVersion, rootDirectory: pathText(raw.rootDirectory, 'rootDirectory'), modules, failed };
 }

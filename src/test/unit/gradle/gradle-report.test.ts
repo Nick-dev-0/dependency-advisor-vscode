@@ -1,9 +1,23 @@
 import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { GradleReportError, parseGradleReport } from '../../../gradle/gradle-report';
-import { SAMPLE_GRADLE_REPORT } from './gradle-report-fixture';
+import type { GradleReport } from '../../../gradle/gradle-report';
+import { MULTI_MODULE_GRADLE_REPORT, SAMPLE_GRADLE_REPORT } from './gradle-report-fixture';
 
-function mutated(change: (report: Record<string, unknown>) => void): string {
+// Changes the first project of the sample report, which is the only one.
+function mutated(change: (module: Record<string, unknown>) => void): string {
+    const report = JSON.parse(SAMPLE_GRADLE_REPORT) as { modules: Array<Record<string, unknown>> };
+
+    change(report.modules[0]);
+
+    return JSON.stringify(report);
+}
+
+function moduleOf(content: string): GradleReport {
+    return parseGradleReport(content).modules[0];
+}
+
+function mutatedBuild(change: (report: Record<string, unknown>) => void): string {
     const report = JSON.parse(SAMPLE_GRADLE_REPORT) as Record<string, unknown>;
 
     change(report);
@@ -13,7 +27,7 @@ function mutated(change: (report: Record<string, unknown>) => void): string {
 
 suite('Gradle report', () => {
     test('reads the output of the init script', () => {
-        const report = parseGradleReport(SAMPLE_GRADLE_REPORT);
+        const report = moduleOf(SAMPLE_GRADLE_REPORT);
 
         assert.strictEqual(report.gradleVersion, '8.14.3');
         assert.strictEqual(report.project.name, 'lab-app');
@@ -28,7 +42,7 @@ suite('Gradle report', () => {
     });
 
     test('rejects a report with another schema version', () => {
-        assert.throws(() => parseGradleReport(mutated((report) => { report.schema = 2; })), /unexpected format/);
+        assert.throws(() => parseGradleReport(mutatedBuild((report) => { report.schema = 1; })), /unexpected format/);
     });
 
     test('rejects a dependency without a version', () => {
@@ -42,7 +56,7 @@ suite('Gradle report', () => {
     });
 
     test('rejects very long text values', () => {
-        assert.throws(() => parseGradleReport(mutated((report) => { (report.project as Record<string, unknown>).name = 'x'.repeat(5000); })), GradleReportError);
+        assert.throws(() => moduleOf(mutated((report) => { (report.project as Record<string, unknown>).name = 'x'.repeat(5000); })), GradleReportError);
     });
 
     test('rejects a tree that is nested too deeply', () => {
@@ -52,23 +66,23 @@ suite('Gradle report', () => {
             node = { group: 'g', name: `n${depth}`, version: '1', children: [node] };
         }
 
-        assert.throws(() => parseGradleReport(mutated((report) => { (report.graphs as Record<string, unknown>).runtimeClasspath = { available: true, children: [node] }; })), /larger than expected/);
+        assert.throws(() => moduleOf(mutated((report) => { (report.graphs as Record<string, unknown>).runtimeClasspath = { available: true, children: [node] }; })), /larger than expected/);
     });
 
     test('treats a graph that is missing as not available', () => {
-        const report = parseGradleReport(mutated((value) => { delete (value.graphs as Record<string, unknown>).testRuntimeClasspath; }));
+        const report = moduleOf(mutated((value) => { delete (value.graphs as Record<string, unknown>).testRuntimeClasspath; }));
 
         assert.deepStrictEqual(report.graphs.testRuntimeClasspath, { available: false });
     });
 
     test('keeps the error message of a graph that failed', () => {
-        const report = parseGradleReport(mutated((value) => { (value.graphs as Record<string, unknown>).runtimeClasspath = { available: true, error: 'Cannot find a Java installation' }; }));
+        const report = moduleOf(mutated((value) => { (value.graphs as Record<string, unknown>).runtimeClasspath = { available: true, error: 'Cannot find a Java installation' }; }));
 
         assert.strictEqual(report.graphs.runtimeClasspath.error, 'Cannot find a Java installation');
     });
 
     test('shortens a long error message instead of rejecting the report', () => {
-        const report = parseGradleReport(mutated((value) => { (value.graphs as Record<string, unknown>).runtimeClasspath = { available: true, error: 'x'.repeat(900) }; }));
+        const report = moduleOf(mutated((value) => { (value.graphs as Record<string, unknown>).runtimeClasspath = { available: true, error: 'x'.repeat(900) }; }));
         const error = report.graphs.runtimeClasspath.error as string;
 
         assert.strictEqual(error.length, 300);
@@ -78,7 +92,7 @@ suite('Gradle report', () => {
 
     test('gives each graph its own budget of entries', () => {
         const wide = (count: number): Array<Record<string, unknown>> => Array.from({ length: count }, (_, index) => ({ group: 'g', name: `n${index}`, version: '1' }));
-        const report = parseGradleReport(mutated((value) => {
+        const report = moduleOf(mutated((value) => {
             const graphs = value.graphs as Record<string, unknown>;
 
             graphs.compileClasspath = { available: true, children: wide(12_000) };
@@ -92,11 +106,47 @@ suite('Gradle report', () => {
     test('still rejects a single graph that is too large', () => {
         const children = Array.from({ length: 20_001 }, (_, index) => ({ group: 'g', name: `n${index}`, version: '1' }));
 
-        assert.throws(() => parseGradleReport(mutated((value) => { (value.graphs as Record<string, unknown>).compileClasspath = { available: true, children }; })), /larger than expected/);
+        assert.throws(() => moduleOf(mutated((value) => { (value.graphs as Record<string, unknown>).compileClasspath = { available: true, children }; })), /larger than expected/);
     });
 
     test('keeps the Java version of Gradle when it is given', () => {
-        assert.strictEqual(parseGradleReport(SAMPLE_GRADLE_REPORT).java.gradleJdk, 21);
-        assert.throws(() => parseGradleReport(mutated((value) => { (value.java as Record<string, unknown>).gradleJdk = 'x'; })), GradleReportError);
+        assert.strictEqual(moduleOf(SAMPLE_GRADLE_REPORT).java.gradleJdk, 21);
+        assert.throws(() => moduleOf(mutated((value) => { (value.java as Record<string, unknown>).gradleJdk = 'x'; })), GradleReportError);
+    });
+
+    test('reads every project of a build with modules', () => {
+        const report = parseGradleReport(MULTI_MODULE_GRADLE_REPORT);
+
+        assert.deepStrictEqual(report.modules.map((module) => module.path), [':', ':app', ':core', ':util']);
+        assert.deepStrictEqual(report.modules.map((module) => module.javaProject), [false, true, true, true]);
+        assert.strictEqual(report.modules[0].buildFile, undefined);
+        assert.ok(report.modules[1].buildFile?.endsWith('build.gradle'));
+        assert.strictEqual(report.rootDirectory, '/work/multi');
+        assert.deepStrictEqual(report.failed, []);
+    });
+
+    test('keeps the projects that were read when another one failed', () => {
+        const report = parseGradleReport(mutatedBuild((value) => {
+            (value.modules as unknown[]).push({ path: ':broken', directory: '/work/lab-app/broken', error: 'x'.repeat(900) });
+        }));
+
+        assert.strictEqual(report.modules.length, 1);
+        assert.strictEqual(report.failed[0].path, ':broken');
+        assert.strictEqual(report.failed[0].message.length, 300);
+    });
+
+    test('rejects a project without a folder and one with a path that is too long', () => {
+        assert.throws(() => moduleOf(mutated((module) => { delete module.directory; })), GradleReportError);
+        assert.throws(() => moduleOf(mutated((module) => { module.buildFile = `/${'x'.repeat(2000)}`; })), GradleReportError);
+    });
+
+    test('rejects a report with too many projects', () => {
+        const text = mutatedBuild((value) => {
+            const first = (value.modules as Array<Record<string, unknown>>)[0];
+
+            value.modules = Array.from({ length: 201 }, (_, index) => ({ ...first, path: `:m${index}` }));
+        });
+
+        assert.throws(() => parseGradleReport(text), /unexpected format/);
     });
 });

@@ -11,7 +11,10 @@ export interface InspectionRequest {
     showCompletionMessage?: boolean;
 }
 
-export type InspectBuildTools = (buildTools: BuildTool[], showCompletionMessage: boolean) => Promise<boolean>;
+// False when the inspection was cancelled. Build tools in retry could not be read, so the next request reads them again.
+export type InspectionOutcome = boolean | { retry: readonly BuildTool[] };
+
+export type InspectBuildTools = (buildTools: BuildTool[], showCompletionMessage: boolean) => Promise<InspectionOutcome>;
 
 /**
  * Decides what still has to be inspected. Build tools are tracked one by one, so reading
@@ -56,7 +59,7 @@ export class InspectionCoordinator {
             }
         }
 
-        const pending = wanted.filter((tool) => !this.completed.has(tool) || (request.force === true && !justRead.has(tool)));
+        const pending = wanted.filter((tool) => !justRead.has(tool) && (request.force === true || !this.completed.has(tool)));
 
         if (pending.length === 0) {
             return true;
@@ -80,14 +83,18 @@ export class InspectionCoordinator {
 
         pending.forEach((tool) => this.completed.delete(tool));
 
-        if (!await this.inspect(pending, showCompletionMessage)) {
+        const outcome = await this.inspect(pending, showCompletionMessage);
+
+        if (outcome === false) {
             return false;
         }
+
+        const retry: readonly BuildTool[] = outcome === true ? [] : outcome.retry;
 
         // A build tool whose file changed during the run is read again next time. The others are fine.
         const changed = pending.filter((tool) => this.revisions[tool] !== revisionsAtStart[tool]);
 
-        pending.filter((tool) => !changed.includes(tool)).forEach((tool) => this.completed.add(tool));
+        pending.filter((tool) => !changed.includes(tool) && !retry.includes(tool)).forEach((tool) => this.completed.add(tool));
 
         if (changed.length > 0) {
             changed.forEach((tool) => this.store.clearBuildTool(tool));

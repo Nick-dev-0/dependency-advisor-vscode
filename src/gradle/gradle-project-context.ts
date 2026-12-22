@@ -172,11 +172,7 @@ export function createProjectContextFromGradle(report: GradleReport, style: Grad
     const warnings: string[] = [];
 
     if (!report.javaProject) {
-        warnings.push('The root Gradle project does not use the Java plugin, so no dependencies could be read from it.');
-    }
-
-    if (report.subprojectCount > 0) {
-        warnings.push(`This Gradle build has ${report.subprojectCount} subproject(s). Only the root project was read, so dependencies of the subprojects are not included.`);
+        warnings.push(`${report.path === ':' ? 'The root Gradle project' : `The Gradle project ${report.path}`} does not use the Java plugin, so no dependencies could be read from it.`);
     }
 
     const failures = [...new Set([report.graphs.compileClasspath, report.graphs.runtimeClasspath].flatMap((graph) => graph.error === undefined ? [] : [graph.error]))];

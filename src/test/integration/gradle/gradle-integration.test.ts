@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { suite, suiteSetup, suiteTeardown, test } from 'mocha';
-import { createProjectContextFromGradle } from '../../../gradle/gradle-project-context';
-import { detectGradleBuildStyle, GradleExecutionError, readGradleReport } from '../../../gradle/gradle-runner';
+import { readGradleBuild } from '../../../gradle/gradle-build-reader';
+import { GradleExecutionError, readGradleReport } from '../../../gradle/gradle-runner';
 import type { ProjectContext } from '../../../models/project-context';
 
 // These tests run a real Gradle against small projects whose dependencies come from a local folder, so they need no network.
@@ -89,16 +89,19 @@ gradleSuite('Gradle integration', () => {
         await mkdir(folder, { recursive: true });
 
         for (const [file, content] of Object.entries(files)) {
+            await mkdir(path.dirname(path.join(folder, file)), { recursive: true });
             await writeFile(path.join(folder, file), content);
         }
 
         return folder;
     }
 
-    async function inspect(folder: string): Promise<ProjectContext> {
-        const report = await readGradleReport(GRADLE as string, folder);
+    async function inspectAll(folder: string): Promise<ProjectContext[]> {
+        return (await readGradleBuild(GRADLE as string, folder)).projects.map((project) => project.context);
+    }
 
-        return createProjectContextFromGradle(report, await detectGradleBuildStyle(folder));
+    async function inspect(folder: string): Promise<ProjectContext> {
+        return (await inspectAll(folder))[0];
     }
 
     const repositoryUri = (): string => repository.replace(/\\/g, '/').replace(/^([A-Za-z]):/, '/$1:');
@@ -182,5 +185,41 @@ gradleSuite('Gradle integration', () => {
             () => readGradleReport(GRADLE as string, folder),
             (error: unknown) => error instanceof GradleExecutionError && /broken on purpose/.test(error.message)
         );
+    });
+
+    test('reads every module of a build and keeps the modules apart', async () => {
+        const repo = `file://${repositoryUri()}`;
+        const module = (dependencies: string): string => `plugins { id 'java-library' }\nrepositories { maven { url = uri('${repo}') } }\ndependencies {\n${dependencies}\n}\n`;
+        const folder = await createProject('modules', {
+            'settings.gradle': "rootProject.name = 'modules'\ninclude 'app', 'core', 'util'\n",
+            'gradle/libs.versions.toml': '[versions]\n'
+        });
+
+        for (const [name, dependencies] of Object.entries({
+            app: "implementation project(':core')\nimplementation project(':util')\nimplementation 'org.demo:rt:1.0'\ntestImplementation 'org.demo:testkit:1.0'",
+            core: "implementation 'org.demo:lib-a:1.0'"
+        })) {
+            await mkdir(path.join(folder, name), { recursive: true });
+            await writeFile(path.join(folder, name, 'build.gradle'), module(dependencies));
+        }
+
+        // One module is written in Kotlin, to see that the style is read for each module.
+        await mkdir(path.join(folder, 'util'), { recursive: true });
+        await writeFile(path.join(folder, 'util', 'build.gradle.kts'), `plugins { id("java-library") }\nrepositories { maven { url = uri("${repo}") } }\ndependencies { implementation("org.demo:testkit:1.0") }\n`);
+
+        const contexts = await inspectAll(folder);
+        const byName = new Map(contexts.map((context) => [context.project.name, context]));
+        const names = (context: ProjectContext | undefined): string[] => (context?.dependencyTree?.children ?? []).map((node) => node.artifactId).sort();
+
+        // The root has no Java plugin, so it is left out.
+        assert.deepStrictEqual([...byName.keys()].sort(), ['app', 'core', 'util']);
+        assert.deepStrictEqual(names(byName.get('app')), ['rt']);
+        assert.deepStrictEqual(names(byName.get('core')), ['lib-a']);
+        assert.deepStrictEqual(names(byName.get('util')), ['testkit']);
+        assert.deepStrictEqual(byName.get('app')?.declaredDependencies.map((dependency) => dependency.artifactId).sort(), ['rt', 'testkit']);
+        assert.deepStrictEqual(byName.get('app')?.warnings, []);
+        // The catalog is at the root of the build and the build file of each module decides the language.
+        assert.deepStrictEqual(byName.get('app')?.snippetStyle, { buildTool: 'gradle', dsl: 'groovy', versionCatalog: true });
+        assert.deepStrictEqual(byName.get('util')?.snippetStyle, { buildTool: 'gradle', dsl: 'kotlin', versionCatalog: true });
     });
 });

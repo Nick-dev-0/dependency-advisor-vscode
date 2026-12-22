@@ -66,7 +66,10 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - Tested with Gradle 7.6, 8.14 and 9.4. The read only script needs Gradle 7.4 or newer, and older versions may fail. Java 25 needs Gradle 9.1 or newer.
 - Constraints from a platform or BOM that your build declares are used as managed versions. Versions that only the Spring dependency management plugin supplies are not seen, so the extension may show no version for those.
 - Detects whether the project uses Kotlin or Groovy build scripts and whether it has a version catalog, so recommendations are written in the right form.
-- Only the root project of a build is read. When the build has subprojects, the extension says so and the dependencies of the subprojects are not included yet.
+- Builds with several modules are read with one Gradle run. Each module with the Java plugin becomes a project of its own, and a root that only groups modules is left out. With several projects, the one that holds the open file is used, and the extension asks which one when no project holds it.
+- Each module shows only its own libraries. A dependency on another module of the build, such as `project(":core")`, is not a library, so what that module brings in shows up in that module.
+- The version catalog is looked for in the folder of the build, and the build file of each module decides between Kotlin and Groovy.
+- Included builds, `buildSrc`, Android modules and Kotlin Multiplatform modules are not read. Modules whose folder is outside the build folder are skipped with a note.
 - A project without a Gradle Wrapper is skipped with a note. Add one with `gradle wrapper`.
 - When a workspace has both Maven and Gradle projects, the panel shows a **Build tool** dropdown so you choose which one recommendations and checks use. Only the chosen build tool is run, and the other one is left alone until you choose it. The dropdown follows the workspace, so it appears or goes away when you add or delete a `pom.xml` or a Gradle build file.
 
@@ -334,7 +337,7 @@ npm run watch
 
 Dependency Advisor is being developed incrementally. Future improvements include:
 
-- Gradle multi module builds, and Gradle builds without a wrapper.
+- Gradle builds without a wrapper, included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
 - Support for other package ecosystems, such as npm.
 - Support for development environments beyond VS Code.

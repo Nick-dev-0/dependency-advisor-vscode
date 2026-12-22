@@ -16,7 +16,7 @@ import { MavenCentralArtifactService } from '../maven/maven-central-artifact-ser
 import { MavenMetadataClient } from '../maven/maven-metadata-client';
 import type { ProjectContextStore } from '../project/project-context-store';
 import type { BuildTool, ProjectContext } from '../models/project-context';
-import { BUILD_TOOL_LABELS, filterProjectsByBuildTool } from '../project/build-tool-choice';
+import { BUILD_TOOL_LABELS, filterProjectsByBuildTool, findProjectOfFile } from '../project/build-tool-choice';
 import type { ArtifactSearch } from '../recommend/candidate-retrieval';
 import { raceWithAbort } from '../recommend/concurrency';
 import { Conversation } from '../recommend/conversation';
@@ -100,13 +100,21 @@ export async function chooseProject(projectContextStore: ProjectContextStore, bu
         void vscode.window.showInformationMessage(
             buildTool !== undefined && allContexts.length > 0
                 ? `Dependency Advisor: No ${BUILD_TOOL_LABELS[buildTool]} project could be read. See the Dependency Advisor Output channel for details.`
-                : 'Dependency Advisor: No Maven or Gradle project was found. Open a folder that contains a pom.xml or a Gradle build and try again.'
+                : 'Dependency Advisor: No Maven or Gradle project could be read. Open a folder that contains a pom.xml or a Gradle build, or see the Dependency Advisor Output channel for details.'
         );
         return undefined;
     }
 
     if (projectContexts.length === 1) {
         return projectContexts[0][1];
+    }
+
+    // With several projects, the one that holds the open file is used. Otherwise the person is asked.
+    const activeFile = vscode.window.activeTextEditor?.document.uri;
+    const ofActiveFile = activeFile?.scheme === 'file' ? findProjectOfFile(projectContexts, activeFile.fsPath) : undefined;
+
+    if (ofActiveFile !== undefined) {
+        return ofActiveFile[1];
     }
 
     const mixed = projectContextStore.getBuildTools().length > 1 && buildTool === undefined;

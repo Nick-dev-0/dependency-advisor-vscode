@@ -5,7 +5,7 @@ import { CommandExecutionError, runCommand } from '../process/command-runner';
 import type { CommandOptions, CommandResult } from '../process/command-runner';
 import type { GradleBuildStyle } from './gradle-project-context';
 import { parseGradleReport } from './gradle-report';
-import type { GradleReport } from './gradle-report';
+import type { GradleBuildReport } from './gradle-report';
 import { GRADLE_INIT_SCRIPT, GRADLE_OUTPUT_PROPERTY, GRADLE_REPORT_TASK } from './init-script';
 
 export type CommandRunner = (executable: string, args: readonly string[], options: CommandOptions) => Promise<CommandResult>;
@@ -78,15 +78,17 @@ export async function findGradleWrapper(projectDirectory: string, workspaceRoot:
     }
 }
 
-export async function detectGradleBuildStyle(projectDirectory: string): Promise<GradleBuildStyle> {
+// The build file of the project decides between Kotlin and Groovy. The settings file and the version catalog
+// belong to the build as a whole, so they are looked for in the folder of the build, which is the project folder
+// unless the project is a module of a larger build.
+export async function detectGradleBuildStyle(projectDirectory: string, buildDirectory: string = projectDirectory): Promise<GradleBuildStyle> {
     const [kotlinBuild, groovyBuild, kotlinSettings, catalog] = await Promise.all([
         isFile(path.join(projectDirectory, 'build.gradle.kts')),
         isFile(path.join(projectDirectory, 'build.gradle')),
-        isFile(path.join(projectDirectory, 'settings.gradle.kts')),
-        isFile(path.join(projectDirectory, 'gradle', 'libs.versions.toml'))
+        isFile(path.join(buildDirectory, 'settings.gradle.kts')),
+        isFile(path.join(buildDirectory, 'gradle', 'libs.versions.toml'))
     ]);
 
-    // The build file decides. The settings file is only used when there is no build file in this folder.
     const kotlin = kotlinBuild || (!groovyBuild && kotlinSettings);
 
     return { dsl: kotlin ? 'kotlin' : 'groovy', versionCatalog: catalog };
@@ -118,7 +120,7 @@ export function summarizeGradleFailure(output: string): string {
 
 // Runs the wrapper with an init script that is written to a temporary folder and removed afterwards.
 // Nothing in the project is changed.
-export async function readGradleReport(wrapper: string, projectDirectory: string, run: CommandRunner = runCommand): Promise<GradleReport> {
+export async function readGradleReport(wrapper: string, projectDirectory: string, run: CommandRunner = runCommand): Promise<GradleBuildReport> {
     const workDirectory = await mkdtemp(path.join(tmpdir(), 'dependency-advisor-'));
 
     try {
