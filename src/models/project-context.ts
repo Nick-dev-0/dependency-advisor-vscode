@@ -38,6 +38,14 @@ export type SnippetStyle =
     | { buildTool: 'maven' }
     | { buildTool: 'gradle'; dsl: 'kotlin' | 'groovy'; versionCatalog: boolean };
 
+// A library that other modules of the same build use and this one does not declare.
+export interface SiblingDependency {
+    groupId: string;
+    artifactId: string;
+    version: string;
+    modules: string[];
+}
+
 // What the recommendation pipeline needs to know about a project, whatever build tool it uses.
 export interface ProjectContext {
     buildTool: BuildTool;
@@ -57,4 +65,6 @@ export interface ProjectContext {
     // Facts that were not available, written as sentences for the person.
     warnings: string[];
     snippetStyle: SnippetStyle;
+    // Only for builds with several modules.
+    siblingDependencies?: SiblingDependency[];
 }
