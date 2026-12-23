@@ -6,14 +6,16 @@ import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
 import type { BuildTool } from '../models/project-context';
 import { detectWorkspaceBuildTools } from '../project/workspace-build-tools';
-import { chooseProject, conversationKey, createJavaFitChecker, createPackageHealthChecker, createSearch, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
+import { chooseProject, conversationKey, createJavaFitChecker, createPackageHealthChecker, createSearch, createUpgradeAdviceDependencies, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
 import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
 import type { ProjectContextStore } from '../project/project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
 import { OsvClient, OsvError } from '../security/osv-client';
 import type { OsvCoordinate } from '../security/osv-client';
 import { ensureOsvConsent } from '../security/osv-consent';
-import { collectProjectDependencies } from '../security/project-dependencies';
+import { collectOtherVersions, collectProjectDependencies } from '../security/project-dependencies';
+import type { ProjectContext } from '../models/project-context';
+import { adviseUpgrades } from '../security/upgrade-advice';
 import type { ProjectDependencies } from '../security/project-dependencies';
 import { VulnerabilityCache } from '../security/vulnerability-cache';
 import { checkVulnerabilities } from '../security/vulnerability-check';
@@ -132,6 +134,7 @@ function createActions(options: PanelOptions): PanelActions {
             let coordinates: OsvCoordinate[];
             let project: ProjectDependencies | undefined;
             let title: string;
+            let checkedContext: ProjectContext | undefined;
 
             if (request.kind === 'artifact') {
                 coordinates = [{ groupId: request.groupId, artifactId: request.artifactId, version: request.version }];
@@ -147,6 +150,7 @@ function createActions(options: PanelOptions): PanelActions {
                     return { kind: 'declined' };
                 }
 
+                checkedContext = projectContext;
                 project = collectProjectDependencies(projectContext);
 
                 if (project.dependencies.length === 0) {
@@ -167,7 +171,31 @@ function createActions(options: PanelOptions): PanelActions {
                     signal,
                     () => new OsvError('The check was cancelled.')
                 );
-                const view = project === undefined ? createArtifactView(report.checks[0]) : createProjectView(project, report);
+                let view = project === undefined ? createArtifactView(report.checks[0]) : createProjectView(project, report);
+
+                if (project !== undefined && checkedContext !== undefined && view.entries.length > 0) {
+                    // Advice is an extra, so a problem with it never loses the result of the check.
+                    try {
+                        const advice = await raceWithAbort(
+                            adviseUpgrades(createUpgradeAdviceDependencies(osv, options.state), report, project.dependencies, {
+                                cache,
+                                signal,
+                                ...(checkedContext.javaTargetVersion === undefined ? {} : { javaTarget: checkedContext.javaTargetVersion }),
+                                otherVersions: collectOtherVersions(options.projectContextStore.getAll().values(), checkedContext)
+                            }),
+                            signal,
+                            () => new OsvError('The check was cancelled.')
+                        );
+
+                        view = createProjectView(project, report, advice);
+                    } catch (error) {
+                        if (signal.aborted) {
+                            return { kind: 'cancelled' };
+                        }
+
+                        outputChannel.appendLine(`Upgrade advice could not be worked out. ${error instanceof Error ? error.message : String(error)}`);
+                    }
+                }
 
                 formatVulnerabilityLines(title, view).forEach((line) => outputChannel.appendLine(line));
 
