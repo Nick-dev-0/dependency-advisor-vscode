@@ -1,6 +1,6 @@
 import type { AiSettings } from '../ai/ai-connection';
 import { resolveAiConnection } from '../ai/ai-connection';
-import { ALTERNATIVES_QUESTION, COVERED_HEADLINE, describeCoveringArtifact, describeDetails, describePresence, describeRelease, describeSearch, describeTimings, formatUsage } from '../commands/recommendation-display';
+import { ALTERNATIVES_QUESTION, COVERED_HEADLINE, describeCoveringArtifact, describeDetails, describeVersionOrigin, describePresence, describeRelease, describeSearch, describeTimings, formatUsage } from '../commands/recommendation-display';
 import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
 import type { AiStatusView, PanelResultView, ResultCardView } from './panel-protocol';
 import { MAX_PANEL_CARDS } from './panel-protocol';
@@ -47,13 +47,12 @@ export function createAiStatusView(input: AiStatusInput): AiStatusView {
 
 function createCard(recommendation: Recommendation, index: number): ResultCardView {
     const release = describeRelease(recommendation);
-    const versionKind = recommendation.versionManaged ? 'managed by the project' : 'latest stable release';
 
     return {
         index,
         title: `${recommendation.groupId}:${recommendation.artifactId}`,
         confidence: `${recommendation.confidence} confidence`,
-        versionLine: `${recommendation.version} ${versionKind}`,
+        versionLine: `${recommendation.version} ${describeVersionOrigin(recommendation)}`,
         facts: [describePresence(recommendation), ...(release === undefined ? [] : [release])],
         details: describeDetails(recommendation),
         reason: recommendation.reason,

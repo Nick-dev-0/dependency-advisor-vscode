@@ -161,6 +161,15 @@ suite('Recommendation display', () => {
         assert.ok(lines.includes('   Version. managed by the project'));
     });
 
+    test('does not call a version that the build already uses the latest one', () => {
+        const versionLine = (versionOrigin: 'other-modules' | 'catalog'): string | undefined =>
+            formatResultForOutput('q', { kind: 'recommendations', summary: 's', recommendations: [recommendation({ versionOrigin })], considered: [], unverifiedSuggestions: [], warnings: [] })
+                .find((line) => line.startsWith('   Version.'));
+
+        assert.strictEqual(versionLine('other-modules'), '   Version. same as your other modules');
+        assert.strictEqual(versionLine('catalog'), '   Version. from your version catalog');
+    });
+
     test('writes what the project already has to the output', () => {
         assert.deepStrictEqual(formatResultForOutput('testing', { kind: 'covered', note: 'JUnit runs tests.', artifacts: [{ groupId: 'org.junit.jupiter', artifactId: 'junit-jupiter', presence: 'transitive', transitiveVia: 'org.web:starter' }] }).slice(2), [
             'You can already do this with what your project has.',

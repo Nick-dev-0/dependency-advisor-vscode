@@ -74,6 +74,22 @@ export function describeSlowRequests(slowRequests: readonly SlowRequest[] | unde
     });
 }
 
+// Where the offered version comes from, so an older one is not called the latest.
+export function describeVersionOrigin(recommendation: Recommendation): string {
+    if (recommendation.versionManaged) {
+        return 'managed by the project';
+    }
+
+    switch (recommendation.versionOrigin) {
+        case 'other-modules':
+            return 'same as your other modules';
+        case 'catalog':
+            return 'from your version catalog';
+        default:
+            return 'latest stable release';
+    }
+}
+
 export interface RecommendationQuickPickData {
     label: string;
     description: string;
@@ -176,7 +192,7 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
             }
 
             lines.push(`   Project. ${describePresence(recommendation)}`);
-            lines.push(`   Version. ${recommendation.versionManaged ? 'managed by the project' : 'latest stable release'}`);
+            lines.push(`   Version. ${describeVersionOrigin(recommendation)}`);
 
             const release = describeRelease(recommendation);
 

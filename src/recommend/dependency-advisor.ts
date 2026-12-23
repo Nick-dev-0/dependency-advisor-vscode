@@ -34,6 +34,7 @@ export interface Recommendation {
     version: string;
     versionManaged: boolean;
     newestVersion?: string;
+    versionOrigin?: CandidateFacts['versionOrigin'];
     scope: DependencyScope;
     presence: CandidateFacts['presence'];
     presentVersion?: string;
@@ -286,6 +287,7 @@ export async function recommendDependencies(
             version: entry.version,
             versionManaged: entry.versionManaged,
             ...(entry.newestVersion === undefined ? {} : { newestVersion: entry.newestVersion }),
+            ...(entry.versionOrigin === undefined ? {} : { versionOrigin: entry.versionOrigin }),
             scope: pick.scope,
             presence: entry.presence,
             ...(entry.presentVersion === undefined ? {} : { presentVersion: entry.presentVersion }),
