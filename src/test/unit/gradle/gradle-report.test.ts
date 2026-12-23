@@ -157,4 +157,13 @@ suite('Gradle report', () => {
 
         assert.deepStrictEqual(report.catalog, [{ alias: 'junit.jupiter', group: 'g', name: 'a', version: '1' }]);
     });
+
+    test('keeps only JAR files with a full path', () => {
+        const entry = { group: 'g', name: 'a', version: '1' };
+        const module = moduleOf(mutated((value) => {
+            value.artifacts = [{ ...entry, file: '/cache/a-1.jar' }, { ...entry, file: 'relative/a.jar' }, { ...entry, file: '/cache/a-1.pom' }];
+        }));
+
+        assert.deepStrictEqual(module.artifacts.map((artifact) => artifact.file), ['/cache/a-1.jar']);
+    });
 });

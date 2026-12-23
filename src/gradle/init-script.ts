@@ -112,6 +112,35 @@ gradle.rootProject { root ->
             }
         }
 
+        // Where the JARs of the compile and runtime classpaths are, so their Java version can be checked.
+        // Other modules of the build are not asked for, because that would build them.
+        def artifacts = [:]
+
+        ['compileClasspath', 'runtimeClasspath'].each { name ->
+            def configuration = module.configurations.findByName(name)
+
+            if (configuration == null || !configuration.canBeResolved) {
+                return
+            }
+
+            try {
+                def view = configuration.incoming.artifactView { spec ->
+                    spec.lenient(true)
+                    spec.componentFilter { id -> id instanceof ModuleComponentIdentifier }
+                }
+
+                view.artifacts.artifacts.each { artifact ->
+                    def id = artifact.id.componentIdentifier
+
+                    if (id instanceof ModuleComponentIdentifier && artifact.file.name.endsWith('.jar')) {
+                        artifacts[artifact.file.absolutePath] = [group: id.group, name: id.module, version: id.version, file: artifact.file.absolutePath]
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Without the files the dependencies are still reported.
+            }
+        }
+
         def declaredConfigurations = ['api', 'implementation', 'compileOnly', 'runtimeOnly', 'testImplementation', 'testCompileOnly', 'testRuntimeOnly']
         def declared = []
 
@@ -178,7 +207,8 @@ gradle.rootProject { root ->
                 runtimeClasspath    : readGraph('runtimeClasspath'),
                 testRuntimeClasspath: readGraph('testRuntimeClasspath')
             ],
-            unresolved : unresolved.unique().take(50)
+            unresolved : unresolved.unique().take(50),
+            artifacts  : artifacts.values().take(2000).toList()
         ]
 
         if (module.buildFile != null && module.buildFile.exists()) {
@@ -255,12 +285,22 @@ gradle.rootProject { root ->
                 catalog.clear()
             }
 
+            def modules = results.toList().sort { it.path }
+
+            // The JAR paths of a very large build are cut off so the report stays within its size limit.
+            def remaining = 30000
+
+            modules.each { entry ->
+                entry.artifacts = entry.artifacts.take(Math.max(remaining, 0))
+                remaining -= entry.artifacts.size()
+            }
+
             def report = [
                 catalog      : catalog,
                 schema       : 2,
                 gradleVersion: gradle.gradleVersion,
                 rootDirectory: root.projectDir.absolutePath,
-                modules      : results.toList().sort { it.path }
+                modules      : modules
             ]
 
             new File(outputPath.toString()).setText(JsonOutput.toJson(report), 'UTF-8')

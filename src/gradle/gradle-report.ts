@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 export type GradleGraphName = 'compileClasspath' | 'runtimeClasspath' | 'testRuntimeClasspath';
 
 export interface GradleCoordinate {
@@ -40,7 +41,16 @@ export interface GradleJavaSettings {
 }
 
 // One project of the build. A build with subprojects has one of these for each project.
+// A JAR on the compile or runtime classpath, as it lies in the Gradle cache.
+export interface GradleArtifact {
+    group: string;
+    name: string;
+    version: string;
+    file: string;
+}
+
 export interface GradleReport {
+    artifacts: GradleArtifact[];
     gradleVersion: string;
     // The Gradle path of the project, for example :core. The root project is :
     path: string;
@@ -89,6 +99,7 @@ const MAX_DEPTH = 64;
 const MAX_NODES = 20_000;
 const MAX_DECLARED = 2_000;
 const MAX_MODULES = 200;
+const MAX_ARTIFACTS = 2_000;
 const MAX_CATALOG_LIBRARIES = 500;
 // The alias is written into a snippet the person copies, so only the characters Gradle allows are accepted.
 const CATALOG_ALIAS = /^[a-zA-Z][a-zA-Z0-9._-]{0,199}$/;
@@ -209,7 +220,21 @@ function parseModule(raw: Json, gradleVersion: string): GradleReport {
         graphs[name] = raw.graphs[name] === undefined ? { available: false } : parseGraph(raw.graphs[name], name, { nodes: 0 });
     }
 
+    const artifacts = (Array.isArray(raw.artifacts) ? raw.artifacts.slice(0, MAX_ARTIFACTS) : []).flatMap((entry): GradleArtifact[] => {
+        if (!isObject(entry)) {
+            return [];
+        }
+
+        const file = pathText(entry.file, 'artifacts.file');
+
+        // Only JAR files with a full path are read.
+        return path.isAbsolute(file) && file.toLowerCase().endsWith('.jar')
+            ? [{ group: text(entry.group, 'artifacts.group'), name: text(entry.name, 'artifacts.name'), version: text(entry.version, 'artifacts.version'), file }]
+            : [];
+    });
+
     return {
+        artifacts,
         gradleVersion,
         path: text(raw.path, 'path'),
         directory: pathText(raw.directory, 'directory'),

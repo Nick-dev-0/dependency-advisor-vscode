@@ -5,11 +5,13 @@ import { selectGradleModules } from './gradle-module-selection';
 import { createProjectContextFromGradle } from './gradle-project-context';
 import { detectGradleBuildStyle, readGradleReport } from './gradle-runner';
 import type { CommandRunner } from './gradle-runner';
+import type { GradleArtifact } from './gradle-report';
 
 export interface ReadGradleProject {
     // The build file of the project, which is what the project is stored under.
     buildFile: string;
     context: ProjectContext;
+    artifacts: GradleArtifact[];
     // What was read, as lines for the Output channel.
     description: string[];
 }
@@ -71,7 +73,7 @@ export async function readGradleBuild(wrapper: string, buildDirectory: string, r
     for (const { module, buildFile, directory } of selection.selected) {
         const context = createProjectContextFromGradle(module, await detectGradleBuildStyle(directory, buildDirectory));
 
-        projects.push({ buildFile, context, description: describeGradleInspection(module, context) });
+        projects.push({ buildFile, context, artifacts: module.artifacts, description: describeGradleInspection(module, context) });
     }
 
     addSiblingDependencies(projects);
