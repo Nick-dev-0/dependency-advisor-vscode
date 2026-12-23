@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import { JarIndexCache } from '../maven/jar-index-cache';
 import { inspectMavenDependencyJars } from '../maven/maven-dependency-jar-inspector';
 import type { GradleArtifact } from './gradle-report';
@@ -33,7 +34,7 @@ export async function describeGradleJarCompatibility(artifacts: readonly GradleA
             artifactId: artifact.name,
             version: artifact.version,
             type: 'jar',
-            scope: 'compile',
+            scope: artifact.testOnly ? 'test' : 'compile',
             filePath: artifact.file
         })),
         onProgress: ({ completedJars, totalJars }) => options.onProgress?.(completedJars, totalJars)
@@ -50,14 +51,18 @@ export async function describeGradleJarCompatibility(artifacts: readonly GradleA
         await cache.prune();
     }
 
-    const above = summary.inspections.filter((entry) => (entry.inspection?.targetCompatibility?.classFilesExceedingTarget ?? 0) > 0);
+    const testOnly = new Set(artifacts.filter((artifact) => artifact.testOnly).map((artifact) => path.resolve(artifact.file)));
+    // The JARs of the main code are listed first, because they are the ones the project ships.
+    const above = summary.inspections
+        .filter((entry) => (entry.inspection?.targetCompatibility?.classFilesExceedingTarget ?? 0) > 0)
+        .sort((left, right) => Number(testOnly.has(path.resolve(left.jarPath))) - Number(testOnly.has(path.resolve(right.jarPath))));
 
     lines.push(`JARs with bytecode above target: ${above.length}`);
 
     for (const entry of above.slice(0, MAX_LISTED_JARS)) {
         const label = entry.artifact === undefined ? entry.jarPath : `${entry.artifact.groupId}:${entry.artifact.artifactId}:${entry.artifact.version}`;
 
-        lines.push(`${label}: ${entry.inspection?.targetCompatibility?.classFilesExceedingTarget} class file(s) above target.`);
+        lines.push(`${label}: ${entry.inspection?.targetCompatibility?.classFilesExceedingTarget} class file(s) above target${testOnly.has(path.resolve(entry.jarPath)) ? ', used by tests only' : ''}.`);
     }
 
     if (above.length > MAX_LISTED_JARS) {

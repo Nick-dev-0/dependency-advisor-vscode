@@ -16,7 +16,7 @@ suite('Gradle inspection text', () => {
             'Project: org.lab:lab-app',
             'Java target: 11 (compatibility-configured)',
             'Declared dependencies: 5',
-            'Resolved dependency tree: 4 direct dependency(ies) on the compile and runtime classpaths'
+            'Resolved dependency tree: 4 direct dependency(ies) on the compile and runtime classpaths, 1 more for tests'
         ]);
     });
 

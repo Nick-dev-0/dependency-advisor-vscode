@@ -3,7 +3,8 @@ import type { GradleReport } from './gradle-report';
 
 // The lines written to the Output channel after a Gradle project was read.
 export function describeGradleInspection(report: GradleReport, projectContext: ProjectContext): string[] {
-    const treeEntries = (projectContext.dependencyTree?.children ?? []).length;
+    const entries = projectContext.dependencyTree?.children ?? [];
+    const testEntries = entries.filter((entry) => entry.scope === 'test').length;
     const javaText = projectContext.javaTargetVersion === undefined
         ? 'unknown'
         : `${projectContext.javaTargetVersion} (${projectContext.javaConfiguration})`;
@@ -16,7 +17,7 @@ export function describeGradleInspection(report: GradleReport, projectContext: P
         `Declared dependencies: ${projectContext.declaredDependencies.length}`,
         projectContext.dependencyTree === undefined
             ? 'Resolved dependency tree: not available'
-            : `Resolved dependency tree: ${treeEntries} direct dependency(ies) on the compile and runtime classpaths`,
+            : `Resolved dependency tree: ${entries.length - testEntries} direct dependency(ies) on the compile and runtime classpaths${testEntries === 0 ? '' : `, ${testEntries} more for tests`}`,
         ...projectContext.warnings.map((warning) => `Note: ${warning}`)
     ];
 }

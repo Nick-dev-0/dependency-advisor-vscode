@@ -112,11 +112,12 @@ gradle.rootProject { root ->
             }
         }
 
-        // Where the JARs of the compile and runtime classpaths are, so their Java version can be checked.
+        // Where the JARs of the classpaths are, so their Java version can be checked. The main classpaths
+        // are read first, so a JAR only counts as a test one when the main code does not have it.
         // Other modules of the build are not asked for, because that would build them.
         def artifacts = [:]
 
-        ['compileClasspath', 'runtimeClasspath'].each { name ->
+        ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath'].each { name ->
             def configuration = module.configurations.findByName(name)
 
             if (configuration == null || !configuration.canBeResolved) {
@@ -133,7 +134,11 @@ gradle.rootProject { root ->
                     def id = artifact.id.componentIdentifier
 
                     if (id instanceof ModuleComponentIdentifier && artifact.file.name.endsWith('.jar')) {
-                        artifacts[artifact.file.absolutePath] = [group: id.group, name: id.module, version: id.version, file: artifact.file.absolutePath]
+                        def path = artifact.file.absolutePath
+
+                        if (!artifacts.containsKey(path)) {
+                            artifacts[path] = [group: id.group, name: id.module, version: id.version, file: path, testOnly: name.startsWith('test')]
+                        }
                     }
                 }
             } catch (Throwable ignored) {
@@ -205,6 +210,7 @@ gradle.rootProject { root ->
             graphs     : [
                 compileClasspath    : readGraph('compileClasspath'),
                 runtimeClasspath    : readGraph('runtimeClasspath'),
+                testCompileClasspath: readGraph('testCompileClasspath'),
                 testRuntimeClasspath: readGraph('testRuntimeClasspath')
             ],
             unresolved : unresolved.unique().take(50),
