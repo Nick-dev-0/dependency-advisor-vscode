@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { suite, suiteSetup, suiteTeardown, test } from 'mocha';
 import { readGradleBuild } from '../../../gradle/gradle-build-reader';
+import { describeGradleJarCompatibility } from '../../../gradle/gradle-jar-compatibility';
+import { createClassFile, createStoredZip } from '../../unit/maven/test-jars';
 import { GradleExecutionError, readGradleReport } from '../../../gradle/gradle-runner';
 import type { ProjectContext } from '../../../models/project-context';
 
@@ -76,6 +78,10 @@ gradleSuite('Gradle integration', () => {
 
             await mkdir(folder, { recursive: true });
             await writeFile(path.join(folder, `${pom.artifactId}-${version}.pom`), pomText(pom));
+
+            if (pom.packaging !== 'pom') {
+                await writeFile(path.join(folder, `${pom.artifactId}-${version}.jar`), createStoredZip([{ name: 'demo/Demo.class', data: createClassFile(61) }]));
+            }
         }
     });
 
@@ -223,5 +229,21 @@ gradleSuite('Gradle integration', () => {
         // The catalog is at the root of the build and the build file of each module decides the language.
         assert.deepStrictEqual(byName.get('app')?.snippetStyle, { buildTool: 'gradle', dsl: 'groovy', versionCatalog: true });
         assert.deepStrictEqual(byName.get('util')?.snippetStyle, { buildTool: 'gradle', dsl: 'kotlin', versionCatalog: true });
+    });
+
+    test('finds the dependency JARs of a module and compares them with its Java version', async () => {
+        const folder = await createProject('jars', {
+            'settings.gradle': "rootProject.name = 'jars'\n",
+            'build.gradle': BUILD_SCRIPT(`file://${repositoryUri()}`)
+        });
+        const [project] = (await readGradleBuild(GRADLE as string, folder)).projects;
+        const names = project.artifacts.map((artifact) => artifact.name).sort();
+
+        assert.deepStrictEqual(names, ['core', 'extra', 'lib-a', 'rt', 'utils']);
+
+        // The JARs are built for Java 17 and the project targets Java 11.
+        const lines = await describeGradleJarCompatibility(project.artifacts, project.context.javaTargetVersion);
+
+        assert.ok(lines.includes('JARs with bytecode above target: 5'));
     });
 });

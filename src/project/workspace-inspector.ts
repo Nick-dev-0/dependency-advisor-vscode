@@ -31,7 +31,7 @@ export async function inspectWorkspace(outputChannel: vscode.OutputChannel, proj
     }
 
     if (buildTools.includes('gradle')) {
-        const result = await inspectGradleWorkspace(outputChannel, projectContextStore);
+        const result = await inspectGradleWorkspace(outputChannel, projectContextStore, options.cacheDirectory);
 
         if (result === 'cancelled') {
             return false;

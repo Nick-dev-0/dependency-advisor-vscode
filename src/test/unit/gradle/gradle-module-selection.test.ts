@@ -22,7 +22,8 @@ function module(root: string, modulePath: string, options: { java?: boolean; bui
         java: {},
         declared: [],
         graphs: { compileClasspath: EMPTY_GRAPH, runtimeClasspath: EMPTY_GRAPH, testRuntimeClasspath: EMPTY_GRAPH },
-        unresolved: []
+        unresolved: [],
+        artifacts: []
     };
 }
 
