@@ -13,6 +13,7 @@ import { raceWithAbort } from '../recommend/concurrency';
 import { OsvClient, OsvError } from '../security/osv-client';
 import type { OsvCoordinate } from '../security/osv-client';
 import { ensureOsvConsent } from '../security/osv-consent';
+import type { BuildFileWarnings } from '../security/vscode-build-file-warnings';
 import { collectOtherVersions, collectProjectDependencies } from '../security/project-dependencies';
 import type { ProjectContext } from '../models/project-context';
 import { adviseUpgrades } from '../security/upgrade-advice';
@@ -42,6 +43,7 @@ export interface PanelOptions {
     outputChannel: vscode.OutputChannel;
     secretsChanged: (listener: () => void) => vscode.Disposable;
     state: StateStore;
+    buildFileWarnings: BuildFileWarnings;
 }
 
 const COMMANDS: Record<PanelCommand, string> = {
@@ -172,11 +174,12 @@ function createActions(options: PanelOptions): PanelActions {
                     () => new OsvError('The check was cancelled.')
                 );
                 let view = project === undefined ? createArtifactView(report.checks[0]) : createProjectView(project, report);
+                let advice: Map<string, string[]> | undefined;
 
                 if (project !== undefined && checkedContext !== undefined && view.entries.length > 0) {
                     // Advice is an extra, so a problem with it never loses the result of the check.
                     try {
-                        const advice = await raceWithAbort(
+                        advice = await raceWithAbort(
                             adviseUpgrades(createUpgradeAdviceDependencies(osv, options.state), report, project.dependencies, {
                                 cache,
                                 signal,
@@ -194,6 +197,23 @@ function createActions(options: PanelOptions): PanelActions {
                         }
 
                         outputChannel.appendLine(`Upgrade advice could not be worked out. ${error instanceof Error ? error.message : String(error)}`);
+                    }
+                }
+
+                // The key of an inspected project is its build file.
+                const buildFile = checkedContext === undefined
+                    ? undefined
+                    : [...options.projectContextStore.getAll()].find(([, context]) => context === checkedContext)?.[0];
+
+                if (project !== undefined && checkedContext !== undefined && buildFile !== undefined) {
+                    const { marked, notPlaced } = await options.buildFileWarnings.show(buildFile, checkedContext, project, report, advice);
+
+                    if (marked > 0) {
+                        view.notes.push(`Warnings were added to ${marked} ${marked === 1 ? 'line' : 'lines'} of your build files. See the Problems panel.`);
+                    }
+
+                    if (notPlaced > 0) {
+                        view.notes.push(`${notPlaced} could not be matched to a line, for example because a parent or a plugin brings them in.`);
                     }
                 }
 
