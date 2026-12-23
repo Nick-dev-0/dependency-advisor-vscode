@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-export type GradleGraphName = 'compileClasspath' | 'runtimeClasspath' | 'testRuntimeClasspath';
+export type GradleGraphName = 'compileClasspath' | 'runtimeClasspath' | 'testCompileClasspath' | 'testRuntimeClasspath';
 
 export interface GradleCoordinate {
     group: string;
@@ -47,6 +47,8 @@ export interface GradleArtifact {
     name: string;
     version: string;
     file: string;
+    // Set when only the test classpaths have this JAR.
+    testOnly?: boolean;
 }
 
 export interface GradleReport {
@@ -104,7 +106,7 @@ const MAX_CATALOG_LIBRARIES = 500;
 // The alias is written into a snippet the person copies, so only the characters Gradle allows are accepted.
 const CATALOG_ALIAS = /^[a-zA-Z][a-zA-Z0-9._-]{0,199}$/;
 const MAX_PATH_LENGTH = 1_024;
-const GRAPH_NAMES: readonly GradleGraphName[] = ['compileClasspath', 'runtimeClasspath', 'testRuntimeClasspath'];
+const GRAPH_NAMES: readonly GradleGraphName[] = ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath'];
 
 type Json = Record<string, unknown>;
 
@@ -229,7 +231,7 @@ function parseModule(raw: Json, gradleVersion: string): GradleReport {
 
         // Only JAR files with a full path are read.
         return path.isAbsolute(file) && file.toLowerCase().endsWith('.jar')
-            ? [{ group: text(entry.group, 'artifacts.group'), name: text(entry.name, 'artifacts.name'), version: text(entry.version, 'artifacts.version'), file }]
+            ? [{ group: text(entry.group, 'artifacts.group'), name: text(entry.name, 'artifacts.name'), version: text(entry.version, 'artifacts.version'), file, ...(entry.testOnly === true ? { testOnly: true } : {}) }]
             : [];
     });
 

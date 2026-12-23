@@ -48,11 +48,12 @@ suite('Gradle project context', () => {
         assert.strictEqual(context.managedVersions.get('org.demo:extra'), '2.0');
     });
 
-    test('keeps test dependencies out of the tree but still knows them as direct', () => {
+    test('adds test dependencies to the tree with the test scope', () => {
         const context = createProjectContextFromGradle(sample(), STYLE);
         const names = (context.dependencyTree?.children ?? []).map((node) => node.artifactId).sort();
 
-        assert.deepStrictEqual(names, ['core', 'extra', 'lib-a', 'rt']);
+        assert.deepStrictEqual(names, ['core', 'extra', 'lib-a', 'rt', 'testkit']);
+        assert.strictEqual(context.dependencyTree?.children?.find((node) => node.artifactId === 'testkit')?.scope, 'test');
         assert.strictEqual(findArtifactInProjectContext({ groupId: 'org.demo', artifactId: 'testkit' }, context).status, 'direct');
     });
 
@@ -120,7 +121,7 @@ suite('Gradle project context', () => {
 
         assert.strictEqual(context.project.name, 'app');
         assert.deepStrictEqual(context.declaredDependencies.map((dependency) => dependency.artifactId).sort(), ['rt', 'testkit']);
-        assert.deepStrictEqual((context.dependencyTree?.children ?? []).map((node) => node.artifactId), ['rt']);
+        assert.deepStrictEqual((context.dependencyTree?.children ?? []).map((node) => node.artifactId), ['rt', 'testkit']);
     });
 
     test('warns and keeps going when a graph could not be resolved', () => {
@@ -189,6 +190,7 @@ suite('Gradle project context', () => {
         assert.strictEqual(summary.javaTargetVersion, 11);
         assert.strictEqual(collected.includesTransitive, true);
         assert.ok(collected.dependencies.some((dependency) => dependency.artifactId === 'rt' && dependency.direct));
+        assert.ok(collected.dependencies.some((dependency) => dependency.artifactId === 'testkit' && dependency.scope === 'test'));
     });
 });
 

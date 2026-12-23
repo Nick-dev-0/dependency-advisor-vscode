@@ -14,6 +14,8 @@ export interface CandidateFacts {
     versionManaged: boolean;
     // Set when the version shown is not the newest release, which happens when the project manages the version.
     newestVersion?: string;
+    // Set when an older version is offered because the build already uses it.
+    versionOrigin?: 'other-modules' | 'catalog';
     presence: CandidatePresence;
     presentVersion?: string;
     transitiveVia?: string;
@@ -64,6 +66,10 @@ export function buildCandidateFacts(candidates: readonly RetrievedCandidate[], p
 
         if (facts.version !== candidate.version) {
             facts.newestVersion = candidate.version;
+
+            if (managedVersion === undefined) {
+                facts.versionOrigin = sibling === undefined ? 'catalog' : 'other-modules';
+            }
         }
 
         if (presence.status === 'direct' && presence.version !== undefined) {

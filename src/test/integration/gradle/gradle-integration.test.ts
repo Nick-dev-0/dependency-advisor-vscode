@@ -43,6 +43,7 @@ const REPOSITORY_POMS: TestPom[] = [
     { artifactId: 'extra', version: '2.0' },
     { artifactId: 'rt' },
     { artifactId: 'testkit' },
+    { artifactId: 'mock' },
     { artifactId: 'lib-a', dependencies: [{ artifactId: 'core' }, { artifactId: 'utils', scope: 'runtime' }] },
     { artifactId: 'demo-bom', packaging: 'pom', managed: [{ artifactId: 'core', version: '1.0' }, { artifactId: 'extra', version: '2.0' }] }
 ];
@@ -61,6 +62,7 @@ dependencies {
     compileOnly 'org.demo:extra:2.0'
     runtimeOnly 'org.demo:rt:1.0'
     testImplementation 'org.demo:testkit:1.0'
+    testCompileOnly 'org.demo:mock:1.0'
 }
 `;
 
@@ -147,7 +149,8 @@ gradleSuite('Gradle integration', () => {
         assert.ok(libraryA?.children?.some((child) => child.artifactId === 'core'));
         assert.ok(libraryA?.children?.some((child) => child.artifactId === 'utils'));
         assert.strictEqual(treeNode(context, 'rt')?.scope, 'runtime');
-        assert.strictEqual(treeNode(context, 'testkit'), undefined);
+        assert.strictEqual(treeNode(context, 'testkit')?.scope, 'test');
+        assert.strictEqual(treeNode(context, 'mock')?.scope, 'test');
         assert.strictEqual(treeNode(context, 'demo-bom'), undefined);
 
         const known = (artifactId: string) => context.knownDirectDependencies.find((dependency) => dependency.artifactId === artifactId);
@@ -219,7 +222,7 @@ gradleSuite('Gradle integration', () => {
 
         // The root has no Java plugin, so it is left out.
         assert.deepStrictEqual([...byName.keys()].sort(), ['app', 'core', 'util']);
-        assert.deepStrictEqual(names(byName.get('app')), ['rt']);
+        assert.deepStrictEqual(names(byName.get('app')), ['rt', 'testkit']);
         assert.deepStrictEqual(byName.get('app')?.catalogLibraries?.get('org.demo:lib-a'), { accessor: 'lib.a', version: '1.0' });
         assert.deepStrictEqual(byName.get('app')?.siblingDependencies?.find((dependency) => dependency.artifactId === 'lib-a')?.modules, ['core']);
         assert.deepStrictEqual(names(byName.get('core')), ['lib-a']);
@@ -239,11 +242,12 @@ gradleSuite('Gradle integration', () => {
         const [project] = (await readGradleBuild(GRADLE as string, folder)).projects;
         const names = project.artifacts.map((artifact) => artifact.name).sort();
 
-        assert.deepStrictEqual(names, ['core', 'extra', 'lib-a', 'rt', 'utils']);
+        assert.deepStrictEqual(names, ['core', 'extra', 'lib-a', 'mock', 'rt', 'testkit', 'utils']);
+        assert.deepStrictEqual(project.artifacts.filter((artifact) => artifact.testOnly).map((artifact) => artifact.name).sort(), ['mock', 'testkit']);
 
         // The JARs are built for Java 17 and the project targets Java 11.
         const lines = await describeGradleJarCompatibility(project.artifacts, project.context.javaTargetVersion);
 
-        assert.ok(lines.includes('JARs with bytecode above target: 5'));
+        assert.ok(lines.includes('JARs with bytecode above target: 7'));
     });
 });

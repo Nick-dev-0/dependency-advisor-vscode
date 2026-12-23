@@ -38,8 +38,8 @@ function toTreeNode(node: GradleGraphNode, scope: MavenLikeScope): ProjectDepend
     };
 }
 
-// Compile and runtime are merged the way Maven scopes work. Test dependencies are left out of the tree.
-function buildTree(compile: GradleGraphNode[] | undefined, runtime: GradleGraphNode[] | undefined): ProjectDependencyNode | undefined {
+// Compile and runtime are merged the way Maven scopes work. What only the test classpaths have gets the test scope.
+function buildTree(compile: GradleGraphNode[] | undefined, runtime: GradleGraphNode[] | undefined, test: GradleGraphNode[]): ProjectDependencyNode | undefined {
     if (compile === undefined && runtime === undefined) {
         return undefined;
     }
@@ -57,6 +57,12 @@ function buildTree(compile: GradleGraphNode[] | undefined, runtime: GradleGraphN
         const scope: MavenLikeScope = inCompile !== undefined && inRuntime !== undefined ? 'compile' : inRuntime !== undefined ? 'runtime' : 'provided';
 
         children.push(toTreeNode((inRuntime ?? inCompile) as GradleGraphNode, scope));
+    }
+
+    for (const [key, node] of regular(test)) {
+        if (!compileNodes.has(key) && !runtimeNodes.has(key)) {
+            children.push(toTreeNode(node, 'test'));
+        }
     }
 
     return { groupId: '', artifactId: '', children };
@@ -116,11 +122,14 @@ function collectManagedVersions(platforms: GradleDeclaredDependency[], graphs: A
 export function createProjectContextFromGradle(report: GradleReport, style: GradleBuildStyle): ProjectContext {
     const compile = usableGraph(report.graphs.compileClasspath);
     const runtime = usableGraph(report.graphs.runtimeClasspath);
-    const test = usableGraph(report.graphs.testRuntimeClasspath);
-    const dependencyTree = buildTree(compile, runtime);
+    const testCompile = usableGraph(report.graphs.testCompileClasspath);
+    const testRuntime = usableGraph(report.graphs.testRuntimeClasspath);
+    // The runtime classpath comes last, so its version wins when the two test classpaths differ.
+    const test = [...(testCompile ?? []), ...(testRuntime ?? [])];
+    const dependencyTree = buildTree(compile, runtime, test);
     const resolvedVersions = new Map<string, string>();
 
-    for (const node of [...(test ?? []), ...(compile ?? []), ...(runtime ?? [])]) {
+    for (const node of [...test, ...(compile ?? []), ...(runtime ?? [])]) {
         if (node.platform !== true) {
             resolvedVersions.set(keyOf(node), node.version);
         }
@@ -183,8 +192,10 @@ export function createProjectContextFromGradle(report: GradleReport, style: Grad
         warnings.push('The dependency tree was not available, so dependencies that arrive transitively may not have been detected.');
     }
 
-    if (report.graphs.testRuntimeClasspath.error !== undefined) {
-        warnings.push(`Gradle could not resolve the test classpath, so the versions of test dependencies are the declared ones. ${report.graphs.testRuntimeClasspath.error}`);
+    const testFailures = [...new Set([report.graphs.testCompileClasspath, report.graphs.testRuntimeClasspath].flatMap((graph) => graph.error === undefined ? [] : [graph.error]))];
+
+    if (testFailures.length > 0) {
+        warnings.push(`Gradle could not resolve the test classpath, so some test dependencies may not have been checked. ${testFailures.join(' ')}`);
     }
 
     if (report.unresolved.length > 0) {

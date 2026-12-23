@@ -53,6 +53,17 @@ suite('Gradle JAR compatibility', () => {
         assert.ok(lines.includes('Comparison target: Java 17, which may only be the JDK that runs Gradle'));
     });
 
+    test('marks a JAR that only the tests use and lists it last', async () => {
+        const [old, newer] = artifacts;
+        const lines = await describeGradleJarCompatibility([{ ...newer, testOnly: true }, { ...old, name: 'main' }], 8);
+        const listed = lines.filter((line) => line.includes('class file(s)'));
+
+        assert.deepStrictEqual(listed, [
+            'org.demo:main:1.0: 1 class file(s) above target.',
+            'org.demo:new:1.0: 1 class file(s) above target, used by tests only.'
+        ]);
+    });
+
     test('says why nothing was compared', async () => {
         assert.match((await describeGradleJarCompatibility(artifacts, undefined))[0], /Java target is unknown/);
         assert.match((await describeGradleJarCompatibility([], 11))[0], /no dependency JARs/);

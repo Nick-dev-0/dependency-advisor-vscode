@@ -89,6 +89,18 @@ suite('Candidate facts', () => {
         assert.ok(!('newestVersion' in unmanaged));
     });
 
+    test('says where an older version that the build already uses comes from', () => {
+        const context = createMavenProjectContext(createProject());
+        const catalogLibraries = new Map([['org.lib:a', { accessor: 'a', version: '3.0.0' }]]);
+        const siblingDependencies = [{ groupId: 'org.lib', artifactId: 'a', version: '3.1.0', modules: ['core'] }];
+
+        const [fromCatalog] = buildCandidateFacts([candidate('a', '3.2.0')], { ...context, catalogLibraries }, NOW);
+        const [fromModules] = buildCandidateFacts([candidate('a', '3.2.0')], { ...context, catalogLibraries, siblingDependencies }, NOW);
+
+        assert.strictEqual(fromCatalog.versionOrigin, 'catalog');
+        assert.strictEqual(fromModules.versionOrigin, 'other-modules');
+    });
+
     test('falls back to the original POM for managed versions when there is no effective POM', () => {
         const project = createProject([], [{ groupId: 'org.lib', artifactId: 'a', version: '3.1.0' }]);
 
