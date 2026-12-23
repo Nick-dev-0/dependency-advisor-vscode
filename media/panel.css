@@ -267,3 +267,8 @@ select:disabled {
 .build-tool p {
     margin: 0 0 8px;
 }
+
+.upgrade-advice {
+    border-left: 2px solid var(--vscode-focusBorder);
+    padding-left: 8px;
+}

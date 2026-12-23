@@ -222,6 +222,10 @@
                 node.appendChild(create('p', 'card-meta', entry.detail));
             }
 
+            if (entry.advice && entry.advice.length > 0) {
+                node.appendChild(create('p', 'upgrade-advice', entry.advice.join(' ')));
+            }
+
             const list = create('ul', 'vulnerability-items');
 
             for (const item of entry.items) {

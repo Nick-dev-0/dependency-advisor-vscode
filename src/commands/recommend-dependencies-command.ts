@@ -1,5 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import type { OsvLookup } from '../security/osv-client';
+import type { UpgradeAdviceDependencies } from '../security/upgrade-advice';
 import { createAiDisclosure } from '../ai/ai-consent';
 import { ProviderError, isProviderError } from '../ai/chat-provider';
 import { prepareChatProvider } from '../ai/chat-provider-factory';
@@ -45,6 +47,17 @@ export function createJavaFitChecker(state?: StateStore): JavaFitChecker | undef
         readVersions: async (groupId, artifactId, signal) => (await metadata.readMetadata(groupId, artifactId, signal === undefined ? {} : { signal }))?.versions,
         ...(state === undefined ? {} : { cache: new JavaFitCache(state) })
     });
+}
+
+export function createUpgradeAdviceDependencies(osv: OsvLookup, state?: StateStore): UpgradeAdviceDependencies {
+    const metadata = new MavenMetadataClient();
+    const javaFit = createJavaFitChecker(state);
+
+    return {
+        osv,
+        readVersions: async (groupId, artifactId, signal) => (await metadata.readMetadata(groupId, artifactId, signal === undefined ? {} : { signal }))?.versions,
+        ...(javaFit === undefined ? {} : { javaFit })
+    };
 }
 
 // Asks once before the first lookup. Returns nothing when the setting is off or the question was declined.

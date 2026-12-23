@@ -74,3 +74,25 @@ export function collectProjectDependencies(projectContext: ProjectContext): Proj
 
     return { dependencies: [...found.values()], includesTransitive: false, skipped };
 }
+
+// The versions the other projects of the same build tool declare, so advice can keep a workspace consistent.
+export function collectOtherVersions(projectContexts: Iterable<ProjectContext>, current: ProjectContext): Map<string, string[]> {
+    const versions = new Map<string, string[]>();
+
+    for (const projectContext of projectContexts) {
+        if (projectContext === current || projectContext.buildTool !== current.buildTool) {
+            continue;
+        }
+
+        for (const { groupId, artifactId, version } of projectContext.declaredDependencies) {
+            const key = `${groupId}:${artifactId}`;
+            const known = versions.get(key) ?? [];
+
+            if (version !== undefined && !known.includes(version)) {
+                versions.set(key, [...known, version]);
+            }
+        }
+    }
+
+    return versions;
+}
