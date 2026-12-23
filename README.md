@@ -63,6 +63,7 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - Reads the dependency graph Gradle resolved for the compile and runtime classpaths. Test dependencies are known to the extension, but they are not part of the resolved tree and are not included in vulnerability checks of the project.
 - Reads the Java version from the release option, the Java toolchain or the source and target compatibility settings, in that order. When a build sets none of them, Gradle uses the JDK it runs on, so the Java version shown may just be that JDK.
 - Builds that have only a `build.gradle` or `build.gradle.kts` and no settings file are read too.
+- Compares the dependency JARs with the Java version of the module. Test dependencies are not checked. Gradle may download JARs that are not on your computer yet.
 - Tested with Gradle 7.6, 8.14 and 9.4. The read only script needs Gradle 7.4 or newer, and older versions may fail. Java 25 needs Gradle 9.1 or newer.
 - Constraints from a platform or BOM that your build declares are used as managed versions. Versions that only the Spring dependency management plugin supplies are not seen, so the extension may show no version for those.
 - Detects whether the project uses Kotlin or Groovy build scripts and whether it has a version catalog, so recommendations are written in the right form.
@@ -77,7 +78,7 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 
 ### Dependency JAR inspection and Java bytecode compatibility
 
-For the project's runtime classpath, Dependency Advisor reads every resolved JAR and records the class file version of each class. It then compares them with the Java target configured in the project.
+For the runtime classpath of a Maven project, and the compile and runtime classpaths of a Gradle project, Dependency Advisor reads every resolved JAR and records the class file version of each class. It then compares them with the Java target configured in the project.
 
 - Counts class files, base classes, multi-release JARs and invalid class entries.
 - Selects classes the way the Java runtime does for multi-release JARs: the highest release that does not exceed the target wins.
@@ -85,6 +86,7 @@ For the project's runtime classpath, Dependency Advisor reads every resolved JAR
 - Detects preview class files and class file versions that do not match their release.
 - Reports the highest bytecode version in the dependency set and which dependency it comes from.
 - Matches each JAR back to its Maven coordinates.
+- Keeps what it read in the same cache for Maven and Gradle, so a JAR is only read again when it changes.
 - Skips `module-info.class` in the comparison for targets below Java 9, because the JVM ignores it there.
 
 ### Maven Central artifact discovery
@@ -237,7 +239,7 @@ Gradle projects are read after the Maven projects.
 3. Run `gradlew` with a read only script that writes the resolved dependency graph as JSON to a temporary folder.
 4. Check the report, build the project context from it and remove the temporary folder.
 
-If Gradle fails, the Output channel shows the reason Gradle gave, for example a Java toolchain that is not installed. The inspection of the JARs against the project's Java target is only done for Maven projects.
+If Gradle fails, the Output channel shows the reason Gradle gave, for example a Java toolchain that is not installed. The JARs of the compile and runtime classpaths are then compared with the Java version of each module, in the same way as for Maven.
 
 ## Performance and the JAR inspection cache
 

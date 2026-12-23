@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { ProjectContextStore } from '../project/project-context-store';
 import { selectGradleBuilds } from './gradle-build-discovery';
 import { readGradleBuild } from './gradle-build-reader';
+import { describeGradleJarCompatibility } from './gradle-jar-compatibility';
 import { findGradleWrapper } from './gradle-runner';
 
 type GradleApprovalChoice = 'run' | 'skip' | 'cancel';
@@ -42,7 +43,7 @@ async function requestGradleApproval(): Promise<GradleApprovalChoice> {
 export type GradleInspectionResult = 'done' | 'failed' | 'cancelled';
 
 // Replaces the Gradle projects in the store and leaves the Maven projects as they are.
-export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore): Promise<GradleInspectionResult> {
+export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore, cacheDirectory?: string): Promise<GradleInspectionResult> {
     if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
         projectContextStore.clearBuildTool('gradle');
 
@@ -106,7 +107,7 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
 
         try {
             // Gradle can take minutes on the first run, so the person is shown that it is still working.
-            const read = await vscode.window.withProgress(
+            await vscode.window.withProgress(
                 {
                     location: vscode.ProgressLocation.Notification,
                     title: `Dependency Advisor: Analyzing ${path.basename(projectDirectory)}`,
@@ -115,16 +116,29 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
                 async (progress) => {
                     progress.report({ message: 'Reading the Gradle dependencies. The first run can take a while.' });
 
-                    return await readGradleBuild(wrapper, projectDirectory);
+                    const read = await readGradleBuild(wrapper, projectDirectory);
+
+                    read.notes.forEach((line) => outputChannel.appendLine(line));
+
+                    for (const project of read.projects) {
+                        projectContextStore.add(project.buildFile, project.context);
+                        project.description.forEach((line) => outputChannel.appendLine(line));
+
+                        // A problem with a JAR must not lose the project that was already read.
+                        try {
+                            const lines = await describeGradleJarCompatibility(project.artifacts, project.context.javaTargetVersion, {
+                                ...(cacheDirectory === undefined ? {} : { cacheDirectory }),
+                                targetMayBeGradleJdk: project.context.javaConfiguration === 'compatibility-or-gradle-jdk',
+                                onProgress: (completed, total) => progress.report({ message: `Inspecting dependency JARs of ${project.context.project.name} (${completed}/${total})...` })
+                            });
+
+                            lines.forEach((line) => outputChannel.appendLine(line));
+                        } catch (error) {
+                            outputChannel.appendLine(`Dependency JAR inspection failed. ${error instanceof Error ? error.message : String(error)}`);
+                        }
+                    }
                 }
             );
-
-            read.notes.forEach((line) => outputChannel.appendLine(line));
-
-            for (const project of read.projects) {
-                projectContextStore.add(project.buildFile, project.context);
-                project.description.forEach((line) => outputChannel.appendLine(line));
-            }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
 
