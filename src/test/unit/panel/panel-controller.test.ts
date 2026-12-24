@@ -808,3 +808,31 @@ suite('Panel controller build files changing', () => {
         assert.deepStrictEqual(harness.types(), []);
     });
 });
+
+suite('Panel ignoring a finding', () => {
+    test('ignores the finding the number stands for and repeats the check of the same project', async () => {
+        const ignored: unknown[] = [];
+        const requests: VulnerabilityRequest[] = [];
+        const view = { headline: 'h', notes: [], entries: [{ title: 't', library: { groupId: 'g', artifactId: 'a' }, items: [{ id: 'GHSA-aaaa-aaaa-aaaa', url: '', severity: '', fixedIn: '' }] }] };
+        const controller = new PanelController({
+            readStatus: async () => { throw new Error('not needed'); },
+            readBuildTools: async () => [],
+            runCommand: async () => undefined,
+            recommend: async () => ({ kind: 'declined' }),
+            copy: async () => undefined,
+            checkVulnerabilities: async (request) => {
+                requests.push(request);
+                return { kind: 'result', view };
+            },
+            ignoreFinding: async (finding) => { ignored.push(finding); }
+        }, { post: () => undefined });
+
+        await controller.handle({ type: 'ignoreFinding', entry: 0, item: 0 });
+        await controller.handle({ type: 'checkProject' });
+        await controller.handle({ type: 'ignoreFinding', entry: 0, item: 5 });
+        await controller.handle({ type: 'ignoreFinding', entry: 0, item: 0 });
+
+        assert.deepStrictEqual(ignored, [{ groupId: 'g', artifactId: 'a', id: 'GHSA-aaaa-aaaa-aaaa' }]);
+        assert.deepStrictEqual(requests, [{ kind: 'project' }, { kind: 'project', sameProject: true }]);
+    });
+});

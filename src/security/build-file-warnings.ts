@@ -1,6 +1,7 @@
 import type { CatalogLibrary } from '../models/project-context';
 import { findDependencyInBuildFile } from './build-file-locator';
 import type { BuildFileKind, TextSpan } from './build-file-locator';
+import type { IgnoredFinding } from './ignored-findings';
 import type { ProjectDependencies, ProjectDependencyRef } from './project-dependencies';
 import { coordinateKey } from './vulnerability-check';
 import type { VulnerabilityReport } from './vulnerability-check';
@@ -20,6 +21,8 @@ export interface BuildFileWarning extends TextSpan {
     serious: boolean;
     advisoryId: string;
     advisoryUrl: string;
+    // Everything the line reports for one library, for the quick fix that ignores it.
+    findings: IgnoredFinding[];
 }
 
 export interface BuildFileWarningPlan {
@@ -75,7 +78,8 @@ export function planBuildFileWarnings(
                 message,
                 serious: severityRank(worst.severity) >= severityRank('moderate'),
                 advisoryId: worst.id,
-                advisoryUrl: `${OSV_ADVISORY_URL}${worst.id}`
+                advisoryUrl: `${OSV_ADVISORY_URL}${worst.id}`,
+                findings: check.vulnerabilities.map(({ id }) => ({ groupId: check.coordinate.groupId, artifactId: check.coordinate.artifactId, id }))
             });
         }
     }

@@ -1,6 +1,8 @@
 import type { JavaFit } from '../compatibility/java-fit';
 import { mapWithConcurrency } from '../recommend/concurrency';
 import { compareVersions, isPreReleaseVersion } from '../recommend/version-utils';
+import { withoutIgnored } from './ignored-findings';
+import type { IgnoredFinding } from './ignored-findings';
 import type { OsvCoordinate, OsvLookup } from './osv-client';
 import { severityRank } from './vulnerability-types';
 import type { ProjectDependencyRef } from './project-dependencies';
@@ -27,6 +29,8 @@ export interface UpgradeAdviceOptions extends CheckOptions {
     javaTarget?: number;
     // Versions that other projects in the workspace use, keyed by groupId:artifactId.
     otherVersions?: ReadonlyMap<string, readonly string[]>;
+    // Accepted findings do not count against a newer version either.
+    ignored?: readonly IgnoredFinding[];
     budgetMs?: number;
 }
 
@@ -73,6 +77,7 @@ async function adviseOne(
     others: readonly string[],
     dependencies: UpgradeAdviceDependencies,
     target: number | undefined,
+    ignoring: boolean,
     signal: AbortSignal
 ): Promise<string[]> {
     const total = check.vulnerabilities.length;
@@ -92,7 +97,7 @@ async function adviseOne(
             continue;
         }
 
-        lines.push(`Move to ${version}. OSV lists no known vulnerabilities for it.`);
+        lines.push(`Move to ${version}. OSV lists no known vulnerabilities for it${ignoring ? ' besides any you ignored' : ''}.`);
 
         if (candidate === shared) {
             lines.push('Another project in your workspace already uses this version.');
@@ -166,7 +171,7 @@ export async function adviseUpgrades(
     const coordinates = known.flatMap(({ check, versions }) => versions.map((version) => ({ groupId: check.coordinate.groupId, artifactId: check.coordinate.artifactId, version })));
     const candidates = coordinates.length === 0
         ? new Map<string, DependencyCheck>()
-        : new Map((await checkVulnerabilities(dependencies.osv, coordinates, { ...options, signal })).checks.map((check) => [coordinateKey(check.coordinate), check]));
+        : new Map(withoutIgnored(await checkVulnerabilities(dependencies.osv, coordinates, { ...options, signal }), options.ignored ?? []).report.checks.map((check) => [coordinateKey(check.coordinate), check]));
     const advice = new Map<string, string[]>();
 
     await mapWithConcurrency(known, ADVICE_CONCURRENCY, async ({ check, versions }) => {
@@ -180,7 +185,7 @@ export async function adviseUpgrades(
         }
 
         try {
-            const lines = await adviseOne(check, checked, othersOf(check.coordinate), dependencies, options.javaTarget, signal);
+            const lines = await adviseOne(check, checked, othersOf(check.coordinate), dependencies, options.javaTarget, (options.ignored ?? []).some((finding) => finding.groupId === check.coordinate.groupId && finding.artifactId === check.coordinate.artifactId), signal);
             const ref = refs.find((entry) => coordinateKey(entry) === coordinateKey(check.coordinate));
 
             if (ref !== undefined && !ref.direct && ref.via !== undefined) {

@@ -124,6 +124,7 @@ Describe what you need in your own words, for example `parse CSV files` or `stor
 - **Known vulnerabilities.** A button on every recommendation, and **Check known vulnerabilities** for the whole project including transitive dependencies, look dependencies up in the free [OSV](https://osv.dev) database. Checks only run when you click, you are asked once before the first one, and results are remembered for a day.
 - **Safe upgrade advice.** After the project check, each vulnerable dependency says which version to move to. It suggests the lowest release that OSV lists no known vulnerabilities for, prefers one another project in the workspace already uses, and checks that it runs on your Java version. When no version does both, it says so and names the best one that runs. To do this, newer versions of those dependencies are also looked up on OSV and Maven Central. Advice is given for up to 10 dependencies.
 - **Warnings in build files.** After the project check, each vulnerable dependency is underlined in `pom.xml`, `build.gradle`, `build.gradle.kts` or `libs.versions.toml`, with the upgrade advice when you hover over it. One that arrives through another dependency is shown on the line of that dependency. The warnings are also in the Problems panel, and they go away when you edit the file. No file is changed.
+- **Ignore a finding.** Use the **Ignore** button in the project check, or the quick fix on an underlined line, to hide a vulnerability you have decided to accept. It applies to every version of that library, is remembered for this workspace only and is not shared with your team. **Dependency Advisor: Show Ignored Vulnerabilities** brings it back. The result says how many are hidden.
 - A list of what was searched, what was considered but not recommended, warnings, and how long each step took.
 - Slow lookups are retried, and a search that is still stuck shortly after the others have finished is skipped and reported instead of holding everything up.
 
@@ -200,6 +201,7 @@ code .
 
 | Command | What it does |
 | --- | --- |
+| **Dependency Advisor: Show Ignored Vulnerabilities** | Brings back vulnerabilities you ignored in this workspace. |
 | **Dependency Advisor: Inspect Current Project** | Inspects the Maven and Gradle projects in the open workspace. |
 | **Dependency Advisor: Search Maven Central** | Searches Maven Central for artifacts and published versions. |
 | **Dependency Advisor: Clear JAR Inspection Cache** | Deletes the stored JAR inspection results. |

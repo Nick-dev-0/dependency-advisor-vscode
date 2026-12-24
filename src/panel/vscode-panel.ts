@@ -16,6 +16,8 @@ import { ensureOsvConsent } from '../security/osv-consent';
 import type { BuildFileWarnings } from '../security/vscode-build-file-warnings';
 import { collectOtherVersions, collectProjectDependencies } from '../security/project-dependencies';
 import type { ProjectContext } from '../models/project-context';
+import { withoutIgnored } from '../security/ignored-findings';
+import type { IgnoredFindings } from '../security/ignored-findings';
 import { adviseUpgrades } from '../security/upgrade-advice';
 import type { ProjectDependencies } from '../security/project-dependencies';
 import { VulnerabilityCache } from '../security/vulnerability-cache';
@@ -44,6 +46,7 @@ export interface PanelOptions {
     secretsChanged: (listener: () => void) => vscode.Disposable;
     state: StateStore;
     buildFileWarnings: BuildFileWarnings;
+    ignoredFindings: IgnoredFindings;
 }
 
 const COMMANDS: Record<PanelCommand, string> = {
@@ -57,6 +60,7 @@ function createActions(options: PanelOptions): PanelActions {
     const { ai, outputChannel } = options;
     const osv = new OsvClient();
     const cache = new VulnerabilityCache(options.state);
+    let lastChecked: ProjectContext | undefined;
 
     return {
         async readStatus() {
@@ -146,12 +150,15 @@ function createActions(options: PanelOptions): PanelActions {
                     return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
                 }
 
-                const projectContext = await chooseProject(options.projectContextStore, buildTool);
+                // A repeated check stays with its project as long as that project is still the inspected one.
+                const repeated = request.sameProject && lastChecked !== undefined && [...options.projectContextStore.getAll().values()].includes(lastChecked);
+                const projectContext = repeated ? lastChecked : await chooseProject(options.projectContextStore, buildTool);
 
                 if (projectContext === undefined) {
                     return { kind: 'declined' };
                 }
 
+                lastChecked = projectContext;
                 checkedContext = projectContext;
                 project = collectProjectDependencies(projectContext);
 
@@ -168,12 +175,15 @@ function createActions(options: PanelOptions): PanelActions {
             }
 
             try {
-                const report = await raceWithAbort(
+                const found = await raceWithAbort(
                     checkVulnerabilities(osv, coordinates, { cache, signal }),
                     signal,
                     () => new OsvError('The check was cancelled.')
                 );
-                let view = project === undefined ? createArtifactView(report.checks[0]) : createProjectView(project, report);
+                // Ignored findings only apply to the project. A recommendation is new, so all of its findings are shown.
+                const ignored = project === undefined ? [] : options.ignoredFindings.list();
+                const { report, hidden } = withoutIgnored(found, ignored);
+                let view = project === undefined ? createArtifactView(report.checks[0]) : createProjectView(project, report, undefined, hidden);
                 let advice: Map<string, string[]> | undefined;
 
                 if (project !== undefined && checkedContext !== undefined && view.entries.length > 0) {
@@ -182,6 +192,7 @@ function createActions(options: PanelOptions): PanelActions {
                         advice = await raceWithAbort(
                             adviseUpgrades(createUpgradeAdviceDependencies(osv, options.state), report, project.dependencies, {
                                 cache,
+                                ignored,
                                 signal,
                                 ...(checkedContext.javaTargetVersion === undefined ? {} : { javaTarget: checkedContext.javaTargetVersion }),
                                 otherVersions: collectOtherVersions(options.projectContextStore.getAll().values(), checkedContext)
@@ -190,7 +201,7 @@ function createActions(options: PanelOptions): PanelActions {
                             () => new OsvError('The check was cancelled.')
                         );
 
-                        view = createProjectView(project, report, advice);
+                        view = createProjectView(project, report, advice, hidden);
                     } catch (error) {
                         if (signal.aborted) {
                             return { kind: 'cancelled' };
@@ -231,6 +242,9 @@ function createActions(options: PanelOptions): PanelActions {
 
                 return { kind: 'failed', message: `The check could not be completed. ${message}` };
             }
+        },
+        async ignoreFinding(finding) {
+            await options.ignoredFindings.add([finding]);
         },
         async copy(snippet, artifactId) {
             await vscode.env.clipboard.writeText(snippet);

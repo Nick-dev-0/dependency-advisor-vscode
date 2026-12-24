@@ -4,6 +4,7 @@ import type { VulnerabilityView } from '../security/vulnerability-display';
 
 export const MAX_PANEL_QUESTION_INPUT_LENGTH = 10_000;
 export const MAX_PANEL_CARDS = 20;
+const MAX_PANEL_ENTRIES = 5_000;
 
 /**
  * Messages the panel page sends to the extension. The page is treated as untrusted input,
@@ -21,7 +22,9 @@ export type WebviewMessage =
     | { type: 'checkCard'; index: number }
     | { type: 'checkProject' }
     | { type: 'setBuildTool'; buildTool: BuildTool }
-    | { type: 'copy'; index: number };
+    | { type: 'copy'; index: number }
+    // Which item of which entry of the project check.
+    | { type: 'ignoreFinding'; entry: number; item: number };
 
 const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver', 'checkProject'] as const;
 
@@ -59,6 +62,13 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
         }
 
         return { type, index };
+    }
+
+    if (type === 'ignoreFinding') {
+        const { entry, item } = message;
+        const isPosition = (value: unknown, limit: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < limit;
+
+        return isPosition(entry, MAX_PANEL_ENTRIES) && isPosition(item, MAX_PANEL_ENTRIES) ? { type, entry, item } : undefined;
     }
 
     return undefined;
