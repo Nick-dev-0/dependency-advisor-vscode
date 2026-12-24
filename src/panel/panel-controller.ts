@@ -1,5 +1,6 @@
 import type { BuildTool } from '../models/project-context';
 import { resolveBuildTool } from '../project/build-tool-choice';
+import type { IgnoredFinding } from '../security/ignored-findings';
 import type { AdvisorResult } from '../recommend/dependency-advisor';
 import { Conversation } from '../recommend/conversation';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
@@ -17,7 +18,7 @@ export type RecommendOutcome =
     | { kind: 'cancelled' }
     | { kind: 'failed'; message: string };
 
-export type VulnerabilityRequest = { kind: 'artifact'; groupId: string; artifactId: string; version: string } | { kind: 'project' };
+export type VulnerabilityRequest = { kind: 'artifact'; groupId: string; artifactId: string; version: string } | { kind: 'project'; sameProject?: boolean };
 
 export type VulnerabilityOutcome =
     | { kind: 'result'; view: VulnerabilityView }
@@ -32,6 +33,7 @@ export interface PanelActions {
     runCommand(command: PanelCommand): Promise<void>;
     recommend(question: string, signal: AbortSignal, conversation: Conversation, buildTool: BuildTool | undefined): Promise<RecommendOutcome>;
     copy(snippet: string, artifactId: string): Promise<void>;
+    ignoreFinding?(finding: IgnoredFinding): Promise<void>;
     checkVulnerabilities(request: VulnerabilityRequest, signal: AbortSignal, buildTool: BuildTool | undefined): Promise<VulnerabilityOutcome>;
 }
 
@@ -59,6 +61,8 @@ export class PanelController {
     private commandRunning = false;
     private abortController: AbortController | undefined;
     private copyTargets: CopyTarget[] = [];
+    // What the items of the last project check stand for, by entry and item.
+    private projectFindings: IgnoredFinding[][] = [];
     private disposed = false;
     private checking = false;
     private checkAbortController: AbortController | undefined;
@@ -114,6 +118,9 @@ export class PanelController {
             }
             case 'checkProject':
                 await this.check({ kind: 'project' }, { kind: 'project' });
+                return;
+            case 'ignoreFinding':
+                await this.ignoreFinding(this.projectFindings[message.entry]?.[message.item]);
                 return;
         }
     }
@@ -244,6 +251,17 @@ export class PanelController {
         await this.finishWork();
     }
 
+    // The check is repeated afterwards, so the list and the advice match what is left. Cached answers make it quick.
+    private async ignoreFinding(finding: IgnoredFinding | undefined): Promise<void> {
+        if (finding === undefined || this.actions.ignoreFinding === undefined || this.busy || this.checking || this.commandRunning) {
+            return;
+        }
+
+        this.projectFindings = [];
+        await this.actions.ignoreFinding(finding);
+        await this.check({ kind: 'project' }, { kind: 'project', sameProject: true });
+    }
+
     private async check(target: VulnerabilityTarget, request: VulnerabilityRequest): Promise<void> {
         if (this.busy || this.checking || this.commandRunning) {
             return;
@@ -261,6 +279,10 @@ export class PanelController {
             const outcome = await this.actions.checkVulnerabilities(request, controller.signal, resolveBuildTool(this.buildTools, this.selectedBuildTool));
 
             if (outcome.kind === 'result') {
+                if (target.kind === 'project') {
+                    this.projectFindings = outcome.view.entries.map(({ library, items }) => library === undefined ? [] : items.map(({ id }) => ({ ...library, id })));
+                }
+
                 post({ state: 'done', view: outcome.view });
             } else if (outcome.kind === 'failed') {
                 post({ state: 'failed', message: outcome.message });

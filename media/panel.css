@@ -272,3 +272,10 @@ select:disabled {
     border-left: 2px solid var(--vscode-focusBorder);
     padding-left: 8px;
 }
+
+.ignore-button {
+    width: auto;
+    margin: 0 0 0 6px;
+    padding: 0 6px;
+    font-size: 0.9em;
+}

@@ -11,6 +11,7 @@ import { clearJarIndexCache } from './maven/jar-index-cache';
 import { registerAiSetupCommands } from './ai/vscode-ai-setup';
 import { registerRecommendDependenciesCommand } from './commands/recommend-dependencies-command';
 import { registerDependencyAdvisorPanel } from './panel/vscode-panel';
+import { IgnoredFindings } from './security/ignored-findings';
 import { BuildFileWarnings } from './security/vscode-build-file-warnings';
 
 const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml}';
@@ -124,12 +125,14 @@ export function activate(context: vscode.ExtensionContext): void {
         state: context.globalState
     });
 
-    const buildFileWarnings = new BuildFileWarnings();
+    const ignoredFindings = new IgnoredFindings(context.workspaceState);
+    const buildFileWarnings = new BuildFileWarnings(ignoredFindings);
 
     context.subscriptions.push(buildFileWarnings);
 
     registerDependencyAdvisorPanel(context, {
         buildFileWarnings,
+        ignoredFindings,
         projectContextStore,
         ensureProjectContext: (buildTool) => runProjectInspection(buildTool === undefined ? undefined : [buildTool], false, false),
         buildFilesAddedOrRemoved: buildFilesAddedOrRemoved.event,

@@ -210,10 +210,11 @@
         return notes;
     }
 
-    function renderVulnerabilityView(view) {
+    // canIgnore is set for the project check, where an accepted finding can be hidden.
+    function renderVulnerabilityView(view, canIgnore) {
         const nodes = [create('p', 'summary', view.headline)];
 
-        for (const entry of view.entries) {
+        for (const [entryIndex, entry] of view.entries.entries()) {
             const node = create('article', 'vulnerability-entry');
 
             node.appendChild(create('h4', undefined, entry.title));
@@ -228,7 +229,7 @@
 
             const list = create('ul', 'vulnerability-items');
 
-            for (const item of entry.items) {
+            for (const [itemIndex, item] of entry.items.entries()) {
                 const line = create('li');
 
                 // The address is built by the extension. The page still only follows it when it points to OSV.
@@ -243,6 +244,20 @@
                 }
 
                 line.appendChild(document.createTextNode(', ' + item.severity + '. ' + (item.summary ? item.summary + ' ' : '') + item.fixedIn));
+
+                if (canIgnore) {
+                    const ignore = create('button', 'secondary check-button ignore-button', 'Ignore');
+
+                    ignore.type = 'button';
+                    ignore.title = 'Hide ' + item.id + ' for this library in this workspace';
+                    ignore.addEventListener('click', () => {
+                        if (!busy && !checking) {
+                            vscode.postMessage({ type: 'ignoreFinding', entry: entryIndex, item: itemIndex });
+                        }
+                    });
+                    line.appendChild(ignore);
+                }
+
                 list.appendChild(line);
             }
 
@@ -276,7 +291,7 @@
             checking = false;
 
             if (message.state === 'done') {
-                slot.replaceChildren(...renderVulnerabilityView(message.view));
+                slot.replaceChildren(...renderVulnerabilityView(message.view, message.target.kind === 'project'));
             } else if (message.state === 'failed') {
                 slot.replaceChildren(create('p', 'vulnerability-problem', message.message));
             } else {

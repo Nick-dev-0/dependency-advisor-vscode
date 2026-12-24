@@ -1,10 +1,14 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ProjectContext } from '../models/project-context';
+import { findingKey } from './ignored-findings';
+import type { IgnoredFinding, IgnoredFindings } from './ignored-findings';
 import { planBuildFileWarnings } from './build-file-warnings';
 import type { BuildFileText, BuildFileWarning } from './build-file-warnings';
 import type { ProjectDependencies } from './project-dependencies';
 import type { VulnerabilityReport } from './vulnerability-check';
+
+const IGNORE_COMMAND = 'dependency-advisor.ignoreFindings';
 
 // Shows the findings of the last vulnerability check on the lines of the build files. No file is changed.
 export class BuildFileWarnings implements vscode.Disposable {
@@ -13,8 +17,11 @@ export class BuildFileWarnings implements vscode.Disposable {
     private readonly byProject = new Map<string, BuildFileWarning[]>();
     private readonly subscriptions: vscode.Disposable[];
 
-    public constructor() {
+    public constructor(private readonly ignored: IgnoredFindings) {
         this.subscriptions = [
+            vscode.languages.registerCodeActionsProvider({ scheme: 'file' }, { provideCodeActions: (document, range) => this.quickFixes(document.uri.fsPath, range) }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
+            vscode.commands.registerCommand(IGNORE_COMMAND, (findings: IgnoredFinding[]) => this.ignore(findings)),
+            vscode.commands.registerCommand('dependency-advisor.showIgnoredFindings', () => this.showIgnored()),
             // After an edit the lines may have moved and the finding may be fixed, so the old warnings go.
             vscode.workspace.onDidChangeTextDocument((event) => {
                 if (event.contentChanges.length > 0) {
@@ -41,6 +48,62 @@ export class BuildFileWarnings implements vscode.Disposable {
         touched.forEach((file) => this.publish(file));
 
         return { marked: new Set(plan.warnings.map((warning) => `${warning.file}:${warning.line}`)).size, notPlaced: plan.notPlaced };
+    }
+
+    // The quick fix only remembers a choice. It does not change the build file.
+    private quickFixes(file: string, range: vscode.Range): vscode.CodeAction[] {
+        const here = [...this.byProject.values()].flat().filter((warning) => warning.file === file && warning.line >= range.start.line && warning.line <= range.end.line);
+        const libraries = new Map(here.map((warning) => [`${warning.findings[0].groupId}:${warning.findings[0].artifactId}`, warning.findings]));
+
+        return [...libraries].map(([library, findings]) => {
+            const title = `Ignore the ${findings.length === 1 ? 'vulnerability' : `${findings.length} vulnerabilities`} of ${library}`;
+            const action = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
+
+            action.command = { title, command: IGNORE_COMMAND, arguments: [findings] };
+
+            return action;
+        });
+    }
+
+    private async ignore(findings: IgnoredFinding[]): Promise<void> {
+        await this.ignored.add(findings);
+
+        const keys = new Set(findings.map(findingKey));
+        const touched = new Set<string>();
+
+        for (const [project, warnings] of this.byProject) {
+            this.byProject.set(project, warnings.filter((warning) => {
+                const gone = warning.findings.every((finding) => keys.has(findingKey(finding)));
+
+                if (gone) {
+                    touched.add(warning.file);
+                }
+
+                return !gone;
+            }));
+        }
+
+        touched.forEach((file) => this.publish(file));
+        void vscode.window.showInformationMessage('Dependency Advisor: Ignored in this workspace. Run Show Ignored Vulnerabilities to bring it back.');
+    }
+
+    private async showIgnored(): Promise<void> {
+        const findings = this.ignored.list();
+
+        if (findings.length === 0) {
+            void vscode.window.showInformationMessage('Dependency Advisor: No vulnerabilities are ignored in this workspace.');
+            return;
+        }
+
+        const picked = await vscode.window.showQuickPick(
+            findings.map((finding) => ({ label: finding.id, description: `${finding.groupId}:${finding.artifactId}`, finding })),
+            { canPickMany: true, title: 'Ignored vulnerabilities', placeHolder: 'Select the ones to show again' }
+        );
+
+        if (picked !== undefined && picked.length > 0) {
+            await this.ignored.remove(picked.map((item) => item.finding));
+            void vscode.window.showInformationMessage('Dependency Advisor: Run the vulnerability check again to see them.');
+        }
     }
 
     public dispose(): void {
