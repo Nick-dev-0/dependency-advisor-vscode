@@ -711,12 +711,6 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
 
     projectContextStore.replaceBuildTool('maven', inspectedProjectContexts);
 
-    const showInspectionOutput = vscode.workspace.getConfiguration('dependencyAdvisor').get<boolean>('showInspectionOutput', false);
-
-    if (showInspectionOutput) {
-        outputChannel.show(true);
-    }
-
     if (options.showCompletionMessage !== false) {
         vscode.window.showInformationMessage(`Dependency Advisor found ${workspaceFolders.length} workspace folder(s).`);
     }
