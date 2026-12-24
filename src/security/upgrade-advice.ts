@@ -189,7 +189,9 @@ export async function adviseUpgrades(
             const ref = refs.find((entry) => coordinateKey(entry) === coordinateKey(check.coordinate));
 
             if (ref !== undefined && !ref.direct && ref.via !== undefined) {
-                lines.push(`It comes in through ${ref.via}, so try updating that first.`);
+                lines.push(ref.viaOwnModule
+                    ? `It comes in through your own module ${ref.via}, so change the version there.`
+                    : `It comes in through ${ref.via}, so try updating that first.`);
             }
 
             advice.set(coordinateKey(check.coordinate), lines);

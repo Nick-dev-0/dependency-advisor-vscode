@@ -71,6 +71,8 @@ export interface ProjectContext {
     // Facts that were not available, written as sentences for the person.
     warnings: string[];
     snippetStyle: SnippetStyle;
+    // The groupId:artifactId of the modules of this build. They are the person's own code, not libraries.
+    ownModules?: readonly string[];
     // Only for builds with several modules.
     siblingDependencies?: SiblingDependency[];
     // Libraries the Gradle version catalog already has, keyed by groupId:artifactId.

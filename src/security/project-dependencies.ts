@@ -7,6 +7,8 @@ export interface ProjectDependencyRef extends OsvCoordinate {
     direct: boolean;
     // For a transitive dependency, the direct dependency that brings it in.
     via?: string;
+    // True when via is a module of the same build.
+    viaOwnModule?: boolean;
 }
 
 export interface ProjectDependencies {
@@ -25,8 +27,14 @@ function refKey(ref: OsvCoordinate): string {
 export function collectProjectDependencies(projectContext: ProjectContext): ProjectDependencies {
     const found = new Map<string, ProjectDependencyRef>();
     let skipped = 0;
+    const own = new Set(projectContext.ownModules);
 
     const add = (node: ProjectDependencyNode, direct: boolean, via: string | undefined): void => {
+        // The person's own modules are not sent to OSV. What they bring in is still checked.
+        if (own.has(`${node.groupId}:${node.artifactId}`)) {
+            return;
+        }
+
         const coordinate = { groupId: node.groupId, artifactId: node.artifactId, version: node.version ?? '' };
 
         if (!isCheckableCoordinate(coordinate)) {
@@ -45,7 +53,7 @@ export function collectProjectDependencies(projectContext: ProjectContext): Proj
             ...coordinate,
             ...(node.scope === undefined ? {} : { scope: node.scope }),
             direct,
-            ...(direct || via === undefined ? {} : { via })
+            ...(direct || via === undefined ? {} : { via, ...(own.has(via) ? { viaOwnModule: true } : {}) })
         });
     };
 

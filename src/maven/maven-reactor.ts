@@ -11,12 +11,19 @@ export interface MavenReactorModule {
 
 const xmlParser = new XMLParser({ processEntities: false, parseTagValue: false });
 
-async function readModuleDirectories(directory: string): Promise<string[]> {
-    let modules: unknown;
-
+// The project element of a POM, or nothing when the file is missing or cannot be read.
+async function readPom(directory: string) {
     try {
-        modules = xmlParser.parse(await readFile(path.join(directory, 'pom.xml'), 'utf8'))?.project?.modules?.module;
+        return xmlParser.parse(await readFile(path.join(directory, 'pom.xml'), 'utf8'))?.project;
     } catch {
+        return undefined;
+    }
+}
+
+async function readModuleDirectories(directory: string): Promise<string[]> {
+    const modules: unknown = (await readPom(directory))?.modules?.module;
+
+    if (modules === undefined) {
         return [];
     }
 
@@ -45,4 +52,29 @@ export async function findMavenReactorModule(moduleDirectory: string, workspaceD
     }
 
     return listed === start ? undefined : { rootDirectory: listed, modulePath: path.relative(listed, start).split(path.sep).join('/') };
+}
+
+// The groupId:artifactId of every POM of the build that starts in this folder.
+export async function listMavenReactorArtifacts(rootDirectory: string): Promise<string[]> {
+    const artifacts: string[] = [];
+    const pending = [path.resolve(rootDirectory)];
+    const seen = new Set<string>();
+
+    for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
+        if (seen.has(directory)) {
+            continue;
+        }
+
+        seen.add(directory);
+        const pom = await readPom(directory);
+        const groupId: unknown = pom?.groupId ?? pom?.parent?.groupId;
+
+        if (typeof groupId === 'string' && typeof pom?.artifactId === 'string') {
+            artifacts.push(`${groupId}:${pom.artifactId}`);
+        }
+
+        pending.push(...await readModuleDirectories(directory));
+    }
+
+    return artifacts;
 }
