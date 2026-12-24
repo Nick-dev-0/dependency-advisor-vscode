@@ -92,7 +92,7 @@
                 "dependencyAdvisor.showInspectionOutput": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven and Gradle projects."
+                    "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven and Gradle projects. Off is recommended."
                 },
                 "dependencyAdvisor.ai.provider": {
                     "type": "string",
