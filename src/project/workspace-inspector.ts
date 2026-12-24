@@ -42,6 +42,11 @@ export async function inspectWorkspace(outputChannel: vscode.OutputChannel, proj
         }
     }
 
+    // Shown here, after every build tool was read, so it also opens for a workspace that only uses Gradle.
+    if (vscode.workspace.getConfiguration('dependencyAdvisor').get<boolean>('showInspectionOutput', false)) {
+        outputChannel.show(true);
+    }
+
     const folderCount = vscode.workspace.workspaceFolders?.length ?? 0;
 
     if (options.showCompletionMessage !== false && folderCount > 0) {
