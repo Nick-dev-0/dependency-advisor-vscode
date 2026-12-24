@@ -12,6 +12,7 @@ import { findMavenEnvironment } from './maven-environment';
 import { MavenExecutionError, runMavenVersion } from './maven-runner';
 import { generateEffectivePom } from './effective-pom';
 import { generateMavenDependencyTree } from './dependency-tree';
+import { findMavenReactorModule } from './maven-reactor';
 import { generateMavenDependencyClasspath } from './dependency-classpath';
 import { ProjectContextStore } from '../project/project-context-store';
 import { inspectMavenDependencyJars } from './maven-dependency-jar-inspector';
@@ -347,7 +348,9 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                             });
 
                             try {
-                                const dependencyTreeResult = await generateMavenDependencyTree(mavenEnvironment, projectDirectory);
+                                const reactorModule = await findMavenReactorModule(projectDirectory, workspaceFolder.uri.fsPath);
+                                const dependencyTreeResult = await generateMavenDependencyTree(mavenEnvironment, projectDirectory,
+                                    reactorModule === undefined ? {} : { reactor: { ...reactorModule, artifactId: mavenProject.artifactId } });
 
                                 dependencyTree = dependencyTreeResult.tree;
                                 const directDependencies = dependencyTree.children ?? [];
