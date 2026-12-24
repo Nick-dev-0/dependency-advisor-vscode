@@ -3,7 +3,20 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { buildDependencyTreeArguments } from '../../../maven/dependency-tree';
-import { findMavenReactorModule } from '../../../maven/maven-reactor';
+import { findMavenReactorModule, listMavenReactorArtifacts } from '../../../maven/maven-reactor';
+import { buildExternalDependenciesPom, hasOwnModuleDependency } from '../../../maven/dependency-classpath';
+import { collectProjectDependencies } from '../../../security/project-dependencies';
+import { findDependencyInBuildFile } from '../../../security/build-file-locator';
+import type { ProjectContext } from '../../../models/project-context';
+
+const tree = {
+    groupId: 'demo', artifactId: 'app', version: '1', children: [
+        { groupId: 'demo', artifactId: 'core', version: '1', scope: 'compile', children: [
+            { groupId: 'org.apache.commons', artifactId: 'commons-lang3', version: '3.12.0', scope: 'compile' }
+        ] },
+        { groupId: 'junit', artifactId: 'junit', version: '4.13.2', scope: 'test' }
+    ]
+};
 
 suite('Maven multi module builds', () => {
     let workspace: string;
@@ -62,4 +75,38 @@ suite('Maven multi module builds', () => {
         assert.ok(!module.includes('-N'));
         assert.strictEqual(buildDependencyTreeArguments('tree.json')[0], '-N');
     });
+
+    test('finds the line of a Gradle module dependency', () => {
+        const text = 'dependencies {\n    implementation(project(":libs:core"))\n}';
+        const wanted = { groupId: 'demo', artifactId: 'core' };
+
+        assert.strictEqual(findDependencyInBuildFile(text, 'gradle', { ...wanted, ownModule: true })?.line, 1);
+        assert.strictEqual(findDependencyInBuildFile(text, 'gradle', wanted), undefined);
+    });
+
+    test('lists the modules of a build, taking the groupId from the parent when needed', async () => {
+        await writeFile(path.join(workspace, 'pom.xml'), '<project><groupId>demo</groupId><artifactId>root</artifactId><modules><module>core</module></modules></project>');
+        await mkdir(path.join(workspace, 'core'));
+        await writeFile(path.join(workspace, 'core', 'pom.xml'), '<project><parent><groupId>demo</groupId></parent><artifactId>core</artifactId></project>');
+
+        assert.deepStrictEqual(await listMavenReactorArtifacts(workspace), ['demo:root', 'demo:core']);
+    });
+
+    test('writes a POM with only the outside libraries that the module ships', () => {
+        const pom = buildExternalDependenciesPom(tree, ['demo:core']) ?? '';
+
+        assert.ok(pom.includes('<artifactId>commons-lang3</artifactId><version>3.12.0</version>'));
+        assert.ok(!pom.includes('<artifactId>core</artifactId>'));
+        assert.ok(!pom.includes('junit'));
+        assert.ok(hasOwnModuleDependency(tree, ['demo:core']));
+        assert.ok(!hasOwnModuleDependency(tree, ['demo:other']));
+    });
+
+    test('checks what an own module brings in without sending the module itself', () => {
+        const project = collectProjectDependencies({ ownModules: ['demo:core'], dependencyTree: tree } as unknown as ProjectContext);
+
+        assert.deepStrictEqual(project.dependencies.filter((ref) => ref.artifactId !== 'junit'),
+            [{ groupId: 'org.apache.commons', artifactId: 'commons-lang3', version: '3.12.0', scope: 'compile', direct: false, via: 'demo:core', viaOwnModule: true }]);
+    });
 });
+

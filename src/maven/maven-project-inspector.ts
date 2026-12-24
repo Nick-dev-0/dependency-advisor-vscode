@@ -12,8 +12,8 @@ import { findMavenEnvironment } from './maven-environment';
 import { MavenExecutionError, runMavenVersion } from './maven-runner';
 import { generateEffectivePom } from './effective-pom';
 import { generateMavenDependencyTree } from './dependency-tree';
-import { findMavenReactorModule } from './maven-reactor';
-import { generateMavenDependencyClasspath } from './dependency-classpath';
+import { findMavenReactorModule, listMavenReactorArtifacts } from './maven-reactor';
+import { generateMavenDependencyClasspath, hasOwnModuleDependency } from './dependency-classpath';
 import { ProjectContextStore } from '../project/project-context-store';
 import { inspectMavenDependencyJars } from './maven-dependency-jar-inspector';
 import { JarIndexCache } from './jar-index-cache';
@@ -226,6 +226,9 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
 
             let effectiveMavenProject: ReturnType<typeof parseMavenPom> | undefined;
             let dependencyTree: MavenDependencyTreeNode | undefined;
+            let repositories: string | undefined;
+            const reactorModule = await findMavenReactorModule(projectDirectory, workspaceFolder.uri.fsPath);
+            const ownModules = reactorModule === undefined ? [] : await listMavenReactorArtifacts(reactorModule.rootDirectory);
             let projectContext: MavenProjectContext | undefined;
 
             if (mavenEnvironment) {
@@ -309,6 +312,7 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                             try {
                                 const effectivePomResult = await generateEffectivePom(mavenEnvironment, projectDirectory);
                                 effectiveMavenProject = parseMavenPom(effectivePomResult.pomText);
+                                repositories = /<repositories>[\s\S]*?<\/repositories>/.exec(effectivePomResult.pomText)?.[0];
 
                                 outputChannel.appendLine('Effective POM: generated successfully.');
                                 outputChannel.appendLine(`Effective declared dependencies: ${effectiveMavenProject.dependencies.length}`);
@@ -348,7 +352,6 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                             });
 
                             try {
-                                const reactorModule = await findMavenReactorModule(projectDirectory, workspaceFolder.uri.fsPath);
                                 const dependencyTreeResult = await generateMavenDependencyTree(mavenEnvironment, projectDirectory,
                                     reactorModule === undefined ? {} : { reactor: { ...reactorModule, artifactId: mavenProject.artifactId } });
 
@@ -406,7 +409,15 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                             });
 
                             try {
-                                const dependencyClasspathResult = await generateMavenDependencyClasspath(mavenEnvironment, projectDirectory);
+                                const usesOwnModules = dependencyTree !== undefined && hasOwnModuleDependency(dependencyTree, ownModules);
+                                const dependencyClasspathResult = await generateMavenDependencyClasspath(mavenEnvironment, projectDirectory,
+                                    dependencyTree !== undefined && usesOwnModules
+                                        ? { externalOnly: { tree: dependencyTree, ownModules, ...(repositories === undefined ? {} : { repositories }) } }
+                                        : {});
+
+                                if (usesOwnModules) {
+                                    outputChannel.appendLine('Your own modules are not built here, so the Java check covers outside libraries only.');
+                                }
 
                                 projectContext = createMavenProjectContext(mavenProject, effectiveMavenProject, dependencyTree);
 
@@ -653,7 +664,7 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
             }
 
             projectContext ??= createMavenProjectContext(mavenProject, effectiveMavenProject, dependencyTree);
-            inspectedProjectContexts.set(pomFile.fsPath, createProjectContextFromMaven(projectContext));
+            inspectedProjectContexts.set(pomFile.fsPath, { ...createProjectContextFromMaven(projectContext), ownModules });
 
             outputChannel.appendLine('');
             outputChannel.appendLine(`Project artifactId: ${mavenProject.artifactId}`);

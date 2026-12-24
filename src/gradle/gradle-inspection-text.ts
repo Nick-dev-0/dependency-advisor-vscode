@@ -3,7 +3,8 @@ import type { GradleReport } from './gradle-report';
 
 // The lines written to the Output channel after a Gradle project was read.
 export function describeGradleInspection(report: GradleReport, projectContext: ProjectContext): string[] {
-    const entries = projectContext.dependencyTree?.children ?? [];
+    const entries = (projectContext.dependencyTree?.children ?? [])
+        .filter((entry) => !projectContext.ownModules?.includes(`${entry.groupId}:${entry.artifactId}`));
     const testEntries = entries.filter((entry) => entry.scope === 'test').length;
     const javaText = projectContext.javaTargetVersion === undefined
         ? 'unknown'

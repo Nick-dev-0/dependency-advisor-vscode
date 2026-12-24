@@ -7,6 +7,7 @@ import { readGradleBuild } from '../../../gradle/gradle-build-reader';
 import { describeGradleJarCompatibility } from '../../../gradle/gradle-jar-compatibility';
 import { createClassFile, createStoredZip } from '../../unit/maven/test-jars';
 import { GradleExecutionError, readGradleReport } from '../../../gradle/gradle-runner';
+import { collectProjectDependencies } from '../../../security/project-dependencies';
 import type { ProjectContext } from '../../../models/project-context';
 
 // These tests run a real Gradle against small projects whose dependencies come from a local folder, so they need no network.
@@ -222,7 +223,12 @@ gradleSuite('Gradle integration', () => {
 
         // The root has no Java plugin, so it is left out.
         assert.deepStrictEqual([...byName.keys()].sort(), ['app', 'core', 'util']);
-        assert.deepStrictEqual(names(byName.get('app')), ['rt', 'testkit']);
+        // The other modules stay in the tree, so what they bring in is checked with this one.
+        assert.deepStrictEqual(names(byName.get('app')), ['core', 'rt', 'testkit', 'util']);
+        assert.deepStrictEqual([...byName.get('app')?.ownModules ?? []].sort(), ['modules:core', 'modules:util']);
+        const checked = collectProjectDependencies(byName.get('app') as ProjectContext).dependencies;
+        assert.strictEqual(checked.find((dependency) => dependency.artifactId === 'lib-a')?.via, 'modules:core');
+        assert.ok(!checked.some((dependency) => dependency.artifactId === 'core' && dependency.groupId === 'modules'));
         assert.deepStrictEqual(byName.get('app')?.catalogLibraries?.get('org.demo:lib-a'), { accessor: 'lib.a', version: '1.0' });
         assert.deepStrictEqual(byName.get('app')?.siblingDependencies?.find((dependency) => dependency.artifactId === 'lib-a')?.modules, ['core']);
         assert.deepStrictEqual(names(byName.get('core')), ['lib-a']);

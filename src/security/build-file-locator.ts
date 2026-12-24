@@ -13,6 +13,8 @@ export interface WantedDependency {
     artifactId: string;
     // The part after libs. when the Gradle version catalog has the library.
     catalogAccessor?: string;
+    // True for a module of the same build, which Gradle declares by its project path.
+    ownModule?: boolean;
 }
 
 const escapeForPattern = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -147,5 +149,9 @@ export function findDependencyInBuildFile(text: string, kind: BuildFileKind, wan
         ? []
         : [matching(new RegExp(`\\blibs\\.${escapeForPattern(wanted.catalogAccessor)}(?!\\w|\\.(?!get\\b)\\w)`))];
 
-    return findByLine(text, maskComments(text, '//', true), [written, mapNotation(wanted), ...accessor]);
+    const project = wanted.ownModule === true
+        ? [matching(new RegExp(`\\bproject\\s*\\(\\s*(?:path\\s*[:=]\\s*)?["'](?::[\\w.-]+)*:${escapeForPattern(wanted.artifactId)}["']`))]
+        : [];
+
+    return findByLine(text, maskComments(text, '//', true), [...project, written, mapNotation(wanted), ...accessor]);
 }

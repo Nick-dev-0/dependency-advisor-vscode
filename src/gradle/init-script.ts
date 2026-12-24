@@ -2,6 +2,7 @@
 // It must not contain backticks, backslashes or dollar braces, because it is kept in a raw template string.
 export const GRADLE_INIT_SCRIPT = String.raw`import groovy.json.JsonOutput
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.gradle.api.attributes.Category
@@ -48,13 +49,19 @@ gradle.rootProject { root ->
         walk = { ResolvedDependencyResult edge, Set expanded ->
             def selected = edge.selected
 
-            // Another module of the build is read as a module of its own, so it is not part of this tree.
-            if (!(selected.id instanceof ModuleComponentIdentifier)) {
+            // Another module of the build stays in the tree, because what it brings in is shipped with this one.
+            def ownModule = selected.id instanceof ProjectComponentIdentifier
+
+            if (!ownModule && !(selected.id instanceof ModuleComponentIdentifier)) {
                 return null
             }
 
             def coordinate = selected.moduleVersion
             def node = [group: coordinate.group, name: coordinate.name, version: coordinate.version]
+
+            if (ownModule) {
+                node.module = true
+            }
 
             if (isPlatformVariant(edge.resolvedVariant)) {
                 node.platform = true
