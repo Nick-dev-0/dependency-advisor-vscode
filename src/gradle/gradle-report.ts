@@ -12,6 +12,8 @@ export interface GradleGraphNode {
     name: string;
     version: string;
     platform?: boolean;
+    // A module of the same build, not a library.
+    module?: boolean;
     repeated?: boolean;
     constraints?: GradleCoordinate[];
     children?: GradleGraphNode[];
@@ -184,6 +186,7 @@ function parseNode(value: unknown, depth: number, counter: { nodes: number }): G
     return {
         ...coordinate,
         ...(source.platform === true ? { platform: true } : {}),
+        ...(source.module === true ? { module: true } : {}),
         ...(source.repeated === true ? { repeated: true } : {}),
         ...(Array.isArray(constraints) ? { constraints: constraints.slice(0, MAX_DECLARED).map((entry) => parseCoordinate(entry, 'constraints')) } : {}),
         ...(Array.isArray(children) ? { children: children.map((child) => parseNode(child, depth + 1, counter)) } : {})

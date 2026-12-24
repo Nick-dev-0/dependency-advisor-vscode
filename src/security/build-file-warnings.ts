@@ -54,7 +54,7 @@ export function planBuildFileWarnings(
         const [groupId, artifactId] = declared.split(':');
         const catalogAccessor = catalogLibraries?.get(declared)?.accessor;
         const spots = files.flatMap((file) => {
-            const span = findDependencyInBuildFile(file.text, file.kind, { groupId, artifactId, ...(catalogAccessor === undefined ? {} : { catalogAccessor }) });
+            const span = findDependencyInBuildFile(file.text, file.kind, { groupId, artifactId, ...(ref?.viaOwnModule === true ? { ownModule: true } : {}), ...(catalogAccessor === undefined ? {} : { catalogAccessor }) });
 
             return span === undefined ? [] : [{ file: file.path, ...span }];
         });

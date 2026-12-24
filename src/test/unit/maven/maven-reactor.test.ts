@@ -6,6 +6,7 @@ import { buildDependencyTreeArguments } from '../../../maven/dependency-tree';
 import { findMavenReactorModule, listMavenReactorArtifacts } from '../../../maven/maven-reactor';
 import { buildExternalDependenciesPom, hasOwnModuleDependency } from '../../../maven/dependency-classpath';
 import { collectProjectDependencies } from '../../../security/project-dependencies';
+import { findDependencyInBuildFile } from '../../../security/build-file-locator';
 import type { ProjectContext } from '../../../models/project-context';
 
 const tree = {
@@ -73,6 +74,14 @@ suite('Maven multi module builds', () => {
         assert.deepStrictEqual(module.slice(0, 3), ['-pl', 'app', '-am']);
         assert.ok(!module.includes('-N'));
         assert.strictEqual(buildDependencyTreeArguments('tree.json')[0], '-N');
+    });
+
+    test('finds the line of a Gradle module dependency', () => {
+        const text = 'dependencies {\n    implementation(project(":libs:core"))\n}';
+        const wanted = { groupId: 'demo', artifactId: 'core' };
+
+        assert.strictEqual(findDependencyInBuildFile(text, 'gradle', { ...wanted, ownModule: true })?.line, 1);
+        assert.strictEqual(findDependencyInBuildFile(text, 'gradle', wanted), undefined);
     });
 
     test('lists the modules of a build, taking the groupId from the parent when needed', async () => {

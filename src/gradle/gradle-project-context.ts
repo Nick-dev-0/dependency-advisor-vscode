@@ -68,6 +68,18 @@ function buildTree(compile: GradleGraphNode[] | undefined, runtime: GradleGraphN
     return { groupId: '', artifactId: '', children };
 }
 
+function collectOwnModules(nodes: readonly GradleGraphNode[], found = new Set<string>()): Set<string> {
+    for (const node of nodes) {
+        if (node.module === true) {
+            found.add(keyOf(node));
+        }
+
+        collectOwnModules(node.children ?? [], found);
+    }
+
+    return found;
+}
+
 function parseJavaVersion(value: string | undefined): number | undefined {
     if (value === undefined) {
         return undefined;
@@ -127,6 +139,7 @@ export function createProjectContextFromGradle(report: GradleReport, style: Grad
     // The runtime classpath comes last, so its version wins when the two test classpaths differ.
     const test = [...(testCompile ?? []), ...(testRuntime ?? [])];
     const dependencyTree = buildTree(compile, runtime, test);
+    const ownModules = collectOwnModules([...test, ...(compile ?? []), ...(runtime ?? [])]);
     const resolvedVersions = new Map<string, string>();
 
     for (const node of [...test, ...(compile ?? []), ...(runtime ?? [])]) {
@@ -167,7 +180,7 @@ export function createProjectContextFromGradle(report: GradleReport, style: Grad
     for (const child of dependencyTree?.children ?? []) {
         const key = `${child.groupId}:${child.artifactId}`;
 
-        if (!known.has(key)) {
+        if (!known.has(key) && !ownModules.has(key)) {
             known.set(key, {
                 groupId: child.groupId,
                 artifactId: child.artifactId,
@@ -217,6 +230,7 @@ export function createProjectContextFromGradle(report: GradleReport, style: Grad
         declaredDependencies,
         knownDirectDependencies: [...known.values()],
         ...(dependencyTree === undefined ? {} : { dependencyTree }),
+        ...(ownModules.size === 0 ? {} : { ownModules: [...ownModules] }),
         managedVersions,
         managedDependencyCount: managedVersions.size,
         ...(java.version === undefined ? {} : { javaTargetVersion: java.version }),
