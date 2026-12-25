@@ -78,6 +78,36 @@ export async function findGradleWrapper(projectDirectory: string, workspaceRoot:
     }
 }
 
+// Used when a build has no wrapper. Only full paths from PATH count, and never a folder of the workspace,
+// so opening a project cannot make its own file run as Gradle.
+export async function findInstalledGradle(workspaceRoot: string, searchPath: string | undefined = process.env.PATH): Promise<string | undefined> {
+    const names = process.platform === 'win32' ? ['gradle.bat', 'gradle.cmd', 'gradle.exe'] : ['gradle'];
+
+    for (const entry of (searchPath ?? '').split(path.delimiter)) {
+        const directory = entry.trim().replace(/^"(.*)"$/, '$1');
+
+        if (!path.isAbsolute(directory)) {
+            continue;
+        }
+
+        const relative = path.relative(path.resolve(workspaceRoot), path.resolve(directory));
+
+        if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+            continue;
+        }
+
+        for (const name of names) {
+            const executable = path.join(directory, name);
+
+            if (await isRunnable(executable)) {
+                return executable;
+            }
+        }
+    }
+
+    return undefined;
+}
+
 // The build file of the project decides between Kotlin and Groovy. The settings file and the version catalog
 // belong to the build as a whole, so they are looked for in the folder of the build, which is the project folder
 // unless the project is a module of a larger build.
@@ -118,9 +148,9 @@ export function summarizeGradleFailure(output: string): string {
     return reason.join(' ').slice(0, 500);
 }
 
-// Runs the wrapper with an init script that is written to a temporary folder and removed afterwards.
+// Runs Gradle with an init script that is written to a temporary folder and removed afterwards.
 // Nothing in the project is changed.
-export async function readGradleReport(wrapper: string, projectDirectory: string, run: CommandRunner = runCommand): Promise<GradleBuildReport> {
+export async function readGradleReport(gradle: string, projectDirectory: string, run: CommandRunner = runCommand): Promise<GradleBuildReport> {
     const workDirectory = await mkdtemp(path.join(tmpdir(), 'dependency-advisor-'));
 
     try {
@@ -130,7 +160,7 @@ export async function readGradleReport(wrapper: string, projectDirectory: string
         await writeFile(scriptPath, GRADLE_INIT_SCRIPT, 'utf8');
 
         try {
-            await run(wrapper, [
+            await run(gradle, [
                 '--quiet',
                 '--console=plain',
                 '--no-configuration-cache',
