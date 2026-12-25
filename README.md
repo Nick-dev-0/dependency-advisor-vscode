@@ -57,7 +57,7 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 ### Gradle project inspection
 
 - Finds every `settings.gradle` and `settings.gradle.kts` in the workspace folders.
-- Runs the project's Gradle Wrapper (`gradlew`) with a small read only script that is passed on the command line and removed afterwards. No project file is changed. Build scripts are never parsed.
+- Runs the project's Gradle Wrapper (`gradlew`), or an installed Gradle from your `PATH` when there is no wrapper, with a small read only script that is passed on the command line and removed afterwards. No project file is changed. Build scripts are never parsed.
 - **Nothing is run in an untrusted workspace.** Trust the workspace first, because building a project runs its code.
 - **Gradle is never run without your approval.** Gradle runs the build scripts and plugins of the project and may download artifacts, so the extension asks first.
 - Reads the dependency graph Gradle resolved for the compile, runtime and test classpaths. What only the tests use has the test scope, and is included in the vulnerability check of the project.
@@ -73,7 +73,7 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - A library that other modules already use is offered at their version, so the modules stay consistent. The model is told the names and versions of those libraries.
 - When the version catalog already has the recommended library at that version, the snippet only has the line for the build file.
 - Included builds, `buildSrc`, Android modules and Kotlin Multiplatform modules are not read. Modules whose folder is outside the build folder are skipped with a note.
-- A project without a Gradle Wrapper is skipped with a note. Add one with `gradle wrapper`.
+- A project without a Gradle Wrapper and with no installed Gradle is skipped with a note.
 - When a workspace has both Maven and Gradle projects, the panel shows a **Build tool** dropdown so you choose which one recommendations and checks use. Only the chosen build tool is run, and the other one is left alone until you choose it. The dropdown follows the workspace, so it appears or goes away when you add or delete a `pom.xml` or a Gradle build file.
 
 ### Dependency JAR inspection and Java bytecode compatibility
@@ -175,7 +175,7 @@ Screenshots are coming soon.
 - Node.js and npm for development.
 - Apache Maven installed, or a Maven Wrapper in the project, for effective POM, dependency tree and JAR analysis.
 - A JDK for Maven to run, and the project's dependencies available in your local Maven repository or downloadable.
-- For Gradle projects, a Gradle Wrapper (`gradlew`) in the project and a JDK that your Gradle version supports (Gradle 7.4 or newer). A project that uses a Java toolchain needs that JDK installed.
+- For Gradle projects, a Gradle Wrapper (`gradlew`) in the project or an installed Gradle, and a JDK that your Gradle version supports (Gradle 7.4 or newer). A project that uses a Java toolchain needs that JDK installed.
 - An internet connection for Maven Central searches.
 - For AI assisted recommendations, an OpenAI or Anthropic API key, or an OpenAI-compatible server such as Ollama or LM Studio.
 
@@ -239,7 +239,7 @@ If Maven is unavailable or you decline, the extension falls back to the informat
 Gradle projects are read after the Maven projects.
 
 1. Find the `settings.gradle` and `settings.gradle.kts` files and ask for permission to run Gradle.
-2. Find the Gradle Wrapper from the project folder up to the workspace folder.
+2. Find the Gradle Wrapper from the project folder up to the workspace folder, or else an installed Gradle.
 3. Run `gradlew` with a read only script that writes the resolved dependency graph as JSON to a temporary folder.
 4. Check the report, build the project context from it and remove the temporary folder.
 
@@ -345,7 +345,7 @@ npm run watch
 
 Dependency Advisor is being developed incrementally. Future improvements include:
 
-- Gradle builds without a wrapper, included builds and Android modules.
+- Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
 - Support for other package ecosystems, such as npm.
 - Support for development environments beyond VS Code.

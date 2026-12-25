@@ -4,7 +4,7 @@ import type { ProjectContextStore } from '../project/project-context-store';
 import { selectGradleBuilds } from './gradle-build-discovery';
 import { readGradleBuild } from './gradle-build-reader';
 import { describeGradleJarCompatibility } from './gradle-jar-compatibility';
-import { findGradleWrapper } from './gradle-runner';
+import { findGradleWrapper, findInstalledGradle } from './gradle-runner';
 
 type GradleApprovalChoice = 'run' | 'skip' | 'cancel';
 
@@ -97,13 +97,15 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
 
         const wrapper = await findGradleWrapper(projectDirectory, workspaceFolder.uri.fsPath);
 
-        if (wrapper === undefined) {
-            outputChannel.appendLine('No Gradle wrapper was found. Add one with "gradle wrapper" and inspect again.');
+        const gradle = wrapper ?? await findInstalledGradle(workspaceFolder.uri.fsPath);
+
+        if (gradle === undefined) {
+            outputChannel.appendLine('No Gradle wrapper or installed Gradle was found. Install Gradle or add a wrapper, then inspect again.');
             outputChannel.appendLine('');
             continue;
         }
 
-        outputChannel.appendLine(`Gradle wrapper: ${wrapper}`);
+        outputChannel.appendLine(wrapper === undefined ? `Installed Gradle: ${gradle}` : `Gradle wrapper: ${gradle}`);
 
         try {
             // Gradle can take minutes on the first run, so the person is shown that it is still working.
@@ -116,7 +118,7 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
                 async (progress) => {
                     progress.report({ message: 'Reading the Gradle dependencies. The first run can take a while.' });
 
-                    const read = await readGradleBuild(wrapper, projectDirectory);
+                    const read = await readGradleBuild(gradle, projectDirectory);
 
                     read.notes.forEach((line) => outputChannel.appendLine(line));
 
