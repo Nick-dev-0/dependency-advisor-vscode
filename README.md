@@ -215,6 +215,9 @@ code .
 | Setting | Default | Description |
 | --- | --- | --- |
 | `dependencyAdvisor.showInspectionOutput` | `false` | Show the Output channel automatically after an inspection. |
+| `dependencyAdvisor.maven.path` | empty | Full path to a Maven program to use instead of the wrapper or `PATH`. |
+| `dependencyAdvisor.maven.arguments` | `[]` | Extra arguments for every Maven run, such as a profile or a company settings file. |
+| `dependencyAdvisor.gradle.path` | empty | Full path to a Gradle program to use instead of the wrapper or `PATH`. |
 | `dependencyAdvisor.ai.provider` | `openai` | `openai`, `anthropic` or `openai-compatible`. |
 | `dependencyAdvisor.ai.model` | empty | The model name, exactly as your provider lists it. |
 | `dependencyAdvisor.ai.baseUrl` | empty | Address of an OpenAI-compatible server, for example `http://localhost:11434/v1`. |

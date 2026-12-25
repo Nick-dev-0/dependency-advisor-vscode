@@ -222,7 +222,10 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
             const mavenProject = parseMavenPom(pomText);
 
             const projectDirectory = path.dirname(pomFile.fsPath);
-            const mavenEnvironment = await findMavenEnvironment(projectDirectory, workspaceFolder.uri.fsPath);
+            const settings = vscode.workspace.getConfiguration('dependencyAdvisor');
+            const configuredMaven = settings.get<string>('maven.path', '').trim();
+            const mavenEnvironment = await findMavenEnvironment(projectDirectory, workspaceFolder.uri.fsPath, process.env.PATH,
+                { path: configuredMaven, extraArguments: settings.get<string[]>('maven.arguments', []) });
 
             let effectiveMavenProject: ReturnType<typeof parseMavenPom> | undefined;
             let dependencyTree: MavenDependencyTreeNode | undefined;
@@ -235,6 +238,10 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                 outputChannel.appendLine('Maven environment:');
                 outputChannel.appendLine(`Source: ${mavenEnvironment.source}`);
                 outputChannel.appendLine(`Executable: ${mavenEnvironment.executable}`);
+
+                if (mavenEnvironment.extraArguments !== undefined) {
+                    outputChannel.appendLine(`Extra arguments from your settings: ${mavenEnvironment.extraArguments.length}`);
+                }
 
                 if (!mavenAnalysisApproval) {
                     mavenAnalysisApproval = requestMavenAnalysisApproval();
@@ -658,7 +665,9 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
                     outputChannel.appendLine('Maven analysis: skipped or dismissed; using original POM information.');
                 }
             } else {
-                outputChannel.appendLine('Maven environment: not found.');
+                outputChannel.appendLine(configuredMaven === ''
+                    ? 'Maven environment: not found.'
+                    : `Maven environment: the path in your settings is not a file that can be run. ${configuredMaven}`);
                 outputChannel.appendLine('Effective POM: unavailable because Maven was not found.');
                 outputChannel.appendLine('Dependency tree: unavailable because Maven was not found.');
             }
