@@ -94,6 +94,27 @@
                     "default": false,
                     "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven and Gradle projects. Off is recommended."
                 },
+                "dependencyAdvisor.maven.path": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "machine",
+                    "markdownDescription": "Full path to the Maven program to use, such as `mvn.cmd` on Windows. Leave empty to use the project wrapper or the Maven on your PATH. A workspace cannot set this."
+                },
+                "dependencyAdvisor.maven.arguments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "default": [],
+                    "scope": "machine",
+                    "markdownDescription": "Extra arguments for every Maven run, one per item, such as `-Pcompany` or `--settings=C:/maven/settings.xml`. They can show up in the Output channel, so do not put passwords here. A workspace cannot set this."
+                },
+                "dependencyAdvisor.gradle.path": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "machine",
+                    "markdownDescription": "Full path to the Gradle program to use, such as `gradle.bat` on Windows. Leave empty to use the project wrapper or the Gradle on your PATH. A workspace cannot set this."
+                },
                 "dependencyAdvisor.ai.provider": {
                     "type": "string",
                     "enum": [

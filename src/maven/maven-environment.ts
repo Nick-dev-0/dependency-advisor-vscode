@@ -2,8 +2,10 @@ import { access, constants, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 
 export interface MavenEnvironment {
-    source: 'wrapper' | 'global';
+    source: 'setting' | 'wrapper' | 'global';
     executable: string;
+    // From the person's settings. They go on every Maven run.
+    extraArguments?: readonly string[];
     version?: string;
 }
 
@@ -107,12 +109,31 @@ export async function findGlobalMaven(searchPath: string | undefined = process.e
     return undefined;
 }
 
-export async function findMavenEnvironment(projectDirectory: string, workspaceRoot: string, searchPath: string | undefined = process.env.PATH): Promise<MavenEnvironment | undefined> {
-    const mavenWrapper = await findMavenWrapper(projectDirectory, workspaceRoot);
+export interface MavenSettings {
+    path?: string;
+    extraArguments?: readonly string[];
+}
 
-    if (mavenWrapper) {
-        return mavenWrapper;
+// A path from the settings has to be a full path to a file that can be run.
+export async function findConfiguredExecutable(configuredPath: string): Promise<string | undefined> {
+    const executable = configuredPath.trim().replace(/^"(.*)"$/, '$1');
+
+    return path.isAbsolute(executable) && await isExecutableFile(executable) ? executable : undefined;
+}
+
+// A path from the settings wins and nothing else is tried when it is wrong, so the person notices the mistake.
+export async function findMavenEnvironment(projectDirectory: string, workspaceRoot: string, searchPath: string | undefined = process.env.PATH, settings: MavenSettings = {}): Promise<MavenEnvironment | undefined> {
+    let environment: MavenEnvironment | undefined;
+
+    if (settings.path?.trim()) {
+        const executable = await findConfiguredExecutable(settings.path);
+
+        environment = executable === undefined ? undefined : { source: 'setting', executable };
+    } else {
+        environment = await findMavenWrapper(projectDirectory, workspaceRoot) ?? await findGlobalMaven(searchPath);
     }
 
-    return findGlobalMaven(searchPath);
+    const extraArguments = (settings.extraArguments ?? []).filter((argument) => typeof argument === 'string' && argument.trim() !== '');
+
+    return environment === undefined || extraArguments.length === 0 ? environment : { ...environment, extraArguments };
 }

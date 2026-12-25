@@ -33,7 +33,7 @@ const MAX_BUFFER_BYTES = 1024 * 1024;
 
 export async function runMavenCommand(environment: MavenEnvironment, mavenArguments: readonly string[], options: MavenExecutionOptions = {}): Promise<MavenExecutionResult> {
     try {
-        return await runCommand(environment.executable, mavenArguments, {
+        return await runCommand(environment.executable, [...environment.extraArguments ?? [], ...mavenArguments], {
             toolName: 'Maven',
             maxBufferBytes: MAX_BUFFER_BYTES,
             timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,

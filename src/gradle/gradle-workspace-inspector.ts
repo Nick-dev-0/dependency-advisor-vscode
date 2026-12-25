@@ -4,6 +4,7 @@ import type { ProjectContextStore } from '../project/project-context-store';
 import { selectGradleBuilds } from './gradle-build-discovery';
 import { readGradleBuild } from './gradle-build-reader';
 import { describeGradleJarCompatibility } from './gradle-jar-compatibility';
+import { findConfiguredExecutable } from '../maven/maven-environment';
 import { findGradleWrapper, findInstalledGradle } from './gradle-runner';
 
 type GradleApprovalChoice = 'run' | 'skip' | 'cancel';
@@ -95,17 +96,31 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
             continue;
         }
 
-        const wrapper = await findGradleWrapper(projectDirectory, workspaceFolder.uri.fsPath);
+        const configuredGradle = vscode.workspace.getConfiguration('dependencyAdvisor').get<string>('gradle.path', '').trim();
+        let gradle: string | undefined;
+        let source = 'Gradle from your settings';
 
-        const gradle = wrapper ?? await findInstalledGradle(workspaceFolder.uri.fsPath);
+        if (configuredGradle !== '') {
+            gradle = await findConfiguredExecutable(configuredGradle);
+        } else {
+            gradle = await findGradleWrapper(projectDirectory, workspaceFolder.uri.fsPath);
+            source = 'Gradle wrapper';
+
+            if (gradle === undefined) {
+                gradle = await findInstalledGradle(workspaceFolder.uri.fsPath);
+                source = 'Installed Gradle';
+            }
+        }
 
         if (gradle === undefined) {
-            outputChannel.appendLine('No Gradle wrapper or installed Gradle was found. Install Gradle or add a wrapper, then inspect again.');
+            outputChannel.appendLine(configuredGradle === ''
+                ? 'No Gradle wrapper or installed Gradle was found. Install Gradle or add a wrapper, then inspect again.'
+                : `The Gradle path in your settings is not a file that can be run. ${configuredGradle}`);
             outputChannel.appendLine('');
             continue;
         }
 
-        outputChannel.appendLine(wrapper === undefined ? `Installed Gradle: ${gradle}` : `Gradle wrapper: ${gradle}`);
+        outputChannel.appendLine(`${source}: ${gradle}`);
 
         try {
             // Gradle can take minutes on the first run, so the person is shown that it is still working.
