@@ -32,6 +32,10 @@
                 "title": "Dependency Advisor: Show Ignored Vulnerabilities"
             },
             {
+                "command": "dependency-advisor.checkLicenses",
+                "title": "Dependency Advisor: Check Dependency Licenses"
+            },
+            {
                 "command": "dependency-advisor.inspectCurrentProject",
                 "title": "Dependency Advisor: Inspect Current Project"
             },

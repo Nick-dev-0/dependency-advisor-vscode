@@ -68,7 +68,7 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - Constraints from a platform or BOM that your build declares are used as managed versions. Versions that only the Spring dependency management plugin supplies are not seen, so the extension may show no version for those.
 - Detects whether the project uses Kotlin or Groovy build scripts and whether it has a version catalog, so recommendations are written in the right form.
 - Builds with several modules are read with one Gradle run. Each module with the Java plugin becomes a project of its own, and a root that only groups modules is left out. With several projects, the one that holds the open file is used, and the extension asks which one when no project holds it.
-- Each module shows only its own libraries. A dependency on another module of the build, such as `project(":core")`, is not a library, so what that module brings in shows up in that module.
+- A dependency on another module of the build, such as `project(":core")`, is followed, so what that module brings in is checked with the module that depends on it. Your own modules are not sent to OSV.
 - The version catalog is looked for in the folder of the build, and the build file of each module decides between Kotlin and Groovy.
 - A library that other modules already use is offered at their version, so the modules stay consistent. The model is told the names and versions of those libraries.
 - When the version catalog already has the recommended library at that version, the snippet only has the line for the build file.
@@ -88,6 +88,16 @@ For the runtime classpath of a Maven project, and the compile, runtime and test 
 - Matches each JAR back to its Maven coordinates.
 - Keeps what it read in the same cache for Maven and Gradle, so a JAR is only read again when it changes.
 - Skips `module-info.class` in the comparison for targets below Java 9, because the JVM ignores it there.
+
+### License check
+
+**Dependency Advisor: Check Dependency Licenses** looks up the license of every dependency of a project on `api.deps.dev` and writes the result to the Output channel.
+
+- Compares them with the license in the project's `LICENSE` or `COPYING` file. Without a recognised one, the project is treated as permissive.
+- Lists libraries that can require you to share your own source first, then those with lighter conditions and those with no clear license.
+- When a library lists several licenses without saying how they relate, the strictest one counts.
+- Licenses come from deps.dev, which reads what each package declares. When it cannot name a license, the library's POM and its parent POMs are read from Maven Central.
+- License information is not legal advice. Check the license and terms of anything you rely on yourself.
 
 ### Maven Central artifact discovery
 
@@ -201,6 +211,7 @@ code .
 
 | Command | What it does |
 | --- | --- |
+| **Dependency Advisor: Check Dependency Licenses** | Lists dependency licenses that need a look. |
 | **Dependency Advisor: Show Ignored Vulnerabilities** | Brings back vulnerabilities you ignored in this workspace. |
 | **Dependency Advisor: Inspect Current Project** | Inspects the Maven and Gradle projects in the open workspace. |
 | **Dependency Advisor: Search Maven Central** | Searches Maven Central for artifacts and published versions. |
@@ -278,6 +289,7 @@ Timings are from one development machine and vary between runs.
 - **Untrusted text.** Names and versions from the network are validated before they reach a prompt, and the panel shows everything as plain text under a strict content security policy.
 - **Vulnerability checks** send only the group, name and version of the dependencies you check to `api.osv.dev`, after you agree once. No AI model is involved.
 - **Package health lookups** send only the group, name and version of each recommended library to `api.deps.dev`, after you agree once. No AI model is involved.
+- **License checks** send only the group, name and version of the project's dependencies to `api.deps.dev`, after you agree once. When a license is not recognised there, the library's POM is downloaded from Maven Central. No AI model is involved.
 - **Java compatibility checks** download JARs from Maven Central, up to 40 MB each. Nothing about your project is sent.
 - **Maven is never run without your approval.**
 

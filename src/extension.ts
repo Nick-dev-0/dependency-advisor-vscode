@@ -13,6 +13,7 @@ import { registerRecommendDependenciesCommand } from './commands/recommend-depen
 import { registerDependencyAdvisorPanel } from './panel/vscode-panel';
 import { IgnoredFindings } from './security/ignored-findings';
 import { BuildFileWarnings } from './security/vscode-build-file-warnings';
+import { registerLicenseCheckCommand } from './license/license-command';
 
 const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml}';
 
@@ -121,6 +122,14 @@ export function activate(context: vscode.ExtensionContext): void {
         projectContextStore,
         ensureProjectContext: () => runProjectInspection(undefined, false, false),
         ai: aiDependencies,
+        outputChannel,
+        state: context.globalState
+    });
+
+    registerLicenseCheckCommand(context, {
+        projectContextStore,
+        ensureProjectContext: () => runProjectInspection(undefined, false, false),
+        confirm: (disclosure) => aiDependencies.ui.confirmDisclosure(disclosure),
         outputChannel,
         state: context.globalState
     });
