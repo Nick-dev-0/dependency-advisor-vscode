@@ -1,0 +1,150 @@
+import type { DepsDevLookup } from '../health/deps-dev-client';
+import { mapWithConcurrency } from '../recommend/concurrency';
+import type { ProjectDependencyRef } from '../security/project-dependencies';
+import type { DeclaredLicense } from './pom-license';
+
+export type PomLicenseReader = (groupId: string, artifactId: string, version: string, signal?: AbortSignal) => Promise<DeclaredLicense[]>;
+
+// How much a license asks of a project that uses the library. A higher number asks more.
+export type LicenseLevel = 'permissive' | 'weak' | 'strong' | 'network';
+
+const RANK: Record<LicenseLevel, number> = { permissive: 0, weak: 1, strong: 2, network: 3 };
+
+export const MAX_LICENSE_LOOKUPS = 500;
+const CONCURRENT_LOOKUPS = 6;
+
+// The order matters. LGPL and the classpath exception have to be read before plain GPL.
+const LEVELS: ReadonlyArray<[RegExp, LicenseLevel]> = [
+    [/^(AGPL|SSPL)-/i, 'network'],
+    [/^LGPL-|classpath-exception/i, 'weak'],
+    [/^(GPL|EUPL|OSL)-/i, 'strong'],
+    [/^(MPL|EPL|CDDL|CPL)-/i, 'weak'],
+    [/^(Apache|BSD|MIT|ISC|0BSD|BSL|Zlib|CC0|Unlicense|UPL|EDL)(-|$)/i, 'permissive']
+];
+
+function levelOfId(id: string): LicenseLevel | undefined {
+    return LEVELS.find(([pattern]) => pattern.test(id))?.[1];
+}
+
+// Reads one SPDX expression. With OR the person may choose, so the lightest counts. With AND all of them apply.
+function levelOfExpression(expression: string): LicenseLevel | undefined {
+    const choices = expression.replace(/[()]/g, ' ').split(/\s+OR\s+/i).map((choice) => {
+        const levels = choice.split(/\s+AND\s+/i).map((part) => levelOfId(part.trim()));
+
+        return levels.some((level) => level === undefined) ? undefined
+            : (levels as LicenseLevel[]).reduce((worst, level) => RANK[level] > RANK[worst] ? level : worst);
+    }).filter((level): level is LicenseLevel => level !== undefined);
+
+    return choices.length === 0 ? undefined : choices.reduce((best, level) => RANK[level] < RANK[best] ? level : best);
+}
+
+// deps.dev does not say how several listed licenses relate, so the one that asks the most counts.
+export function levelOfLicenses(licenses: readonly string[]): LicenseLevel | undefined {
+    const levels = licenses.map(levelOfExpression);
+    const known = levels.filter((level): level is LicenseLevel => level !== undefined);
+    const worst = known.length === 0 ? undefined : known.reduce((left, right) => RANK[right] > RANK[left] ? right : left);
+
+    // A license that is not recognised could ask for more, unless a recognised one already asks for a lot.
+    return known.length < levels.length && (worst === undefined || RANK[worst] < RANK.strong) ? undefined : worst;
+}
+
+export interface ProjectLicense {
+    name: string;
+    level: LicenseLevel;
+}
+
+// Recognises the usual license texts by their title near the top of the file.
+export function detectProjectLicense(text: string): ProjectLicense | undefined {
+    const top = text.slice(0, 600).replace(/\s+/g, ' ');
+    const titles: ReadonlyArray<[RegExp, string, LicenseLevel]> = [
+        [/PolyForm/i, 'PolyForm', 'permissive'],
+        [/GNU AFFERO GENERAL PUBLIC LICENSE/i, 'AGPL', 'network'],
+        [/GNU LESSER GENERAL PUBLIC LICENSE/i, 'LGPL', 'weak'],
+        [/GNU GENERAL PUBLIC LICENSE/i, 'GPL', 'strong'],
+        [/Mozilla Public License/i, 'MPL', 'weak'],
+        [/Eclipse Public License/i, 'EPL', 'weak'],
+        [/Apache License/i, 'Apache', 'permissive'],
+        [/MIT License|Permission is hereby granted, free of charge/i, 'MIT', 'permissive'],
+        [/BSD \d-Clause|Redistribution and use in source and binary forms/i, 'BSD', 'permissive']
+    ];
+    const found = titles.find(([pattern]) => pattern.test(top));
+
+    return found === undefined ? undefined : { name: found[1], level: found[2] };
+}
+
+export interface CheckedLicense {
+    ref: ProjectDependencyRef;
+    licenses: string[];
+    level?: LicenseLevel;
+    // True when deps.dev could not be asked.
+    failed: boolean;
+}
+
+export async function lookUpLicenses(lookup: Pick<DepsDevLookup, 'getVersion'>, refs: readonly ProjectDependencyRef[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, readPom?: PomLicenseReader): Promise<CheckedLicense[]> {
+    let done = 0;
+
+    return mapWithConcurrency(refs.slice(0, MAX_LICENSE_LOOKUPS), CONCURRENT_LOOKUPS, async (ref): Promise<CheckedLicense> => {
+        let checked: CheckedLicense = { ref, licenses: [], failed: true };
+
+        if (!signal?.aborted) {
+            try {
+                const licenses = (await lookup.getVersion(ref.groupId, ref.artifactId, ref.version, signal))?.licenses ?? [];
+                let shown = licenses;
+                let level = levelOfLicenses(licenses);
+
+                // deps.dev says non-standard when it cannot match the name, so the POM is read for it.
+                if (level === undefined && readPom !== undefined) {
+                    const declared = await readPom(ref.groupId, ref.artifactId, ref.version, signal).catch(() => []);
+
+                    if (declared.length > 0) {
+                        shown = declared.map((license) => license.name);
+                        level = levelOfLicenses(declared.map((license) => license.id ?? 'non-standard'));
+                    }
+                }
+
+                checked = { ref, licenses: shown, ...(level === undefined ? {} : { level }), failed: false };
+            } catch {
+                // It is listed as not looked up.
+            }
+        }
+
+        onProgress?.(++done, Math.min(refs.length, MAX_LICENSE_LOOKUPS));
+
+        return checked;
+    });
+}
+
+function describe({ ref, licenses }: CheckedLicense): string {
+    const through = ref.direct || ref.via === undefined ? '' : ` Through ${ref.via}.`;
+    const tests = ref.scope === 'test' ? ' Used by tests only.' : '';
+
+    return `  ${ref.groupId}:${ref.artifactId} ${ref.version}. ${licenses.length === 0 ? 'No license found' : licenses.join(', ')}.${through}${tests}`;
+}
+
+// Puts what needs a look first. Libraries that ask no more than the project's own license are only counted.
+export function formatLicenseReport(checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number): string[] {
+    const own = project === undefined ? 0 : RANK[project.level];
+    const asksMore = (entry: CheckedLicense): boolean => entry.level !== undefined && RANK[entry.level] > own;
+    const review = checked.filter((entry) => asksMore(entry) && RANK[entry.level as LicenseLevel] >= RANK.strong && entry.ref.scope !== 'test');
+    const look = checked.filter((entry) => asksMore(entry) && !review.includes(entry));
+    const unknown = checked.filter((entry) => !entry.failed && entry.level === undefined);
+    const failed = checked.filter((entry) => entry.failed);
+    const rest = checked.length - review.length - look.length - unknown.length - failed.length;
+    const section = (title: string, entries: readonly CheckedLicense[]): string[] =>
+        entries.length === 0 ? [] : ['', title, ...entries.map(describe)];
+
+    return [
+        project === undefined
+            ? 'No license was recognised for your project, so it is compared as a permissive one.'
+            : `Your project looks like it uses the ${project.name} license.`,
+        ...section('Needs review. These can require you to share your own source.', review),
+        ...section('Worth a look. These have conditions of their own.', look),
+        ...section('Unknown. Check these yourself.', unknown),
+        ...section('Could not be looked up. Try again later.', failed),
+        '',
+        `${rest} of ${checked.length} libraries ask no more than your project license.`,
+        ...(total > checked.length ? [`Only the first ${checked.length} of ${total} libraries were checked.`] : []),
+        'Licenses come from deps.dev and from what each library declares in its POM.',
+        'This is a first look and not legal advice. Check the license of anything you rely on.'
+    ];
+}
