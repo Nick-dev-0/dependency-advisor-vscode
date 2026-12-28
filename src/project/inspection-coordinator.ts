@@ -23,7 +23,7 @@ export type InspectBuildTools = (buildTools: BuildTool[], showCompletionMessage:
  */
 export class InspectionCoordinator {
     private readonly completed = new Set<BuildTool>();
-    private readonly revisions: Record<BuildTool, number> = { maven: 0, gradle: 0 };
+    private readonly revisions: Record<BuildTool, number> = { maven: 0, gradle: 0, npm: 0 };
     private running: { promise: Promise<boolean>; buildTools: readonly BuildTool[] } | undefined;
 
     public constructor(

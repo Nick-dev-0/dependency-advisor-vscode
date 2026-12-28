@@ -1,0 +1,135 @@
+// Reads package.json and lockfile text. Both come from the workspace, so every field is checked before it is used.
+
+export const MAX_MANIFEST_BYTES = 1_000_000;
+export const MAX_LOCKFILE_BYTES = 20_000_000;
+const MAX_ENTRIES = 50_000;
+const MAX_KEY_LENGTH = 1_000;
+
+const PACKAGE_NAME = /^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/i;
+const PACKAGE_VERSION = /^\d+\.\d+\.\d+([-+][0-9a-z.+-]*)?$/i;
+
+export type NpmDependencyKind = 'prod' | 'optional' | 'peer' | 'dev';
+
+export interface NpmDeclaredDependency {
+    // What is written after the name, such as ^1.2.0. Only compared, never used.
+    spec: string;
+    kind: NpmDependencyKind;
+}
+
+export type NpmDeclared = ReadonlyMap<string, NpmDeclaredDependency>;
+
+export interface NpmManifest {
+    name?: string;
+    version?: string;
+    declared: NpmDeclared;
+    hasWorkspaces: boolean;
+}
+
+export interface NpmLockEntry {
+    name?: string;
+    version?: string;
+    // Set for a link, which points at the entry of a local folder.
+    linkTarget?: string;
+    declared: NpmDeclared;
+}
+
+export type NpmLockfile =
+    | { ok: true; entries: ReadonlyMap<string, NpmLockEntry> }
+    | { ok: false; problem: string };
+
+export function isPackageName(value: unknown): value is string {
+    return typeof value === 'string' && value.length <= 214 && PACKAGE_NAME.test(value);
+}
+
+function isPackageVersion(value: unknown): value is string {
+    return typeof value === 'string' && value.length <= 100 && PACKAGE_VERSION.test(value);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseObject(text: string): Record<string, unknown> | undefined {
+    try {
+        const value: unknown = JSON.parse(text.replace(/^\uFEFF/, ''));
+
+        return isObject(value) ? value : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+// A name listed twice counts once, as the first section that has it. An optional dependency wins, which is how npm treats it.
+function readDeclared(source: Record<string, unknown>): NpmDeclared {
+    const declared = new Map<string, NpmDeclaredDependency>();
+    const sections: Array<[string, NpmDependencyKind]> = [['dependencies', 'prod'], ['optionalDependencies', 'optional'], ['peerDependencies', 'peer'], ['devDependencies', 'dev']];
+
+    for (const [section, kind] of sections) {
+        const values = source[section];
+
+        if (!isObject(values)) {
+            continue;
+        }
+
+        for (const [name, spec] of Object.entries(values)) {
+            if (isPackageName(name) && typeof spec === 'string' && (kind === 'optional' || !declared.has(name))) {
+                declared.set(name, { spec, kind });
+            }
+        }
+    }
+
+    return declared;
+}
+
+function readIdentity(source: Record<string, unknown>): { name?: string; version?: string } {
+    return {
+        ...(isPackageName(source.name) ? { name: source.name } : {}),
+        ...(isPackageVersion(source.version) ? { version: source.version } : {})
+    };
+}
+
+export function parseNpmManifest(text: string): NpmManifest | undefined {
+    const source = parseObject(text);
+
+    return source === undefined
+        ? undefined
+        : { ...readIdentity(source), declared: readDeclared(source), hasWorkspaces: source.workspaces !== undefined };
+}
+
+export function parseNpmLockfile(text: string): NpmLockfile {
+    const source = parseObject(text);
+
+    if (source === undefined) {
+        return { ok: false, problem: 'The lockfile is not valid JSON.' };
+    }
+
+    if (source.lockfileVersion === 1) {
+        return { ok: false, problem: 'The lockfile was written by npm 6 or older, which is not supported. Run npm install with npm 7 or newer.' };
+    }
+
+    if ((source.lockfileVersion !== 2 && source.lockfileVersion !== 3) || !isObject(source.packages)) {
+        return { ok: false, problem: 'The lockfile has a format that is not supported.' };
+    }
+
+    const packages = Object.entries(source.packages);
+
+    if (packages.length > MAX_ENTRIES) {
+        return { ok: false, problem: 'The lockfile lists too many packages to read.' };
+    }
+
+    const entries = new Map<string, NpmLockEntry>();
+
+    for (const [key, value] of packages) {
+        if (key.length > MAX_KEY_LENGTH || !isObject(value)) {
+            continue;
+        }
+
+        entries.set(key, {
+            ...readIdentity(value),
+            ...(value.link === true && typeof value.resolved === 'string' ? { linkTarget: value.resolved } : {}),
+            declared: readDeclared(value)
+        });
+    }
+
+    return { ok: true, entries };
+}

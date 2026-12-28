@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { suite, test } from 'mocha';
 import type { ProjectContext } from '../../../models/project-context';
-import { buildToolOfFile, filterProjectsByBuildTool, findProjectOfFile, isBuildTool, resolveBuildTool } from '../../../project/build-tool-choice';
+import { buildToolOfFile, buildToolOfPath, filterProjectsByBuildTool, findProjectOfFile, isBuildTool, resolveBuildTool } from '../../../project/build-tool-choice';
 import { parseWebviewMessage } from '../../../panel/panel-protocol';
 import { createMavenProjectContext } from '../maven-project-context-fixture';
 
@@ -11,7 +11,7 @@ const GRADLE: ProjectContext = { ...MAVEN, buildTool: 'gradle' };
 
 suite('Build tool choice', () => {
     test('knows the build tools', () => {
-        assert.deepStrictEqual(['maven', 'gradle', 'npm', 3, undefined].map(isBuildTool), [true, true, false, false, false]);
+        assert.deepStrictEqual(['maven', 'gradle', 'npm', 'yarn', 3, undefined].map(isBuildTool), [true, true, true, false, false, false]);
     });
 
     test('needs no choice for zero or one build tool', () => {
@@ -38,7 +38,7 @@ suite('Build tool message', () => {
     });
 
     test('rejects anything else', () => {
-        assert.strictEqual(parseWebviewMessage({ type: 'setBuildTool', buildTool: 'npm' }), undefined);
+        assert.strictEqual(parseWebviewMessage({ type: 'setBuildTool', buildTool: 'yarn' }), undefined);
         assert.strictEqual(parseWebviewMessage({ type: 'setBuildTool' }), undefined);
         assert.strictEqual(parseWebviewMessage({ type: 'setBuildTool', buildTool: { toString: 'x' } }), undefined);
     });
@@ -57,6 +57,14 @@ suite('Build tool of a file', () => {
         assert.strictEqual(buildToolOfFile('POM.XML'), 'maven');
         assert.strictEqual(buildToolOfFile('pom.xml.bak'), undefined);
         assert.strictEqual(buildToolOfFile('readme.md'), undefined);
+    });
+});
+
+suite('Build tool of a path', () => {
+    test('knows the npm files and skips the ones in installed or built folders', () => {
+        assert.deepStrictEqual(['package.json', 'web/package-lock.json', 'npm-shrinkwrap.json'].map(buildToolOfPath), ['npm', 'npm', 'npm']);
+        assert.deepStrictEqual(['node_modules/a/package.json', 'web\\dist\\package.json'].map(buildToolOfPath), [undefined, undefined]);
+        assert.strictEqual(buildToolOfPath('node_modules/a/build.gradle'), 'gradle');
     });
 });
 

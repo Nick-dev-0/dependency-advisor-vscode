@@ -1,4 +1,4 @@
-export type BuildTool = 'maven' | 'gradle';
+export type BuildTool = 'maven' | 'gradle' | 'npm';
 
 // A dependency tree entry. The Maven tree node type fits this shape, so Maven trees can be used as they are.
 export interface ProjectDependencyNode {
@@ -36,7 +36,8 @@ export interface KnownDirectDependency {
 // How a recommended dependency is written for this project.
 export type SnippetStyle =
     | { buildTool: 'maven' }
-    | { buildTool: 'gradle'; dsl: 'kotlin' | 'groovy'; versionCatalog: boolean };
+    | { buildTool: 'gradle'; dsl: 'kotlin' | 'groovy'; versionCatalog: boolean }
+    | { buildTool: 'npm' };
 
 // A library that other modules of the same build use and this one does not declare.
 export interface SiblingDependency {

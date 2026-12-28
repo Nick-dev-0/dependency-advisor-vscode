@@ -3,6 +3,8 @@ import { inspectGradleWorkspace } from '../gradle/gradle-workspace-inspector';
 import { inspectMavenWorkspace } from '../maven/maven-project-inspector';
 import type { MavenProjectInspectionOptions } from '../maven/maven-project-inspector';
 import type { BuildTool } from '../models/project-context';
+import { inspectNpmWorkspace } from '../npm/npm-workspace-inspector';
+import type { NpmProblem } from '../npm/npm-project-reader';
 import type { InspectionOutcome } from './inspection-coordinator';
 import { BUILD_TOOL_LABELS, BUILD_TOOLS } from './build-tool-choice';
 import type { ProjectContextStore } from './project-context-store';
@@ -12,7 +14,7 @@ export interface WorkspaceInspectionOptions extends MavenProjectInspectionOption
     buildTools?: readonly BuildTool[];
 }
 
-// Reads the Maven projects first and then the Gradle projects.
+// Reads the Maven projects first, then the Gradle projects and then the npm projects.
 export async function inspectWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore, options: WorkspaceInspectionOptions = {}): Promise<InspectionOutcome> {
     const buildTools = options.buildTools ?? BUILD_TOOLS;
     // An inspection of one build tool adds to the Output channel, so what the other one reported stays readable.
@@ -42,6 +44,12 @@ export async function inspectWorkspace(outputChannel: vscode.OutputChannel, proj
         }
     }
 
+    let npmProblems: NpmProblem[] = [];
+
+    if (buildTools.includes('npm')) {
+        npmProblems = await inspectNpmWorkspace(outputChannel, projectContextStore);
+    }
+
     // Shown here, after every build tool was read, so it also opens for a workspace that only uses Gradle.
     if (vscode.workspace.getConfiguration('dependencyAdvisor').get<boolean>('showInspectionOutput', false)) {
         outputChannel.show(true);
@@ -51,12 +59,19 @@ export async function inspectWorkspace(outputChannel: vscode.OutputChannel, proj
 
     if (options.showCompletionMessage !== false && folderCount > 0) {
         const tools = projectContextStore.getBuildTools().filter((tool) => buildTools.includes(tool));
-        const found = tools.length === 0 ? `no ${buildTools.map((tool) => BUILD_TOOL_LABELS[tool]).join(' or ')} project` : tools.map((tool) => tool === 'maven' ? 'Maven' : 'Gradle').join(' and ') + ' project(s)';
+        const names = (list: readonly BuildTool[], last: string): string => list.map((tool) => BUILD_TOOL_LABELS[tool]).join(', ').replace(/, ([^,]*)$/, ` ${last} $1`);
+        const found = tools.length === 0 ? `no ${names(buildTools, 'or')} project` : `${names(tools, 'and')} project(s)`;
 
         if (failed.length > 0) {
             void vscode.window.showWarningMessage('Dependency Advisor could not read the Gradle project. See the Dependency Advisor Output channel for the reason.');
-        } else {
+        } else if (tools.length > 0 || npmProblems.length === 0) {
             void vscode.window.showInformationMessage(`Dependency Advisor checked ${folderCount} workspace folder(s) and found ${found}.`);
+        }
+
+        if (npmProblems.length > 0) {
+            void vscode.window.showWarningMessage(npmProblems.some((problem) => problem.needsInstall)
+                ? 'Dependency Advisor needs an up to date package-lock.json to read an npm project. Run npm install, then inspect again.'
+                : 'Dependency Advisor could not read an npm project. See the Dependency Advisor Output channel for the reason.');
         }
     }
 

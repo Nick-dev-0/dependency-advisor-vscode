@@ -107,11 +107,15 @@ export function createSearch(): ArtifactSearch {
 
 export async function chooseProject(projectContextStore: ProjectContextStore, buildTool?: BuildTool): Promise<ProjectContext | undefined> {
     const allContexts = [...projectContextStore.getAll().entries()];
-    const projectContexts = filterProjectsByBuildTool(allContexts, buildTool);
+    // Checks and recommendations work with Maven and Gradle projects. npm projects can only be inspected so far.
+    const supported = allContexts.filter(([, projectContext]) => projectContext.buildTool !== 'npm');
+    const projectContexts = filterProjectsByBuildTool(supported, buildTool);
 
     if (projectContexts.length === 0) {
+        const onlyNpm = allContexts.some(([, projectContext]) => projectContext.buildTool === 'npm') && (buildTool === 'npm' || supported.length === 0);
+
         void vscode.window.showInformationMessage(
-            buildTool !== undefined && allContexts.length > 0
+            onlyNpm ? 'Dependency Advisor: This is not available for npm projects yet.' : buildTool !== undefined && allContexts.length > 0
                 ? `Dependency Advisor: No ${BUILD_TOOL_LABELS[buildTool]} project could be read. See the Dependency Advisor Output channel for details.`
                 : 'Dependency Advisor: No Maven or Gradle project could be read. Open a folder that contains a pom.xml or a Gradle build, or see the Dependency Advisor Output channel for details.'
         );
@@ -130,7 +134,7 @@ export async function chooseProject(projectContextStore: ProjectContextStore, bu
         return ofActiveFile[1];
     }
 
-    const mixed = projectContextStore.getBuildTools().length > 1 && buildTool === undefined;
+    const mixed = new Set(projectContexts.map(([, projectContext]) => projectContext.buildTool)).size > 1;
 
     const items: ProjectQuickPickItem[] = projectContexts.map(([buildFilePath, projectContext]) => ({
         label: projectContext.project.name,

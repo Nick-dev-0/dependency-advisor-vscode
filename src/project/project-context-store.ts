@@ -1,4 +1,5 @@
 import type { BuildTool, ProjectContext } from '../models/project-context';
+import { BUILD_TOOLS } from './build-tool-choice';
 
 export class ProjectContextStore {
     private projectContexts = new Map<string, ProjectContext>();
@@ -36,7 +37,7 @@ export class ProjectContextStore {
     public getBuildTools(): BuildTool[] {
         const found = new Set([...this.projectContexts.values()].map((projectContext) => projectContext.buildTool));
 
-        return (['maven', 'gradle'] as const).filter((buildTool) => found.has(buildTool));
+        return BUILD_TOOLS.filter((buildTool) => found.has(buildTool));
     }
 
     public clear(): void {

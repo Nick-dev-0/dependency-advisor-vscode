@@ -24,7 +24,7 @@
         buildTool: byId('build-tool')
     };
 
-    const BUILD_TOOL_LABELS = { maven: 'Maven', gradle: 'Gradle' };
+    const BUILD_TOOL_LABELS = { maven: 'Maven', gradle: 'Gradle', npm: 'npm' };
 
     let ready = false;
     let busy = false;

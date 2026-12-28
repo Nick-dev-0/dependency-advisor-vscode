@@ -20,7 +20,8 @@ export class AutomaticInspectionTracker {
             return { start: false, showUntrustedNotice: false };
         }
 
-        if (!trusted) {
+        // npm projects are only read from their files, so they do not wait for trust.
+        if (!trusted && buildTool !== 'npm') {
             const showUntrustedNotice = !this.untrustedNoticeShown;
 
             this.untrustedNoticeShown = true;

@@ -1,14 +1,20 @@
 import * as path from 'node:path';
 import type { BuildTool, ProjectContext } from '../models/project-context';
 
-export const BUILD_TOOLS: readonly BuildTool[] = ['maven', 'gradle'];
+export const BUILD_TOOLS: readonly BuildTool[] = ['maven', 'gradle', 'npm'];
 
 export const BUILD_TOOL_LABELS: Record<BuildTool, string> = {
     maven: 'Maven',
-    gradle: 'Gradle'
+    gradle: 'Gradle',
+    npm: 'npm'
 };
 
 const GRADLE_FILE_NAMES = new Set(['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'libs.versions.toml']);
+const NPM_FILE_NAMES = new Set(['package.json', 'package-lock.json', 'npm-shrinkwrap.json']);
+// Installed packages and build output hold package.json files that are not projects of the person.
+const NPM_IGNORED_FOLDERS = ['node_modules', '.gradle', '.vscode-test', 'build', 'buildSrc', 'dist', 'out', 'target'];
+
+export const NPM_IGNORED_GLOB = `**/{${NPM_IGNORED_FOLDERS.join(',')}}/**`;
 
 // The build tool a file belongs to, or nothing when it is not a build file.
 export function buildToolOfFile(fileName: string): BuildTool | undefined {
@@ -18,7 +24,19 @@ export function buildToolOfFile(fileName: string): BuildTool | undefined {
         return 'maven';
     }
 
+    if (NPM_FILE_NAMES.has(name)) {
+        return 'npm';
+    }
+
     return GRADLE_FILE_NAMES.has(name) ? 'gradle' : undefined;
+}
+
+// Like buildToolOfFile, for a path inside the workspace. npm files in ignored folders do not count.
+export function buildToolOfPath(relativePath: string): BuildTool | undefined {
+    const folders = relativePath.split(/[\\/]+/);
+    const buildTool = buildToolOfFile(folders.pop() ?? '');
+
+    return buildTool === 'npm' && folders.some((folder) => NPM_IGNORED_FOLDERS.includes(folder)) ? undefined : buildTool;
 }
 
 export function isBuildTool(value: unknown): value is BuildTool {
