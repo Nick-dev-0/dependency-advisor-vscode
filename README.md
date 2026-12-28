@@ -10,7 +10,7 @@ The goal is to help developers of all experience levels make more informed decis
 
 The guiding idea is that the model proposes and ordinary code verifies. Every artifact that is recommended has been looked up on Maven Central, and every claim that the project already has something is checked against your real dependency tree.
 
-**This project is under active development.** Maven and Gradle projects are supported. npm projects can be inspected, and the checks and recommendations for them are still to come.
+**This project is under active development.** Maven and Gradle projects are supported. npm projects can be inspected and checked for known vulnerabilities. License checks and recommendations for them are still to come.
 
 ## Table of contents
 
@@ -82,7 +82,9 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - Lists the direct dependencies and counts everything installed, with what is only used for development counted apart. npm workspaces and aliases are understood.
 - Needs a lockfile from npm 7 or newer. Without one you are asked to run `npm install`.
 - pnpm and Yarn projects are not supported yet.
-- Vulnerability checks, license checks and recommendations are not available for npm projects yet.
+- Checks every installed package against OSV, with a newer release to move to where one exists. Warnings are added to the lines of `package.json`. Malicious package reports count as critical.
+- Finding newer releases sends the names of the vulnerable packages to `registry.npmjs.org`, after you agree once.
+- License checks and recommendations are not available for npm projects yet.
 
 ### Dependency JAR inspection and Java bytecode compatibility
 
@@ -296,6 +298,7 @@ Timings are from one development machine and vary between runs.
 - **Network hardening.** Plain `http://` is only allowed for loopback servers. Redirects are refused, replies are size limited, requests time out and provider errors are scrubbed so a key is never echoed.
 - **Untrusted text.** Names and versions from the network are validated before they reach a prompt, and the panel shows everything as plain text under a strict content security policy.
 - **Vulnerability checks** send only the group, name and version of the dependencies you check to `api.osv.dev`, after you agree once. No AI model is involved.
+- **npm release lookups** send only the names of vulnerable npm packages to `registry.npmjs.org`, after you agree once. No AI model is involved.
 - **Package health lookups** send only the group, name and version of each recommended library to `api.deps.dev`, after you agree once. No AI model is involved.
 - **License checks** send only the group, name and version of the project's dependencies to `api.deps.dev`, after you agree once. When a license is not recognised there, the library's POM is downloaded from Maven Central. No AI model is involved.
 - **Java compatibility checks** download JARs from Maven Central, up to 40 MB each. Nothing about your project is sent.
@@ -371,7 +374,7 @@ Dependency Advisor is being developed incrementally. Future improvements include
 
 - Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
-- Vulnerability checks, license checks and recommendations for npm, and support for pnpm and Yarn.
+- License checks and recommendations for npm, and support for pnpm and Yarn.
 - Support for development environments beyond VS Code.
 
 These are planned capabilities and are not currently implemented.

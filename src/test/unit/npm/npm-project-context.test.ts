@@ -121,7 +121,7 @@ suite('npm project context', () => {
 
         const { context } = simple({ dependencies: { p0: '1' } }, installed);
 
-        assert.strictEqual(collectProjectDependencies(context).skipped, 20_001);
+        assert.strictEqual(collectProjectDependencies(context).dependencies.length, 20_001);
     });
 
     test('reads a workspace member and keeps the modules of the person apart', () => {

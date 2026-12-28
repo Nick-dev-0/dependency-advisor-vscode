@@ -1,6 +1,8 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { OsvLookup } from '../security/osv-client';
+import { NpmRegistryClient } from '../npm/npm-registry';
+import { isNpmPackage } from '../security/vulnerability-types';
 import type { UpgradeAdviceDependencies } from '../security/upgrade-advice';
 import { createAiDisclosure } from '../ai/ai-consent';
 import { ProviderError, isProviderError } from '../ai/chat-provider';
@@ -49,13 +51,16 @@ export function createJavaFitChecker(state?: StateStore): JavaFitChecker | undef
     });
 }
 
-export function createUpgradeAdviceDependencies(osv: OsvLookup, state?: StateStore): UpgradeAdviceDependencies {
+// The npm registry is only given when the person agreed to it. Without it there is no advice for npm packages.
+export function createUpgradeAdviceDependencies(osv: OsvLookup, state?: StateStore, npm?: NpmRegistryClient): UpgradeAdviceDependencies {
     const metadata = new MavenMetadataClient();
     const javaFit = createJavaFitChecker(state);
 
     return {
         osv,
-        readVersions: async (groupId, artifactId, signal) => (await metadata.readMetadata(groupId, artifactId, signal === undefined ? {} : { signal }))?.versions,
+        readVersions: async (groupId, artifactId, signal) => isNpmPackage({ groupId })
+            ? await npm?.readVersions(artifactId, signal)
+            : (await metadata.readMetadata(groupId, artifactId, signal === undefined ? {} : { signal }))?.versions,
         ...(javaFit === undefined ? {} : { javaFit })
     };
 }
@@ -105,19 +110,21 @@ export function createSearch(): ArtifactSearch {
     };
 }
 
-export async function chooseProject(projectContextStore: ProjectContextStore, buildTool?: BuildTool): Promise<ProjectContext | undefined> {
+// includeNpm is for the features that work with npm projects. So far that is the vulnerability check.
+export async function chooseProject(projectContextStore: ProjectContextStore, buildTool?: BuildTool, includeNpm = false): Promise<ProjectContext | undefined> {
     const allContexts = [...projectContextStore.getAll().entries()];
-    // Checks and recommendations work with Maven and Gradle projects. npm projects can only be inspected so far.
-    const supported = allContexts.filter(([, projectContext]) => projectContext.buildTool !== 'npm');
+    const supported = allContexts.filter(([, projectContext]) => includeNpm || projectContext.buildTool !== 'npm');
     const projectContexts = filterProjectsByBuildTool(supported, buildTool);
 
     if (projectContexts.length === 0) {
-        const onlyNpm = allContexts.some(([, projectContext]) => projectContext.buildTool === 'npm') && (buildTool === 'npm' || supported.length === 0);
+        const onlyNpm = !includeNpm && allContexts.some(([, projectContext]) => projectContext.buildTool === 'npm') && (buildTool === 'npm' || supported.length === 0);
 
         void vscode.window.showInformationMessage(
             onlyNpm ? 'Dependency Advisor: This is not available for npm projects yet.' : buildTool !== undefined && allContexts.length > 0
                 ? `Dependency Advisor: No ${BUILD_TOOL_LABELS[buildTool]} project could be read. See the Dependency Advisor Output channel for details.`
-                : 'Dependency Advisor: No Maven or Gradle project could be read. Open a folder that contains a pom.xml or a Gradle build, or see the Dependency Advisor Output channel for details.'
+                : includeNpm
+                    ? 'Dependency Advisor: No project could be read. Open a folder that contains a pom.xml, a Gradle build or a package.json, or see the Dependency Advisor Output channel for details.'
+                    : 'Dependency Advisor: No Maven or Gradle project could be read. Open a folder that contains a pom.xml or a Gradle build, or see the Dependency Advisor Output channel for details.'
         );
         return undefined;
     }

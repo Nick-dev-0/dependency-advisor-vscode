@@ -7,6 +7,7 @@ import { planBuildFileWarnings } from './build-file-warnings';
 import type { BuildFileText, BuildFileWarning } from './build-file-warnings';
 import type { ProjectDependencies } from './project-dependencies';
 import type { VulnerabilityReport } from './vulnerability-check';
+import { libraryLabel, libraryName } from './vulnerability-types';
 
 const IGNORE_COMMAND = 'dependency-advisor.ignoreFindings';
 
@@ -56,7 +57,7 @@ export class BuildFileWarnings implements vscode.Disposable {
         const libraries = new Map(here.map((warning) => [`${warning.findings[0].groupId}:${warning.findings[0].artifactId}`, warning.findings]));
 
         return [...libraries].map(([library, findings]) => {
-            const title = `Ignore the ${findings.length === 1 ? 'vulnerability' : `${findings.length} vulnerabilities`} of ${library}`;
+            const title = `Ignore the ${findings.length === 1 ? 'vulnerability' : `${findings.length} vulnerabilities`} of ${libraryName(library)}`;
             const action = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
 
             action.command = { title, command: IGNORE_COMMAND, arguments: [findings] };
@@ -96,7 +97,7 @@ export class BuildFileWarnings implements vscode.Disposable {
         }
 
         const picked = await vscode.window.showQuickPick(
-            findings.map((finding) => ({ label: finding.id, description: `${finding.groupId}:${finding.artifactId}`, finding })),
+            findings.map((finding) => ({ label: finding.id, description: libraryLabel(finding), finding })),
             { canPickMany: true, title: 'Ignored vulnerabilities', placeHolder: 'Select the ones to show again' }
         );
 
@@ -149,7 +150,8 @@ async function readBuildFiles(buildFile: string, projectContext: ProjectContext)
         }
     };
 
-    const files = [await read(buildFile, projectContext.buildTool === 'maven' ? 'pom' : 'gradle')];
+    const kinds = { maven: 'pom', gradle: 'gradle', npm: 'package' } as const;
+    const files = [await read(buildFile, kinds[projectContext.buildTool])];
 
     if (projectContext.buildTool === 'gradle') {
         const root = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(buildFile))?.uri.fsPath;

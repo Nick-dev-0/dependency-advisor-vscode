@@ -41,7 +41,7 @@ export function isPackageName(value: unknown): value is string {
     return typeof value === 'string' && value.length <= 214 && PACKAGE_NAME.test(value);
 }
 
-function isPackageVersion(value: unknown): value is string {
+export function isPackageVersion(value: unknown): value is string {
     return typeof value === 'string' && value.length <= 100 && PACKAGE_VERSION.test(value);
 }
 

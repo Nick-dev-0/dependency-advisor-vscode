@@ -11,6 +11,7 @@ import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput 
 import type { ProjectContextStore } from '../project/project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
 import { OsvClient, OsvError } from '../security/osv-client';
+import { ensureNpmRegistryConsent, NpmRegistryClient } from '../npm/npm-registry';
 import type { OsvCoordinate } from '../security/osv-client';
 import { ensureOsvConsent } from '../security/osv-consent';
 import type { BuildFileWarnings } from '../security/vscode-build-file-warnings';
@@ -152,7 +153,7 @@ function createActions(options: PanelOptions): PanelActions {
 
                 // A repeated check stays with its project as long as that project is still the inspected one.
                 const repeated = request.sameProject && lastChecked !== undefined && [...options.projectContextStore.getAll().values()].includes(lastChecked);
-                const projectContext = repeated ? lastChecked : await chooseProject(options.projectContextStore, buildTool);
+                const projectContext = repeated ? lastChecked : await chooseProject(options.projectContextStore, buildTool, true);
 
                 if (projectContext === undefined) {
                     return { kind: 'declined' };
@@ -189,8 +190,13 @@ function createActions(options: PanelOptions): PanelActions {
                 if (project !== undefined && checkedContext !== undefined && view.entries.length > 0) {
                     // Advice is an extra, so a problem with it never loses the result of the check.
                     try {
+                        // Newer npm versions are on another host, which is asked about once. Saying no leaves out the advice only.
+                        const npm = checkedContext.buildTool === 'npm' && await ensureNpmRegistryConsent(ai.consent, (disclosure) => ai.ui.confirmDisclosure(disclosure))
+                            ? new NpmRegistryClient()
+                            : undefined;
+
                         advice = await raceWithAbort(
-                            adviseUpgrades(createUpgradeAdviceDependencies(osv, options.state), report, project.dependencies, {
+                            adviseUpgrades(createUpgradeAdviceDependencies(osv, options.state, npm), report, project.dependencies, {
                                 cache,
                                 ignored,
                                 signal,
@@ -202,6 +208,10 @@ function createActions(options: PanelOptions): PanelActions {
                         );
 
                         view = createProjectView(project, report, advice, hidden);
+
+                        if (checkedContext.buildTool === 'npm' && npm === undefined) {
+                            view.notes.push('Newer releases were not looked up, because you did not allow the npm registry.');
+                        }
                     } catch (error) {
                         if (signal.aborted) {
                             return { kind: 'cancelled' };
@@ -224,7 +234,9 @@ function createActions(options: PanelOptions): PanelActions {
                     }
 
                     if (notPlaced > 0) {
-                        view.notes.push(`${notPlaced} could not be matched to a line, for example because a parent or a plugin brings them in.`);
+                        view.notes.push(checkedContext.buildTool === 'npm'
+                            ? `${notPlaced} could not be matched to a line of package.json.`
+                            : `${notPlaced} could not be matched to a line, for example because a parent or a plugin brings them in.`);
                     }
                 }
 

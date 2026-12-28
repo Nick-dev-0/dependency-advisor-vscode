@@ -1,6 +1,7 @@
+import { isPackageName, isPackageVersion } from '../npm/npm-lockfile';
 import { isValidCoordinatePart, isValidVersionText } from '../recommend/candidate-retrieval';
 import { runHedged } from '../recommend/hedged-request';
-import { isOsvSeverity } from './vulnerability-types';
+import { isNpmPackage, isOsvSeverity } from './vulnerability-types';
 import type { OsvSeverity } from './vulnerability-types';
 
 export const OSV_HOST = 'api.osv.dev';
@@ -57,7 +58,7 @@ export interface OsvLookup {
 }
 
 export function osvPackageName(coordinate: Pick<OsvCoordinate, 'groupId' | 'artifactId'>): string {
-    return `${coordinate.groupId}:${coordinate.artifactId}`;
+    return isNpmPackage(coordinate) ? coordinate.artifactId : `${coordinate.groupId}:${coordinate.artifactId}`;
 }
 
 export function isValidVulnerabilityId(value: string): boolean {
@@ -65,6 +66,10 @@ export function isValidVulnerabilityId(value: string): boolean {
 }
 
 export function isCheckableCoordinate(coordinate: OsvCoordinate): boolean {
+    if (isNpmPackage(coordinate)) {
+        return isPackageName(coordinate.artifactId) && isPackageVersion(coordinate.version);
+    }
+
     return isValidCoordinatePart(coordinate.groupId) && isValidCoordinatePart(coordinate.artifactId) && isValidVersionText(coordinate.version);
 }
 
@@ -103,7 +108,9 @@ function readFixedVersions(raw: Record<string, unknown>): Record<string, string[
     const fixed: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
 
     for (const affected of Array.isArray(raw.affected) ? raw.affected as unknown[] : []) {
-        if (!isRecord(affected) || !isRecord(affected.package) || affected.package.ecosystem !== 'Maven' || typeof affected.package.name !== 'string') {
+        if (!isRecord(affected) || !isRecord(affected.package) || typeof affected.package.name !== 'string'
+            // Maven names hold a colon and npm names never do, so one map can hold both without mixing them.
+            || (affected.package.ecosystem !== 'Maven' && (affected.package.ecosystem !== 'npm' || affected.package.name.includes(':')))) {
             continue;
         }
 
@@ -131,7 +138,8 @@ export function parseVulnerabilityDetail(raw: unknown, id: string): OsvVulnerabi
     }
 
     const summary = cleanOsvText(raw.summary) ?? cleanOsvText(typeof raw.details === 'string' ? raw.details.split('\n')[0] : undefined);
-    const severity = readSeverity(raw);
+    // A report of a malicious package has no rating, and it is the most serious kind there is.
+    const severity = readSeverity(raw) ?? (id.startsWith('MAL-') ? 'critical' : undefined);
 
     return {
         id,
@@ -190,7 +198,7 @@ export class OsvClient implements OsvLookup {
         }
 
         const body = JSON.stringify({
-            queries: coordinates.map((coordinate) => ({ package: { name: osvPackageName(coordinate), ecosystem: 'Maven' }, version: coordinate.version }))
+            queries: coordinates.map((coordinate) => ({ package: { name: osvPackageName(coordinate), ecosystem: isNpmPackage(coordinate) ? 'npm' : 'Maven' }, version: coordinate.version }))
         });
         const answer = await this.send('/v1/querybatch', { method: 'POST', body }, options, false);
 
