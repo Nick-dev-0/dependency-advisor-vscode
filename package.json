@@ -16,12 +16,13 @@
         "workspaceContains:**/settings.gradle.kts",
         "workspaceContains:**/build.gradle",
         "workspaceContains:**/build.gradle.kts",
+        "workspaceContains:**/package.json",
         "onLanguage:xml"
     ],
     "capabilities": {
         "untrustedWorkspaces": {
             "supported": "limited",
-            "description": "Maven and Gradle are not run in an untrusted workspace, because building a project runs its code."
+            "description": "Maven and Gradle are not run in an untrusted workspace, because building a project runs its code. npm projects are only read from their files."
         }
     },
     "main": "./out/extension.js",
@@ -96,7 +97,7 @@
                 "dependencyAdvisor.showInspectionOutput": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven and Gradle projects. Off is recommended."
+                    "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven, Gradle and npm projects. Off is recommended."
                 },
                 "dependencyAdvisor.maven.path": {
                     "type": "string",

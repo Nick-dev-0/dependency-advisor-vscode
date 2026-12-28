@@ -3,7 +3,8 @@ import * as path from 'node:path';
 import { registerMavenCentralSearchCommand } from './commands/maven-central-search-command';
 import { inspectWorkspace } from './project/workspace-inspector';
 import { AutomaticInspectionTracker } from './project/automatic-inspection';
-import { buildToolOfFile } from './project/build-tool-choice';
+import { BUILD_TOOLS, buildToolOfPath } from './project/build-tool-choice';
+import { detectWorkspaceBuildTools } from './project/workspace-build-tools';
 import { InspectionCoordinator } from './project/inspection-coordinator';
 import { ProjectContextStore } from './project/project-context-store';
 import type { BuildTool } from './models/project-context';
@@ -15,11 +16,14 @@ import { IgnoredFindings } from './security/ignored-findings';
 import { BuildFileWarnings } from './security/vscode-build-file-warnings';
 import { registerLicenseCheckCommand } from './license/license-command';
 
-const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml}';
+const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml,package.json,package-lock.json,npm-shrinkwrap.json}';
+
+function buildToolOfUri(uri: vscode.Uri): BuildTool | undefined {
+    return buildToolOfPath(vscode.workspace.asRelativePath(uri, false));
+}
 
 function isBuildFileUri(uri: vscode.Uri): boolean {
-    return uri.scheme === 'file'
-        && buildToolOfFile(path.basename(uri.fsPath)) !== undefined;
+    return uri.scheme === 'file' && buildToolOfUri(uri) !== undefined;
 }
 
 function isBuildFileEditor(editor: vscode.TextEditor | undefined): boolean {
@@ -50,9 +54,17 @@ export function activate(context: vscode.ExtensionContext): void {
 
     const buildFileWatcher = vscode.workspace.createFileSystemWatcher(BUILD_FILE_GLOB);
     const invalidateFile = (uri: vscode.Uri, addedOrRemoved: boolean): void => {
-        coordinator.invalidate(buildToolOfFile(path.basename(uri.fsPath)));
+        const buildTool = buildToolOfUri(uri);
 
-        if (addedOrRemoved) {
+        // Installing packages changes many files under node_modules, which are not build files of the person.
+        if (buildTool === undefined) {
+            return;
+        }
+
+        coordinator.invalidate(buildTool);
+
+        // A package.json only counts once it declares a dependency, so a change to it can add or remove npm.
+        if (addedOrRemoved || buildTool === 'npm') {
             buildFilesAddedOrRemoved.fire();
         }
     };
@@ -77,12 +89,26 @@ export function activate(context: vscode.ExtensionContext): void {
     // Without build tools, every one of them is inspected. With them, only those.
     const runProjectInspection = async (buildTools: readonly BuildTool[] | undefined, force: boolean, showCompletionMessage: boolean): Promise<boolean> => {
         if (!vscode.workspace.isTrusted) {
+            const wanted = buildTools ?? BUILD_TOOLS;
+
             // Maven and Gradle run project code, so they are only started in a trusted workspace.
-            if (showCompletionMessage) {
-                vscode.window.showWarningMessage('Dependency Advisor does not run Maven or Gradle in an untrusted workspace. Trust this workspace to inspect the project.');
+            if (showCompletionMessage && wanted.some((tool) => tool !== 'npm')) {
+                const found = await detectWorkspaceBuildTools();
+
+                if (!found.includes('npm') || found.some((tool) => tool !== 'npm')) {
+                    vscode.window.showWarningMessage('Dependency Advisor does not run Maven or Gradle in an untrusted workspace. Trust this workspace to inspect the project.');
+                }
             }
 
-            return false;
+            // npm projects are only read from their files, which is fine without trust.
+            if (!wanted.includes('npm') || !await coordinator.ensure({ buildTools: ['npm'], force, showCompletionMessage })) {
+                return false;
+            }
+
+            // A request that also needs Maven or Gradle projects is not answered with the npm ones alone.
+            const others = (await detectWorkspaceBuildTools()).filter((tool) => tool !== 'npm' && wanted.includes(tool));
+
+            return others.length === 0 && projectContextStore.getBuildTools().includes('npm');
         }
 
         return await coordinator.ensure({ ...(buildTools === undefined ? {} : { buildTools }), force, showCompletionMessage });
@@ -157,7 +183,7 @@ export function activate(context: vscode.ExtensionContext): void {
             return;
         }
 
-        const buildTool = buildToolOfFile(path.basename(editor.document.uri.fsPath));
+        const buildTool = buildToolOfUri(editor.document.uri);
 
         if (buildTool === undefined) {
             return;

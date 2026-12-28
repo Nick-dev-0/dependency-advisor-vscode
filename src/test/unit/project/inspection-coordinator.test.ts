@@ -46,7 +46,7 @@ suite('Inspection coordinator', () => {
         const harness = new Harness();
 
         assert.strictEqual(await harness.coordinator.ensure(), true);
-        assert.deepStrictEqual(harness.runs, [{ buildTools: ['maven', 'gradle'], message: false }]);
+        assert.deepStrictEqual(harness.runs, [{ buildTools: ['maven', 'gradle', 'npm'], message: false }]);
     });
 
     test('inspects only the build tool that is asked for', async () => {
@@ -66,7 +66,7 @@ suite('Inspection coordinator', () => {
         await harness.coordinator.ensure({ buildTools: ['maven'] });
         await harness.coordinator.ensure();
 
-        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['gradle'], ['maven']]);
+        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['gradle'], ['maven'], ['npm']]);
     });
 
     test('inspects again when forced and passes the message flag on', async () => {
@@ -88,7 +88,7 @@ suite('Inspection coordinator', () => {
 
         await harness.coordinator.ensure();
 
-        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven', 'gradle'], ['maven']]);
+        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven', 'gradle', 'npm'], ['maven']]);
     });
 
     test('forgets everything when no build tool is given', async () => {
@@ -168,7 +168,7 @@ suite('Inspection coordinator', () => {
 
         assert.strictEqual(await harness.coordinator.ensure(), true);
         // Maven was fine, so only Gradle is read again.
-        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven', 'gradle'], ['gradle']]);
+        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven', 'gradle', 'npm'], ['gradle']]);
     });
 
     test('keeps the results of the build tools that did not change when a run is discarded', async () => {
@@ -260,7 +260,7 @@ suite('Inspection coordinator', () => {
         await harness.coordinator.ensure();
         await harness.coordinator.ensure();
 
-        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven', 'gradle'], ['gradle']]);
+        assert.deepStrictEqual(harness.runs.map((run) => run.buildTools), [['maven', 'gradle', 'npm'], ['gradle']]);
     });
 
     test('does not repeat a failed read for a request that waited for it', async () => {

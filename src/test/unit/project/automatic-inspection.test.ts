@@ -20,6 +20,10 @@ suite('Automatic inspection tracker', () => {
         assert.deepStrictEqual(tracker.decide('maven', false), { start: false, showUntrustedNotice: false });
     });
 
+    test('starts npm without trust, because nothing is run', () => {
+        assert.deepStrictEqual(new AutomaticInspectionTracker().decide('npm', false), { start: true, showUntrustedNotice: false });
+    });
+
     test('still starts for every build tool once the workspace is trusted', () => {
         const tracker = new AutomaticInspectionTracker();
 

@@ -10,7 +10,7 @@ The goal is to help developers of all experience levels make more informed decis
 
 The guiding idea is that the model proposes and ordinary code verifies. Every artifact that is recommended has been looked up on Maven Central, and every claim that the project already has something is checked against your real dependency tree.
 
-**This project is under active development.** Maven and Gradle projects are supported, with plans to expand to other package managers.
+**This project is under active development.** Maven and Gradle projects are supported. npm projects can be inspected, and the checks and recommendations for them are still to come.
 
 ## Table of contents
 
@@ -75,6 +75,14 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - Included builds, `buildSrc`, Android modules and Kotlin Multiplatform modules are not read. Modules whose folder is outside the build folder are skipped with a note.
 - A project without a Gradle Wrapper and with no installed Gradle is skipped with a note.
 - When a workspace has both Maven and Gradle projects, the panel shows a **Build tool** dropdown so you choose which one recommendations and checks use. Only the chosen build tool is run, and the other one is left alone until you choose it. The dropdown follows the workspace, so it appears or goes away when you add or delete a `pom.xml` or a Gradle build file.
+
+### npm project inspection
+
+- Reads `package.json` and `package-lock.json` or `npm-shrinkwrap.json`. No command is run and nothing is installed, so it also works in an untrusted workspace.
+- Lists the direct dependencies and counts everything installed, with what is only used for development counted apart. npm workspaces and aliases are understood.
+- Needs a lockfile from npm 7 or newer. Without one you are asked to run `npm install`.
+- pnpm and Yarn projects are not supported yet.
+- Vulnerability checks, license checks and recommendations are not available for npm projects yet.
 
 ### Dependency JAR inspection and Java bytecode compatibility
 
@@ -201,8 +209,8 @@ code .
 ```
 
 1. In VS Code, press `Ctrl + F5` to launch the Extension Development Host without the debugger. Plain `F5` also works, but an attached debugger slows inspections down and can make AI requests appear to hang.
-2. Open a folder that contains a Maven or Gradle project.
-3. Open a `pom.xml` or a Gradle build file to start an automatic inspection of that build tool, or run **Dependency Advisor: Inspect Current Project** from the Command Palette (`Ctrl + Shift + P`).
+2. Open a folder that contains a Maven, Gradle or npm project.
+3. Open a `pom.xml`, a Gradle build file or a `package.json` to start an automatic inspection of that build tool, or run **Dependency Advisor: Inspect Current Project** from the Command Palette (`Ctrl + Shift + P`).
 4. Approve Maven or Gradle execution when asked.
 5. Read the results in the **Dependency Advisor** Output channel.
 6. To try recommendations, run **Dependency Advisor: Set Up AI Provider**, then open the Dependency Advisor view in the Activity Bar and describe what you need.
@@ -213,7 +221,7 @@ code .
 | --- | --- |
 | **Dependency Advisor: Check Dependency Licenses** | Lists dependency licenses that need a look. |
 | **Dependency Advisor: Show Ignored Vulnerabilities** | Brings back vulnerabilities you ignored in this workspace. |
-| **Dependency Advisor: Inspect Current Project** | Inspects the Maven and Gradle projects in the open workspace. |
+| **Dependency Advisor: Inspect Current Project** | Inspects the Maven, Gradle and npm projects in the open workspace. |
 | **Dependency Advisor: Search Maven Central** | Searches Maven Central for artifacts and published versions. |
 | **Dependency Advisor: Clear JAR Inspection Cache** | Deletes the stored JAR inspection results. |
 | **Dependency Advisor: Show Panel** | Opens the side panel. |
@@ -307,6 +315,7 @@ src/
   panel/                            Side panel logic and the thin VS Code adapter
   project/                          Build tool neutral project context, lookup, store and build tool choice
   gradle/                           Gradle wrapper, init script, report parsing and project context
+  npm/                              Reading package.json and lockfiles, with no commands run
   process/                          Running a command with timeouts, shared by Maven and Gradle
   maven/
     parser.ts                       POM parsing
@@ -362,7 +371,7 @@ Dependency Advisor is being developed incrementally. Future improvements include
 
 - Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
-- Support for other package ecosystems, such as npm.
+- Vulnerability checks, license checks and recommendations for npm, and support for pnpm and Yarn.
 - Support for development environments beyond VS Code.
 
 These are planned capabilities and are not currently implemented.

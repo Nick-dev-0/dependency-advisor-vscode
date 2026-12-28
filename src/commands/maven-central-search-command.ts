@@ -50,7 +50,8 @@ async function copyMavenCoordinates(coordinates: string): Promise<void> {
 }
 
 function createArtifactProjectContextDetails(artifact: MavenCentralArtifact, projectContextStore: ProjectContextStore): string {
-    const projectContexts = projectContextStore.getAll();
+    // An npm project cannot hold a Maven artifact, so it is not listed.
+    const projectContexts = new Map([...projectContextStore.getAll()].filter(([, projectContext]) => projectContext.buildTool !== 'npm'));
 
     if (projectContexts.size === 0) {
         return 'Project context: no inspected Maven projects are currently available.';
