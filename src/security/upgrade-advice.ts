@@ -4,7 +4,7 @@ import { compareVersions, isPreReleaseVersion } from '../recommend/version-utils
 import { withoutIgnored } from './ignored-findings';
 import type { IgnoredFinding } from './ignored-findings';
 import type { OsvCoordinate, OsvLookup } from './osv-client';
-import { severityRank } from './vulnerability-types';
+import { isNpmPackage, libraryName, severityRank } from './vulnerability-types';
 import type { ProjectDependencyRef } from './project-dependencies';
 import { checkVulnerabilities, coordinateKey } from './vulnerability-check';
 import type { CheckOptions, DependencyCheck, VulnerabilityReport } from './vulnerability-check';
@@ -51,18 +51,22 @@ export function matchVersionKind(current: string, version: string): string {
     return (kind === '-jre' && other === '-android') || (kind === '-android' && other === '-jre') ? `${numbersOf(version)}${kind}` : version;
 }
 
-function isLargerStep(from: string, to: string): boolean {
-    const firstTwo = (version: string): string => numbersOf(version).split('.').slice(0, 2).join('.');
+// For npm a new major version may break things, and below 1.0.0 a new minor version may too.
+function isLargerStep(from: string, to: string, npm: boolean): boolean {
+    const parts = npm && !from.startsWith('0.') ? 1 : 2;
+    const leading = (version: string): string => numbersOf(version).split('.').slice(0, parts).join('.');
 
-    return firstTwo(from) !== firstTwo(to);
+    return leading(from) !== leading(to);
 }
 
 // The fixed versions OSV names, what other projects use and the newest release, limited to what was really released.
 function candidateVersions(check: CheckedDependency, released: readonly string[], others: readonly string[]): string[] {
     const current = check.coordinate.version;
     const kind = qualifierOf(current);
+    // The npm list only holds stable versions, so a project on a pre release can move to any newer one.
+    const sameKind = (version: string): boolean => isNpmPackage(check.coordinate) || (!isPreReleaseVersion(version) && qualifierOf(version) === kind);
     const usable = [...new Set(released)]
-        .filter((version) => !isPreReleaseVersion(version) && qualifierOf(version) === kind && compareVersions(version, current) > 0)
+        .filter((version) => sameKind(version) && compareVersions(version, current) > 0)
         .sort(compareVersions);
     const wanted = new Set([...check.vulnerabilities.flatMap((info) => info.fixedIn), ...others].map((version) => matchVersionKind(current, version)));
     const picked = usable.filter((version) => wanted.has(version)).slice(0, MAX_CANDIDATE_VERSIONS - 1);
@@ -109,7 +113,7 @@ async function adviseOne(
             lines.push('Whether it runs on your Java version could not be checked.');
         }
 
-        if (isLargerStep(check.coordinate.version, version)) {
+        if (isLargerStep(check.coordinate.version, version, isNpmPackage(check.coordinate))) {
             lines.push('This is a larger version step, so read the release notes first.');
         }
 
@@ -190,8 +194,8 @@ export async function adviseUpgrades(
 
             if (ref !== undefined && !ref.direct && ref.via !== undefined) {
                 lines.push(ref.viaOwnModule
-                    ? `It comes in through your own module ${ref.via}, so change the version there.`
-                    : `It comes in through ${ref.via}, so try updating that first.`);
+                    ? `It comes in through your own module ${libraryName(ref.via)}, so change the version there.`
+                    : `It comes in through ${libraryName(ref.via)}, so try updating that first.`);
             }
 
             advice.set(coordinateKey(check.coordinate), lines);

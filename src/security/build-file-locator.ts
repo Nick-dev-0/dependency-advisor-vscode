@@ -1,5 +1,5 @@
 // Finds the line of a build file that declares a dependency. The text is only read, never run or changed.
-export type BuildFileKind = 'pom' | 'gradle' | 'catalog';
+export type BuildFileKind = 'pom' | 'gradle' | 'catalog' | 'package';
 
 export interface TextSpan {
     // Counted from zero, as the editor does.
@@ -97,6 +97,51 @@ function findInPom(text: string, wanted: WantedDependency): TextSpan | undefined
     return fallback;
 }
 
+const NPM_SECTIONS = new Set(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']);
+
+// Only an entry of a dependency section counts, not a script or an override with the same name.
+function findInPackageJson(text: string, name: string): TextSpan | undefined {
+    const tokens = /"(?:[^"\\\n]|\\.)*"|[{}[\]:,]/g;
+    const stack: string[] = [];
+    let last = '';
+    let key = '';
+    let afterColon = false;
+    let entry: { name: string; span: TextSpan } | undefined;
+
+    for (const match of text.matchAll(tokens)) {
+        const token = match[0];
+        const inSection = stack.length === 2 && NPM_SECTIONS.has(stack[1]);
+
+        if (token === '{' || token === '[') {
+            stack.push(afterColon ? key : '');
+            afterColon = false;
+        } else if (token === '}' || token === ']') {
+            stack.pop();
+        } else if (token === ':') {
+            afterColon = true;
+        } else if (token === ',') {
+            // A number, true or false is not matched, so the comma ends its value.
+            afterColon = false;
+        } else {
+            last = token.slice(1, -1);
+
+            if (!afterColon) {
+                key = last;
+                entry = inSection ? { name: key, span: spanAt(text, match.index + 1, key.length) } : undefined;
+            } else {
+                // An alias is written as another name with npm:name@version as its value.
+                if (inSection && entry !== undefined && (last.startsWith(`npm:${name}@`) || last === `npm:${name}` || (entry.name === name && !last.startsWith('npm:')))) {
+                    return entry.span;
+                }
+
+                afterColon = false;
+            }
+        }
+    }
+
+    return undefined;
+}
+
 function findByLine(text: string, masked: string, patterns: ReadonlyArray<(line: string) => [number, number] | undefined>): TextSpan | undefined {
     const lines = masked.split('\n');
 
@@ -136,6 +181,10 @@ function mapNotation(wanted: WantedDependency): (line: string) => [number, numbe
 export function findDependencyInBuildFile(text: string, kind: BuildFileKind, wanted: WantedDependency): TextSpan | undefined {
     if (kind === 'pom') {
         return findInPom(text, wanted);
+    }
+
+    if (kind === 'package') {
+        return findInPackageJson(text, wanted.artifactId);
     }
 
     const coordinate = `${escapeForPattern(wanted.groupId)}:${escapeForPattern(wanted.artifactId)}`;

@@ -6,7 +6,7 @@ import type { ProjectDependencies, ProjectDependencyRef } from './project-depend
 import { coordinateKey } from './vulnerability-check';
 import type { VulnerabilityReport } from './vulnerability-check';
 import { OSV_ADVISORY_URL } from './vulnerability-display';
-import { severityRank } from './vulnerability-types';
+import { libraryLabel, libraryName, severityRank } from './vulnerability-types';
 
 export interface BuildFileText {
     path: string;
@@ -66,9 +66,9 @@ export function planBuildFileWarnings(
 
         const worst = [...check.vulnerabilities].sort((left, right) => severityRank(right.severity) - severityRank(left.severity))[0];
         const count = check.vulnerabilities.length;
-        const lines = advice.get(key) ?? (ref !== undefined && !ref.direct && ref.via !== undefined ? [`It comes in through ${ref.via}.`] : []);
+        const lines = advice.get(key) ?? (ref !== undefined && !ref.direct && ref.via !== undefined ? [`It comes in through ${libraryName(ref.via)}.`] : []);
         const message = [
-            `${check.coordinate.groupId}:${check.coordinate.artifactId} ${check.coordinate.version} has ${count} known ${count === 1 ? 'vulnerability' : 'vulnerabilities'}${worst.severity === undefined ? '' : `, the worst ${worst.severity}`}.`,
+            `${libraryLabel(check.coordinate)} ${check.coordinate.version} has ${count} known ${count === 1 ? 'vulnerability' : 'vulnerabilities'}${worst.severity === undefined ? '' : `, the worst ${worst.severity}`}.`,
             ...lines
         ].join(' ');
 
