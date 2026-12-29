@@ -23,6 +23,7 @@ export interface NpmProjectSource {
     // The key of this project in the lockfile. Empty for the folder of the lockfile.
     projectKey: string;
     lockfileName: string;
+    lockfileFolder: string;
 }
 
 interface Target {
@@ -235,6 +236,18 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
         warnings.push('A linked folder outside this project has its own dependencies. They are not in this lockfile and were not read.');
     }
 
+    const packages = new Map<string, { licenses: readonly string[]; folder: string }>();
+
+    for (const key of ranks.keys()) {
+        const entry = entries.get(key);
+        const id = `${entry?.name ?? nameFromKey(key)}@${entry?.version ?? ''}`;
+
+        // The same version can be installed twice. A copy that states its license is preferred.
+        if ((packages.get(id)?.licenses.length ?? 0) === 0) {
+            packages.set(id, { licenses: entry?.licenses ?? [], folder: key });
+        }
+    }
+
     const context: ProjectContext = {
         buildTool: 'npm',
         project: { name },
@@ -247,6 +260,7 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
         javaConfiguration: 'not-applicable',
         warnings,
         snippetStyle: { buildTool: 'npm' },
+        npmLicenses: { root: source.lockfileFolder, packages, project: manifest.licenses },
         ...(ownNames.size === 0 ? {} : { ownModules: [...ownNames].map((own) => `:${own}`) })
     };
 

@@ -30,6 +30,7 @@ export interface NpmReadResult {
 
 interface FoundLockfile {
     name: string;
+    folder: string;
     lockfile: NpmLockfile;
 }
 
@@ -105,7 +106,7 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
                 const read = await readLimited(path.join(directory, name), MAX_LOCKFILE_BYTES);
 
                 if (read !== undefined) {
-                    found = { name, lockfile: read === 'too-large' ? { ok: false, problem: 'The lockfile is too large to read.' } : parseNpmLockfile(read.text) };
+                    found = { name, folder: directory, lockfile: read === 'too-large' ? { ok: false, problem: 'The lockfile is too large to read.' } : parseNpmLockfile(read.text) };
                     break;
                 }
             }
@@ -158,7 +159,7 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
             if (!found.lockfile.ok) {
                 report(packageFile, found.lockfile.problem);
             } else if (manifest.declared.size > 0) {
-                result.projects.push({ packageFile, ...createNpmProject({ manifest, folderName: path.basename(directory), entries: found.lockfile.entries, projectKey: found.key, lockfileName: found.name }) });
+                result.projects.push({ packageFile, ...createNpmProject({ manifest, folderName: path.basename(directory), entries: found.lockfile.entries, projectKey: found.key, lockfileName: found.name, lockfileFolder: found.folder }) });
             } else {
                 result.notes.push(`${packageFile} declares no dependencies.`);
             }

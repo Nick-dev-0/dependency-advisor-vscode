@@ -11,7 +11,7 @@ function read(manifest: object, packages: Record<string, object>, projectKey = '
 
     assert.ok(parsed !== undefined && lockfile.ok);
 
-    return createNpmProject({ manifest: parsed, folderName: 'folder', entries: lockfile.entries, projectKey, lockfileName: 'package-lock.json' });
+    return createNpmProject({ manifest: parsed, folderName: 'folder', entries: lockfile.entries, projectKey, lockfileName: 'package-lock.json', lockfileFolder: '/folder' });
 }
 
 // Writes a tree as one line per node, indented by its depth.

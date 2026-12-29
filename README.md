@@ -10,7 +10,7 @@ The goal is to help developers of all experience levels make more informed decis
 
 The guiding idea is that the model proposes and ordinary code verifies. Every artifact that is recommended has been looked up on Maven Central, and every claim that the project already has something is checked against your real dependency tree.
 
-**This project is under active development.** Maven and Gradle projects are supported. npm projects can be inspected and checked for known vulnerabilities. License checks and recommendations for them are still to come.
+**This project is under active development.** Maven and Gradle projects are supported. npm projects can be inspected and checked for known vulnerabilities and licenses. Recommendations for them are still to come.
 
 ## Table of contents
 
@@ -84,7 +84,8 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - pnpm and Yarn projects are not supported yet.
 - Checks every installed package against OSV, with a newer release to move to where one exists. Warnings are added to the lines of `package.json`. Malicious package reports count as critical.
 - Finding newer releases sends the names of the vulnerable packages to `registry.npmjs.org`, after you agree once.
-- License checks and recommendations are not available for npm projects yet.
+- The license check reads the lockfile and `node_modules`, so nothing is sent and there is nothing to agree to. Lockfiles from npm 7 and 8 hold no licenses, so the packages have to be installed.
+- Recommendations are not available for npm projects yet.
 
 ### Dependency JAR inspection and Java bytecode compatibility
 
@@ -101,7 +102,7 @@ For the runtime classpath of a Maven project, and the compile, runtime and test 
 
 ### License check
 
-**Dependency Advisor: Check Dependency Licenses** looks up the license of every dependency of a project on `api.deps.dev` and writes the result to the Output channel.
+**Dependency Advisor: Check Dependency Licenses** writes the license of every dependency of a project to the Output channel. For Maven and Gradle they are looked up on `api.deps.dev`. For npm they are read from your own files, and the points below about deps.dev do not apply.
 
 - Compares them with the license in the project's `LICENSE` or `COPYING` file. Without a recognised one, the project is treated as permissive.
 - Lists libraries that can require you to share your own source first, then those with lighter conditions and those with no clear license.
@@ -300,7 +301,7 @@ Timings are from one development machine and vary between runs.
 - **Vulnerability checks** send only the group, name and version of the dependencies you check to `api.osv.dev`, after you agree once. No AI model is involved.
 - **npm release lookups** send only the names of vulnerable npm packages to `registry.npmjs.org`, after you agree once. No AI model is involved.
 - **Package health lookups** send only the group, name and version of each recommended library to `api.deps.dev`, after you agree once. No AI model is involved.
-- **License checks** send only the group, name and version of the project's dependencies to `api.deps.dev`, after you agree once. When a license is not recognised there, the library's POM is downloaded from Maven Central. No AI model is involved.
+- **License checks** for Maven and Gradle send only the group, name and version of the project's dependencies to `api.deps.dev`, after you agree once. When a license is not recognised there, the library's POM is downloaded from Maven Central. No AI model is involved. License checks for npm read local files and send nothing.
 - **Java compatibility checks** download JARs from Maven Central, up to 40 MB each. Nothing about your project is sent.
 - **Maven is never run without your approval.**
 
@@ -374,7 +375,7 @@ Dependency Advisor is being developed incrementally. Future improvements include
 
 - Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
-- License checks and recommendations for npm, and support for pnpm and Yarn.
+- Recommendations for npm, and support for pnpm and Yarn.
 - Support for development environments beyond VS Code.
 
 These are planned capabilities and are not currently implemented.

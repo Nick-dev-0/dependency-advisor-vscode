@@ -1,9 +1,11 @@
 // Reads package.json and lockfile text. Both come from the workspace, so every field is checked before it is used.
+import { cleanText } from '../health/deps-dev-client';
 
 export const MAX_MANIFEST_BYTES = 1_000_000;
 export const MAX_LOCKFILE_BYTES = 20_000_000;
 const MAX_ENTRIES = 50_000;
 const MAX_KEY_LENGTH = 1_000;
+const MAX_LICENSES = 4;
 
 const PACKAGE_NAME = /^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/i;
 const PACKAGE_VERSION = /^\d+\.\d+\.\d+([-+][0-9a-z.+-]*)?$/i;
@@ -22,6 +24,7 @@ export interface NpmManifest {
     name?: string;
     version?: string;
     declared: NpmDeclared;
+    licenses: string[];
     hasWorkspaces: boolean;
 }
 
@@ -31,6 +34,7 @@ export interface NpmLockEntry {
     // Set for a link, which points at the entry of a local folder.
     linkTarget?: string;
     declared: NpmDeclared;
+    licenses: string[];
 }
 
 export type NpmLockfile =
@@ -88,12 +92,25 @@ function readIdentity(source: Record<string, unknown>): { name?: string; version
     };
 }
 
+// The license field is an SPDX expression. Old packages use an object or a list of objects instead.
+export function readNpmLicenses(source: Record<string, unknown>): string[] {
+    const value = source.license ?? source.licenses;
+    const names = (Array.isArray(value) ? value : [value]).flatMap((entry: unknown) => {
+        const name: unknown = isObject(entry) ? entry.type : entry;
+        const cleaned = cleanText(name);
+
+        return cleaned === undefined ? [] : [cleaned];
+    });
+
+    return [...new Set(names)].slice(0, MAX_LICENSES);
+}
+
 export function parseNpmManifest(text: string): NpmManifest | undefined {
     const source = parseObject(text);
 
     return source === undefined
         ? undefined
-        : { ...readIdentity(source), declared: readDeclared(source), hasWorkspaces: source.workspaces !== undefined };
+        : { ...readIdentity(source), declared: readDeclared(source), licenses: readNpmLicenses(source), hasWorkspaces: source.workspaces !== undefined };
 }
 
 export function parseNpmLockfile(text: string): NpmLockfile {
@@ -127,7 +144,8 @@ export function parseNpmLockfile(text: string): NpmLockfile {
         entries.set(key, {
             ...readIdentity(value),
             ...(value.link === true && typeof value.resolved === 'string' ? { linkTarget: value.resolved } : {}),
-            declared: readDeclared(value)
+            declared: readDeclared(value),
+            licenses: readNpmLicenses(value)
         });
     }
 
