@@ -110,7 +110,7 @@ export function createSearch(): ArtifactSearch {
     };
 }
 
-// includeNpm is for the features that work with npm projects. So far that is the vulnerability check.
+// includeNpm is for the features that work with npm projects. So far those are the vulnerability and license checks.
 export async function chooseProject(projectContextStore: ProjectContextStore, buildTool?: BuildTool, includeNpm = false): Promise<ProjectContext | undefined> {
     const allContexts = [...projectContextStore.getAll().entries()];
     const supported = allContexts.filter(([, projectContext]) => includeNpm || projectContext.buildTool !== 'npm');

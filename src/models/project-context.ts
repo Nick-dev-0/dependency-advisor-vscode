@@ -1,5 +1,14 @@
 export type BuildTool = 'maven' | 'gradle' | 'npm';
 
+export interface NpmLicenses {
+    // The folder of the lockfile.
+    root: string;
+    // By name@version. The folder is where the package is installed, relative to root.
+    packages: ReadonlyMap<string, { licenses: readonly string[]; folder: string }>;
+    // What package.json says about the project itself.
+    project: readonly string[];
+}
+
 // A dependency tree entry. The Maven tree node type fits this shape, so Maven trees can be used as they are.
 export interface ProjectDependencyNode {
     groupId: string;
@@ -78,4 +87,6 @@ export interface ProjectContext {
     siblingDependencies?: SiblingDependency[];
     // Libraries the Gradle version catalog already has, keyed by groupId:artifactId.
     catalogLibraries?: ReadonlyMap<string, CatalogLibrary>;
+    // Only npm states licenses in the files that are already read.
+    npmLicenses?: NpmLicenses;
 }

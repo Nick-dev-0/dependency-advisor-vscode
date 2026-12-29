@@ -1,4 +1,5 @@
 import type { DepsDevLookup } from '../health/deps-dev-client';
+import { isNpmPackage, libraryLabel, libraryName } from '../security/vulnerability-types';
 import { mapWithConcurrency } from '../recommend/concurrency';
 import type { ProjectDependencyRef } from '../security/project-dependencies';
 import type { DeclaredLicense } from './pom-license';
@@ -19,7 +20,9 @@ const LEVELS: ReadonlyArray<[RegExp, LicenseLevel]> = [
     [/^LGPL-|classpath-exception/i, 'weak'],
     [/^(GPL|EUPL|OSL)-/i, 'strong'],
     [/^(MPL|EPL|CDDL|CPL)-/i, 'weak'],
-    [/^(Apache|BSD|MIT|ISC|0BSD|BSL|Zlib|CC0|Unlicense|UPL|EDL)(-|$)/i, 'permissive']
+    [/^(Apache|BSD|MIT|ISC|0BSD|BSL|Zlib|CC0|Unlicense|UPL|EDL|BlueOak|Python|WTFPL)(-|$)/i, 'permissive'],
+    // Only plain attribution. The share alike and non commercial forms are not recognised.
+    [/^CC-BY-\d\.\d$/i, 'permissive']
 ];
 
 function levelOfId(id: string): LicenseLevel | undefined {
@@ -115,17 +118,17 @@ export async function lookUpLicenses(lookup: Pick<DepsDevLookup, 'getVersion'>, 
 }
 
 function describe({ ref, licenses }: CheckedLicense): string {
-    const through = ref.direct || ref.via === undefined ? '' : ` Through ${ref.via}.`;
-    const tests = ref.scope === 'test' ? ' Used by tests only.' : '';
+    const through = ref.direct || ref.via === undefined ? '' : ` Through ${libraryName(ref.via)}.`;
+    const use = ref.scope === 'test' ? ' Used by tests only.' : isNpmPackage(ref) && ref.scope === 'dev' ? ' Used for development only.' : '';
 
-    return `  ${ref.groupId}:${ref.artifactId} ${ref.version}. ${licenses.length === 0 ? 'No license found' : licenses.join(', ')}.${through}${tests}`;
+    return `  ${libraryLabel(ref)} ${ref.version}. ${licenses.length === 0 ? 'No license found' : licenses.join(', ')}.${through}${use}`;
 }
 
 // Puts what needs a look first. Libraries that ask no more than the project's own license are only counted.
-export function formatLicenseReport(checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number): string[] {
+export function formatLicenseReport(checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number, source = 'Licenses come from deps.dev and from what each library declares in its POM.'): string[] {
     const own = project === undefined ? 0 : RANK[project.level];
     const asksMore = (entry: CheckedLicense): boolean => entry.level !== undefined && RANK[entry.level] > own;
-    const review = checked.filter((entry) => asksMore(entry) && RANK[entry.level as LicenseLevel] >= RANK.strong && entry.ref.scope !== 'test');
+    const review = checked.filter((entry) => asksMore(entry) && RANK[entry.level as LicenseLevel] >= RANK.strong && entry.ref.scope !== 'test' && !(isNpmPackage(entry.ref) && entry.ref.scope === 'dev'));
     const look = checked.filter((entry) => asksMore(entry) && !review.includes(entry));
     const unknown = checked.filter((entry) => !entry.failed && entry.level === undefined);
     const failed = checked.filter((entry) => entry.failed);
@@ -144,7 +147,7 @@ export function formatLicenseReport(checked: readonly CheckedLicense[], project:
         '',
         `${rest} of ${checked.length} libraries ask no more than your project license.`,
         ...(total > checked.length ? [`Only the first ${checked.length} of ${total} libraries were checked.`] : []),
-        'Licenses come from deps.dev and from what each library declares in its POM.',
+        source,
         'This is a first look and not legal advice. Check the license of anything you rely on.'
     ];
 }
