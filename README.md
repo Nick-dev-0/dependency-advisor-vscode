@@ -10,7 +10,7 @@ The goal is to help developers of all experience levels make more informed decis
 
 The guiding idea is that the model proposes and ordinary code verifies. Every artifact that is recommended has been looked up on Maven Central, and every claim that the project already has something is checked against your real dependency tree.
 
-**This project is under active development.** Maven and Gradle projects are supported. npm projects can be inspected and checked for known vulnerabilities and licenses. Recommendations for them are still to come.
+**This project is under active development.** Maven and Gradle projects are supported. npm projects can be inspected, checked for known vulnerabilities and licenses, and given recommendations.
 
 ## Table of contents
 
@@ -85,7 +85,7 @@ The guiding idea is that the model proposes and ordinary code verifies. Every ar
 - Checks every installed package against OSV, with a newer release to move to where one exists. Warnings are added to the lines of `package.json`. Malicious package reports count as critical.
 - Finding newer releases sends the names of the vulnerable packages to `registry.npmjs.org`, after you agree once.
 - The license check reads the lockfile and `node_modules`, so nothing is sent and there is nothing to agree to. Lockfiles from npm 7 and 8 hold no licenses, so the packages have to be installed.
-- Recommendations are not available for npm projects yet.
+- Recommendations suggest npm packages. See [AI assisted recommendations](#ai-assisted-recommendations) for how they differ.
 
 ### Dependency JAR inspection and Java bytecode compatibility
 
@@ -126,7 +126,7 @@ Inspection results are written to the **Dependency Advisor** Output channel. Pro
 
 ## AI assisted recommendations
 
-Describe what you need in your own words, for example `parse CSV files` or `store files in a local database`, and Dependency Advisor suggests Maven dependencies that fit your project. You bring your own AI provider. There is no Dependency Advisor server.
+Describe what you need in your own words, for example `parse CSV files` or `store files in a local database`, and Dependency Advisor suggests Maven dependencies or npm packages that fit your project. You bring your own AI provider. There is no Dependency Advisor server.
 
 ### How it works
 
@@ -134,6 +134,8 @@ Describe what you need in your own words, for example `parse CSV files` or `stor
 2. **Retrieve.** Suggested artifacts are read from Maven Central's metadata files, and search terms go to the Maven Central search index. Up to 12 candidates are kept. Names that do not exist are discarded.
 3. **Check the facts.** Each candidate is compared with your project. It is marked as a direct dependency, a transitive dependency or not present, and the version your project already manages is used when there is one. The newest release, its date and the number of releases are shown.
 4. **Rank.** The model picks from the real candidates only, and its answer is validated before it is used.
+
+For an npm project the same steps run against the npm registry. Suggested names and search terms go to `registry.npmjs.org`, after you agree once. Packages that do not exist, are deprecated, are flagged as insecure by the registry or have no stable release are left out. Each card shows the license, the downloads in the last month and whether TypeScript types are included. The Java compatibility and deps.dev points below are for Maven and Gradle only.
 
 ### What you get
 
@@ -156,6 +158,8 @@ Dependency Advisor never edits your project files. Copy the snippet from a card 
 **Maven.** Paste the `<dependency>` block inside `<dependencies>` in your `pom.xml`. When the version is managed by a parent POM or a BOM, the snippet leaves the version out.
 
 **Gradle with a Kotlin or Groovy build script.** Paste the line inside `dependencies { }` in `build.gradle.kts` or `build.gradle`. The scope becomes a configuration. Compile is `implementation`, runtime is `runtimeOnly`, provided is `compileOnly` and test is `testImplementation`. The version is left out only when a platform that your build declares manages it.
+
+**npm.** Run the `npm install` command in the folder of your `package.json`. It includes `--save-dev` for a package that is only needed for development.
 
 **Gradle with a version catalog.** When the project has `gradle/libs.versions.toml`, the snippet has two parts. Add the lines under `[versions]` and `[libraries]` in the catalog, then add the line that uses it to your build script. The alias is made from the artifact name, so check that it does not already exist in your catalog.
 
@@ -293,13 +297,14 @@ Timings are from one development machine and vary between runs.
 ## Privacy and security
 
 - **Your API key** is stored only in VS Code's encrypted secret storage. It is never written to settings, logs or the Output channel.
-- **What the model sees** is your request and a short summary of the project, which is its coordinates, Java target and direct dependencies with versions and scopes. Transitive dependencies are only counted. No file paths and no source code are sent. The summary size is shown with every request and can be limited with `maxDependenciesInSummary`.
+- **What the model sees** is your request and a short summary of the project, which is its coordinates or name, Java target for Java projects and direct dependencies with versions and scopes. Transitive dependencies are only counted. No file paths and no source code are sent. The summary size is shown with every request and can be limited with `maxDependenciesInSummary`.
 - **No middleman.** Requests go straight from your computer to the provider you chose. You are told where before the first request to each host.
 - **Settings cannot be hijacked.** AI settings use application scope, so a cloned project's `.vscode/settings.json` cannot redirect your key.
 - **Network hardening.** Plain `http://` is only allowed for loopback servers. Redirects are refused, replies are size limited, requests time out and provider errors are scrubbed so a key is never echoed.
 - **Untrusted text.** Names and versions from the network are validated before they reach a prompt, and the panel shows everything as plain text under a strict content security policy.
 - **Vulnerability checks** send only the group, name and version of the dependencies you check to `api.osv.dev`, after you agree once. No AI model is involved.
 - **npm release lookups** send only the names of vulnerable npm packages to `registry.npmjs.org`, after you agree once. No AI model is involved.
+- **npm recommendations** send the search words and package names that the model chose to `registry.npmjs.org`, after you agree once. Nothing else about your project is sent to it.
 - **Package health lookups** send only the group, name and version of each recommended library to `api.deps.dev`, after you agree once. No AI model is involved.
 - **License checks** for Maven and Gradle send only the group, name and version of the project's dependencies to `api.deps.dev`, after you agree once. When a license is not recognised there, the library's POM is downloaded from Maven Central. No AI model is involved. License checks for npm read local files and send nothing.
 - **Java compatibility checks** download JARs from Maven Central, up to 40 MB each. Nothing about your project is sent.
@@ -375,7 +380,7 @@ Dependency Advisor is being developed incrementally. Future improvements include
 
 - Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
-- Recommendations for npm, and support for pnpm and Yarn.
+- Support for pnpm and Yarn.
 - Support for development environments beyond VS Code.
 
 These are planned capabilities and are not currently implemented.

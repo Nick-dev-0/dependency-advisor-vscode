@@ -4,7 +4,8 @@ import { describeProviderError } from '../ai/provider-messages';
 import { StructuredOutputError } from '../ai/structured-output';
 import { describeHealth } from '../health/package-health';
 import { describeJavaFit } from '../compatibility/java-fit';
-import { describeReleaseAge } from '../recommend/candidate-facts';
+import { describeDownloads, describeReleaseAge } from '../recommend/candidate-facts';
+import { isNpmPackage, libraryLabel } from '../security/vulnerability-types';
 import { AdvisorError } from '../recommend/dependency-advisor';
 import type { SlowRequest } from '../recommend/candidate-retrieval';
 import type { AdvisorResult, AdvisorTimings, ConsideredArtifact, CoveringArtifact, Recommendation, SearchedFor } from '../recommend/dependency-advisor';
@@ -26,7 +27,7 @@ export function describePresence(recommendation: Pick<Recommendation, 'presentVe
 }
 
 export function describeCoveringArtifact(artifact: CoveringArtifact): string {
-    return `${artifact.groupId}:${artifact.artifactId}, ${describePresence(artifact)}`;
+    return `${libraryLabel(artifact)}, ${describePresence(artifact)}`;
 }
 
 export function describeRelease(recommendation: Recommendation): string | undefined {
@@ -53,12 +54,27 @@ export interface DetailGroup {
     lines: string[];
 }
 
-export function describeDetails(recommendation: Pick<Recommendation, 'scope' | 'javaFit' | 'fittingVersion' | 'health'>): DetailGroup[] {
+type DetailedRecommendation = Pick<Recommendation, 'scope' | 'javaFit' | 'fittingVersion' | 'health' | 'monthlyDownloads' | 'license' | 'hasTypes'> & { groupId?: string };
+
+// What the npm registry said about a package. These take the place of the deps.dev facts.
+function describeNpmFacts(recommendation: DetailedRecommendation): string[] {
+    return [
+        ...(recommendation.license === undefined ? [] : [`License ${recommendation.license}`]),
+        ...(recommendation.monthlyDownloads === undefined ? [] : [`${describeDownloads(recommendation.monthlyDownloads)} downloads in the last month`]),
+        ...(recommendation.hasTypes === true ? ['Includes TypeScript types'] : [])
+    ];
+}
+
+export function describeDetails(recommendation: DetailedRecommendation): DetailGroup[] {
+    const npm = recommendation.groupId !== undefined && isNpmPackage({ groupId: recommendation.groupId });
     const java = describeJavaFit(recommendation.javaFit, recommendation.fittingVersion);
-    const info = describeHealth(recommendation.health);
+    const info = npm ? describeNpmFacts(recommendation) : describeHealth(recommendation.health);
+    const scope = npm
+        ? `Goes in ${recommendation.scope === 'test' ? 'devDependencies' : 'dependencies'}`
+        : `Scope ${recommendation.scope}`;
 
     return [
-        { lines: [`Scope ${recommendation.scope}`] },
+        { lines: [scope] },
         ...(java.length === 0 ? [] : [{ heading: 'Java compatibility', lines: java }]),
         ...(info.length === 0 ? [] : [{ heading: 'Package info', lines: info }])
     ];
@@ -100,7 +116,7 @@ export function createRecommendationQuickPickData(recommendation: Recommendation
     const version = recommendation.versionManaged ? `${recommendation.version} (managed)` : recommendation.version;
 
     return {
-        label: `${recommendation.groupId}:${recommendation.artifactId}`,
+        label: libraryLabel(recommendation),
         description: `${version}, ${describePresence(recommendation)}`,
         detail: recommendation.tradeoffs === undefined ? recommendation.reason : `${recommendation.reason} Downside. ${recommendation.tradeoffs}`
     };
@@ -114,15 +130,21 @@ export function formatUsage(usage: ChatUsage | undefined): string | undefined {
     return `Token use: ${usage.inputTokens ?? 0} input, ${usage.outputTokens ?? 0} output`;
 }
 
-export function describeConsidered(considered: readonly ConsideredArtifact[]): string {
-    return `Considered ${considered.length} ${considered.length === 1 ? 'artifact' : 'artifacts'} from Maven Central.`;
+export function describeConsidered(considered: readonly ConsideredArtifact[], fromNpm = false): string {
+    const what = fromNpm ? 'package' : 'artifact';
+
+    return `Considered ${considered.length} ${considered.length === 1 ? what : `${what}s`} from ${describeRegistry(fromNpm)}.`;
+}
+
+export function describeRegistry(fromNpm: boolean | undefined): string {
+    return fromNpm === true ? 'the npm registry' : 'Maven Central';
 }
 
 function formatSeconds(milliseconds: number): string {
     return `${(milliseconds / 1000).toFixed(1)} s`;
 }
 
-export function describeTimings(timings: AdvisorTimings | undefined): string | undefined {
+export function describeTimings(timings: AdvisorTimings | undefined, fromNpm = false): string | undefined {
     if (timings === undefined) {
         return undefined;
     }
@@ -130,7 +152,7 @@ export function describeTimings(timings: AdvisorTimings | undefined): string | u
     const parts = [
         `${formatSeconds(timings.totalMs)} in total`,
         `${formatSeconds(timings.planMs)} planning`,
-        ...(timings.searchMs === undefined ? [] : [`${formatSeconds(timings.searchMs)} on Maven Central`]),
+        ...(timings.searchMs === undefined ? [] : [`${formatSeconds(timings.searchMs)} on ${describeRegistry(fromNpm)}`]),
         ...(timings.rankMs === undefined ? [] : [`${formatSeconds(timings.rankMs)} ranking`])
     ];
 
@@ -152,8 +174,8 @@ export function formatRunStartedForOutput(question: string): string[] {
     return ['', `Recommend Dependencies is working on "${question}". This can take up to a minute, and the results will appear here when it finishes.`];
 }
 
-function describeUnverified(unverifiedSuggestions: readonly string[]): string[] {
-    return unverifiedSuggestions.length === 0 ? [] : [`Not found on Maven Central. ${unverifiedSuggestions.join(', ')}`];
+function describeUnverified(unverifiedSuggestions: readonly string[], fromNpm: boolean | undefined): string[] {
+    return unverifiedSuggestions.length === 0 ? [] : [`Not found on ${describeRegistry(fromNpm)}. ${unverifiedSuggestions.join(', ')}`];
 }
 
 export function formatResultForOutput(question: string, result: AdvisorResult, projectNote?: string): string[] {
@@ -175,7 +197,7 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
         lines.push(...result.artifacts.map((artifact) => `   ${describeCoveringArtifact(artifact)}`));
     } else if (result.kind === 'no-candidates') {
         lines.push(result.message);
-        lines.push(...describeUnverified(result.unverifiedSuggestions));
+        lines.push(...describeUnverified(result.unverifiedSuggestions, result.fromNpm));
         lines.push(...describeSearch(result.searched));
         lines.push(...result.warnings.map((warning) => `Warning. ${warning}`));
         lines.push(...describeSlowRequests(result.slowRequests));
@@ -184,7 +206,7 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
 
         result.recommendations.forEach((recommendation, index) => {
             lines.push('');
-            lines.push(`${index + 1}. ${recommendation.groupId}:${recommendation.artifactId} ${recommendation.version} (${recommendation.confidence} confidence)`);
+            lines.push(`${index + 1}. ${libraryLabel(recommendation)} ${recommendation.version} (${recommendation.confidence} confidence)`);
             lines.push(`   Why. ${recommendation.reason}`);
 
             if (recommendation.tradeoffs !== undefined) {
@@ -212,19 +234,19 @@ export function formatResultForOutput(question: string, result: AdvisorResult, p
         const notRecommended = result.considered.filter((artifact) => !artifact.recommended);
 
         lines.push('');
-        lines.push(describeConsidered(result.considered));
+        lines.push(describeConsidered(result.considered, result.fromNpm));
 
         if (notRecommended.length > 0) {
-            lines.push(`Not recommended. ${notRecommended.map((artifact) => `${artifact.groupId}:${artifact.artifactId} ${artifact.version}`).join(', ')}`);
+            lines.push(`Not recommended. ${notRecommended.map((artifact) => `${libraryLabel(artifact)} ${artifact.version}`).join(', ')}`);
         }
 
-        lines.push(...describeUnverified(result.unverifiedSuggestions));
+        lines.push(...describeUnverified(result.unverifiedSuggestions, result.fromNpm));
         lines.push(...describeSearch(result.searched));
         lines.push(...result.warnings.map((warning) => `Warning. ${warning}`));
         lines.push(...describeSlowRequests(result.slowRequests));
     }
 
-    const timing = describeTimings(result.timings);
+    const timing = describeTimings(result.timings, 'fromNpm' in result && result.fromNpm === true);
 
     if (timing !== undefined) {
         lines.push(timing);

@@ -51,7 +51,7 @@ export function createPanelHtml(options: PanelHtmlOptions): string {
 
     <section id="build-tool-section" class="build-tool" aria-labelledby="build-tool-heading" hidden>
         <h2 id="build-tool-heading">Build tool</h2>
-        <p class="muted">This workspace has Maven and Gradle projects. Choose the one to use for recommendations and checks.</p>
+        <p class="muted">This workspace has more than one build tool. Choose the one to use for recommendations and checks.</p>
         <label for="build-tool" class="visually-hidden">Build tool</label>
         <select id="build-tool"></select>
     </section>

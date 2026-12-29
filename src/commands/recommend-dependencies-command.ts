@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { OsvLookup } from '../security/osv-client';
-import { NpmRegistryClient } from '../npm/npm-registry';
+import { NpmRegistryClient, ensureNpmSearchConsent } from '../npm/npm-registry';
 import { isNpmPackage } from '../security/vulnerability-types';
 import type { UpgradeAdviceDependencies } from '../security/upgrade-advice';
 import { createAiDisclosure } from '../ai/ai-consent';
@@ -25,7 +25,7 @@ import type { ArtifactSearch } from '../recommend/candidate-retrieval';
 import { raceWithAbort } from '../recommend/concurrency';
 import { Conversation } from '../recommend/conversation';
 import { recommendDependencies } from '../recommend/dependency-advisor';
-import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
+import type { AdvisorResult, Recommendation, AdvisorDependencies } from '../recommend/dependency-advisor';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
 import { describeSummarySize, resolveSummaryLimit } from '../recommend/summary-limit';
 import { runWithClarifications } from './clarification-loop';
@@ -110,21 +110,15 @@ export function createSearch(): ArtifactSearch {
     };
 }
 
-// includeNpm is for the features that work with npm projects. So far those are the vulnerability and license checks.
-export async function chooseProject(projectContextStore: ProjectContextStore, buildTool?: BuildTool, includeNpm = false): Promise<ProjectContext | undefined> {
+export async function chooseProject(projectContextStore: ProjectContextStore, buildTool?: BuildTool): Promise<ProjectContext | undefined> {
     const allContexts = [...projectContextStore.getAll().entries()];
-    const supported = allContexts.filter(([, projectContext]) => includeNpm || projectContext.buildTool !== 'npm');
-    const projectContexts = filterProjectsByBuildTool(supported, buildTool);
+    const projectContexts = filterProjectsByBuildTool(allContexts, buildTool);
 
     if (projectContexts.length === 0) {
-        const onlyNpm = !includeNpm && allContexts.some(([, projectContext]) => projectContext.buildTool === 'npm') && (buildTool === 'npm' || supported.length === 0);
-
         void vscode.window.showInformationMessage(
-            onlyNpm ? 'Dependency Advisor: This is not available for npm projects yet.' : buildTool !== undefined && allContexts.length > 0
+            buildTool !== undefined && allContexts.length > 0
                 ? `Dependency Advisor: No ${BUILD_TOOL_LABELS[buildTool]} project could be read. See the Dependency Advisor Output channel for details.`
-                : includeNpm
-                    ? 'Dependency Advisor: No project could be read. Open a folder that contains a pom.xml, a Gradle build or a package.json, or see the Dependency Advisor Output channel for details.'
-                    : 'Dependency Advisor: No Maven or Gradle project could be read. Open a folder that contains a pom.xml or a Gradle build, or see the Dependency Advisor Output channel for details.'
+                : 'Dependency Advisor: No project could be read. Open a folder that contains a pom.xml, a Gradle build or a package.json, or see the Dependency Advisor Output channel for details.'
         );
         return undefined;
     }
@@ -166,6 +160,22 @@ export async function ensureConsent(ai: AiSetupDependencies, host: string, isLoc
     return accepted;
 }
 
+// What differs between the build tools when asking for recommendations. Java compatibility and deps.dev
+// are for Maven artifacts, so an npm project never asks about them. It needs the npm registry instead,
+// and without the person's agreement there is nothing to search.
+export async function createRecommendationSources(ai: Pick<AiSetupDependencies, 'consent' | 'ui'>, projectContext: ProjectContext, state?: StateStore): Promise<Pick<AdvisorDependencies, 'search' | 'javaFit' | 'health' | 'npm'> | undefined> {
+    if (projectContext.buildTool === 'npm') {
+        const agreed = await ensureNpmSearchConsent(ai.consent, (disclosure) => ai.ui.confirmDisclosure(disclosure));
+
+        return agreed ? { search: createSearch(), npm: new NpmRegistryClient() } : undefined;
+    }
+
+    const javaFit = createJavaFitChecker(state);
+    const health = await createPackageHealthChecker(ai, state);
+
+    return { search: createSearch(), ...(javaFit === undefined ? {} : { javaFit }), ...(health === undefined ? {} : { health }) };
+}
+
 export function conversationKey(projectContext: ProjectContext): string {
     return `${projectContext.project.groupId ?? ''}:${projectContext.project.name}`;
 }
@@ -193,7 +203,7 @@ async function showRecommendations(result: Extract<AdvisorResult, { kind: 'recom
 
     const selected = await vscode.window.showQuickPick(items, {
         title: TITLE,
-        placeHolder: `Select a recommendation to copy its dependency. ${describeConsidered(result.considered)}`,
+        placeHolder: `Select a recommendation to copy ${result.fromNpm === true ? 'its install command' : 'its dependency'}. ${describeConsidered(result.considered, result.fromNpm)}`,
         matchOnDescription: true,
         matchOnDetail: true,
         ignoreFocusOut: true
@@ -201,7 +211,7 @@ async function showRecommendations(result: Extract<AdvisorResult, { kind: 'recom
 
     if (selected !== undefined) {
         await vscode.env.clipboard.writeText(selected.recommendation.snippet);
-        void vscode.window.showInformationMessage(`Dependency Advisor: The dependency for ${selected.recommendation.artifactId} was copied to the clipboard.`);
+        void vscode.window.showInformationMessage(`Dependency Advisor: The ${result.fromNpm === true ? 'install command' : 'dependency'} for ${selected.recommendation.artifactId} was copied to the clipboard.`);
     }
 }
 
@@ -235,10 +245,13 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
         return;
     }
 
-    const search = createSearch();
+    const sources = await createRecommendationSources(ai, projectContext, options.state);
+
+    if (sources === undefined) {
+        return;
+    }
+
     const summaryLimit = readSummaryLimit();
-    const javaFit = createJavaFitChecker(options.state);
-    const health = await createPackageHealthChecker(ai, options.state);
     const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
     const summarySize = describeSummarySize(summary, formatProjectSummary(summary));
     // Lasts for this run of the command only, so closing a prompt forgets it.
@@ -254,7 +267,7 @@ async function runRecommendation(options: RecommendDependenciesOptions): Promise
 
                 try {
                     return await raceWithAbort(
-                        recommendDependencies({ provider, search, maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)), ...(javaFit === undefined ? {} : { javaFit }), ...(health === undefined ? {} : { health }) }, projectContext, currentQuestion, controller.signal),
+                        recommendDependencies({ provider, ...sources, maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)) }, projectContext, currentQuestion, controller.signal),
                         controller.signal,
                         () => new ProviderError('cancelled', 'The request was cancelled.')
                     );

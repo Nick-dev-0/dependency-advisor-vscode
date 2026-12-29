@@ -6,10 +6,11 @@ import type { AiSetupDependencies } from '../ai/ai-setup';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
 import type { BuildTool } from '../models/project-context';
 import { detectWorkspaceBuildTools } from '../project/workspace-build-tools';
-import { chooseProject, conversationKey, createJavaFitChecker, createPackageHealthChecker, createSearch, createUpgradeAdviceDependencies, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
+import { chooseProject, conversationKey, createRecommendationSources, createUpgradeAdviceDependencies, ensureConsent, readSummaryLimit } from '../commands/recommend-dependencies-command';
 import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput } from '../commands/recommendation-display';
 import type { ProjectContextStore } from '../project/project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
+import { libraryLabel } from '../security/vulnerability-types';
 import { OsvClient, OsvError } from '../security/osv-client';
 import { ensureNpmRegistryConsent, NpmRegistryClient } from '../npm/npm-registry';
 import type { OsvCoordinate } from '../security/osv-client';
@@ -102,9 +103,13 @@ function createActions(options: PanelOptions): PanelActions {
                 return { kind: 'cancelled' };
             }
 
+            const sources = await createRecommendationSources(ai, projectContext, options.state);
+
+            if (sources === undefined) {
+                return { kind: 'declined' };
+            }
+
             const summaryLimit = readSummaryLimit();
-            const javaFit = createJavaFitChecker(options.state);
-            const health = await createPackageHealthChecker(ai, options.state);
             const summary = createProjectSummary(projectContext, { maxDependencies: summaryLimit });
             const projectNote = describeSummarySize(summary, formatProjectSummary(summary));
 
@@ -112,7 +117,7 @@ function createActions(options: PanelOptions): PanelActions {
 
             try {
                 const result = await raceWithAbort(
-                    recommendDependencies({ provider, search: createSearch(), maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)), ...(javaFit === undefined ? {} : { javaFit }), ...(health === undefined ? {} : { health }) }, projectContext, question, signal),
+                    recommendDependencies({ provider, ...sources, maxSummaryDependencies: summaryLimit, history: conversation.historyFor(conversationKey(projectContext)) }, projectContext, question, signal),
                     signal,
                     () => new ProviderError('cancelled', 'The request was cancelled.')
                 );
@@ -145,7 +150,7 @@ function createActions(options: PanelOptions): PanelActions {
 
             if (request.kind === 'artifact') {
                 coordinates = [{ groupId: request.groupId, artifactId: request.artifactId, version: request.version }];
-                title = `${request.groupId}:${request.artifactId} ${request.version}`;
+                title = `${libraryLabel(request)} ${request.version}`;
             } else {
                 if (!await options.ensureProjectContext(buildTool)) {
                     return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
@@ -153,7 +158,7 @@ function createActions(options: PanelOptions): PanelActions {
 
                 // A repeated check stays with its project as long as that project is still the inspected one.
                 const repeated = request.sameProject && lastChecked !== undefined && [...options.projectContextStore.getAll().values()].includes(lastChecked);
-                const projectContext = repeated ? lastChecked : await chooseProject(options.projectContextStore, buildTool, true);
+                const projectContext = repeated ? lastChecked : await chooseProject(options.projectContextStore, buildTool);
 
                 if (projectContext === undefined) {
                     return { kind: 'declined' };
@@ -260,7 +265,7 @@ function createActions(options: PanelOptions): PanelActions {
         },
         async copy(snippet, artifactId) {
             await vscode.env.clipboard.writeText(snippet);
-            void vscode.window.showInformationMessage(`Dependency Advisor: The dependency for ${artifactId} was copied to the clipboard.`);
+            void vscode.window.showInformationMessage(`Dependency Advisor: The ${snippet.startsWith('npm install ') ? 'install command' : 'dependency'} for ${artifactId} was copied to the clipboard.`);
         }
     };
 }

@@ -52,7 +52,8 @@ function countTransitiveDependencies(dependencyTree: ProjectDependencyNode): num
 }
 
 function formatCoordinate(parts: ReadonlyArray<string | undefined>, clean: CleanText): string {
-    return parts.filter((part): part is string => part !== undefined).map(clean).join(':');
+    // npm packages have an empty group, which is left out.
+    return parts.filter((part): part is string => part !== undefined && part !== '').map(clean).join(':');
 }
 
 export function createProjectSummary(projectContext: ProjectContext, options: ProjectSummaryOptions = {}): ProjectSummary {
@@ -63,7 +64,7 @@ export function createProjectSummary(projectContext: ProjectContext, options: Pr
     const allDependencies: ProjectSummaryDependency[] = projectContext.declaredDependencies.map((dependency) => ({
         coordinate: formatCoordinate([dependency.groupId, dependency.artifactId], clean),
         ...(dependency.version === undefined ? {} : { version: clean(dependency.version) }),
-        scope: clean(dependency.scope ?? 'compile'),
+        scope: clean(dependency.scope ?? (projectContext.buildTool === 'npm' ? 'prod' : 'compile')),
         versionManaged: dependency.versionManaged
     }));
 
@@ -94,6 +95,8 @@ export function formatProjectSummary(summary: ProjectSummary): string {
     // Maven is the default, so its text stays as it was.
     if (summary.buildTool === 'gradle') {
         lines.push('Build tool: Gradle');
+    } else if (summary.buildTool === 'npm') {
+        lines.push('Build tool: npm');
     }
 
     if (summary.parent !== undefined) {
@@ -104,8 +107,11 @@ export function formatProjectSummary(summary: ProjectSummary): string {
         lines.push(`${summary.buildTool === 'gradle' ? 'Platforms' : 'Imported BOMs'}: ${summary.importedBoms.join(', ')}`);
     }
 
-    lines.push(`Java target: ${summary.javaTargetVersion ?? 'unknown'} (${summary.javaConfiguration})`);
-    lines.push(`Managed dependency versions: ${summary.managedDependencyCount}`);
+    if (summary.buildTool !== 'npm') {
+        lines.push(`Java target: ${summary.javaTargetVersion ?? 'unknown'} (${summary.javaConfiguration})`);
+        lines.push(`Managed dependency versions: ${summary.managedDependencyCount}`);
+    }
+
     lines.push(`Transitive dependencies: ${summary.transitiveDependencyCount ?? 'unknown (dependency tree unavailable)'}`);
 
     const totalDependencies = summary.dependencies.length + summary.omittedDependencyCount;

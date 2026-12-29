@@ -146,7 +146,7 @@
         node.appendChild(more);
         node.appendChild(create('pre', 'snippet', card.snippet));
 
-        const copy = create('button', undefined, 'Copy dependency');
+        const copy = create('button', undefined, card.copyLabel || 'Copy dependency');
 
         copy.type = 'button';
         copy.addEventListener('click', () => vscode.postMessage({ type: 'copy', index: card.index }));
@@ -182,7 +182,7 @@
         }
 
         if (result.notFound) {
-            lines.push('Not found on Maven Central. ' + result.notFound);
+            lines.push('Not found on ' + (result.fromNpm ? 'the npm registry' : 'Maven Central') + '. ' + result.notFound);
         }
 
         for (const line of result.searched || []) {

@@ -67,7 +67,7 @@ export function registerLicenseCheckCommand(context: vscode.ExtensionContext, de
             return;
         }
 
-        const projectContext = await chooseProject(projectContextStore, undefined, true);
+        const projectContext = await chooseProject(projectContextStore);
 
         if (projectContext === undefined) {
             return;
