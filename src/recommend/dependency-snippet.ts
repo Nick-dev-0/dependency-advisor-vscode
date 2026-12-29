@@ -98,7 +98,18 @@ function createGradleSnippet(groupId: string, artifactId: string, version: strin
         : `${configuration} '${groovyString(coordinate)}'`;
 }
 
+// The command the person would run. npm writes the version range into package.json itself.
+function createNpmSnippet(name: string, version: string | undefined, scope: DependencyScope): string {
+    const target = version === undefined ? name : `${name}@${version}`;
+
+    return `npm install ${scope === 'test' ? '--save-dev ' : ''}${target}`;
+}
+
 export function createDependencySnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope, style: SnippetStyle = MAVEN_STYLE, catalogLibrary?: CatalogLibrary): string {
+    if (style.buildTool === 'npm') {
+        return createNpmSnippet(artifactId, version, scope);
+    }
+
     return style.buildTool === 'gradle'
         ? createGradleSnippet(groupId, artifactId, version, scope, style, catalogLibrary)
         : createMavenSnippet(groupId, artifactId, version, scope);

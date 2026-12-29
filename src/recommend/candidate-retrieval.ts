@@ -78,6 +78,10 @@ export interface RetrievedCandidate {
     packaging?: string;
     timestamp?: number;
     versionCount?: number;
+    // Only known for npm packages.
+    monthlyDownloads?: number;
+    license?: string;
+    hasTypes?: boolean;
 }
 
 export interface SlowRequest {

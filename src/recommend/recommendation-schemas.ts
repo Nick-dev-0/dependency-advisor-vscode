@@ -1,5 +1,6 @@
 import type { ChatJsonSchema } from '../ai/chat-provider';
 import type { ValidationResult } from '../ai/structured-output';
+import { isRecommendablePackageName } from '../npm/npm-candidate-retrieval';
 import { isValidCoordinatePart, sanitizeSearchTerm } from './candidate-retrieval';
 import type { SuggestedArtifact } from './candidate-retrieval';
 
@@ -69,6 +70,23 @@ export const SEARCH_PLAN_SCHEMA: ChatJsonSchema = {
                     }
                 }
             },
+            coveredNote: { type: ['string', 'null'] }
+        }
+    }
+};
+
+// npm packages have one name, so the lists are lists of names.
+export const NPM_SEARCH_PLAN_SCHEMA: ChatJsonSchema = {
+    name: 'search_plan',
+    schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['searchTerms', 'suggestedPackages', 'clarification', 'coveredBy', 'coveredNote'],
+        properties: {
+            searchTerms: { type: 'array', items: { type: 'string' } },
+            suggestedPackages: { type: 'array', items: { type: 'string' } },
+            clarification: { type: ['string', 'null'] },
+            coveredBy: { type: 'array', items: { type: 'string' } },
             coveredNote: { type: ['string', 'null'] }
         }
     }
@@ -181,6 +199,51 @@ export function validateSearchPlan(value: unknown): ValidationResult<SearchPlan>
                 (term) => (sanitizeSearchTerm(term) ?? term).toLowerCase()
             ).slice(0, MAX_SEARCH_TERMS),
             suggestedArtifacts: uniqueBy(suggestedArtifacts, (artifact) => `${artifact.groupId}:${artifact.artifactId}`).slice(0, MAX_SUGGESTED_ARTIFACTS),
+            ...(clarification === '' ? {} : { clarification }),
+            ...(coveredBy.length === 0 ? {} : { coveredBy }),
+            ...(coveredBy.length === 0 || coveredNote === '' ? {} : { coveredNote })
+        }
+    };
+}
+
+// Malformed names are dropped, because they cannot be real npm packages.
+function readPackageNames(value: unknown): SuggestedArtifact[] {
+    const names = (Array.isArray(value) ? value as unknown[] : [])
+        .flatMap((entry) => typeof entry === 'string' && isRecommendablePackageName(entry.trim()) ? [entry.trim()] : []);
+
+    return [...new Set(names)].slice(0, MAX_SUGGESTED_ARTIFACTS).map((name) => ({ groupId: '', artifactId: name }));
+}
+
+// The names are stored as artifacts with an empty group, the way npm packages are kept everywhere else.
+export function validateNpmSearchPlan(value: unknown): ValidationResult<SearchPlan> {
+    if (!isRecord(value)) {
+        return { ok: false, errors: ['The reply must be a JSON object.'] };
+    }
+
+    if (!Array.isArray(value.searchTerms) || !value.searchTerms.every((term) => typeof term === 'string')) {
+        return { ok: false, errors: ['"searchTerms" must be an array of strings.'] };
+    }
+
+    if (!Array.isArray(value.suggestedPackages) || !value.suggestedPackages.every((name) => typeof name === 'string')) {
+        return { ok: false, errors: ['"suggestedPackages" must be an array of strings.'] };
+    }
+
+    if (value.clarification !== undefined && value.clarification !== null && typeof value.clarification !== 'string') {
+        return { ok: false, errors: ['"clarification" must be a string or null.'] };
+    }
+
+    const clarification = typeof value.clarification === 'string' ? cleanText(value.clarification) : '';
+    const coveredBy = readPackageNames(value.coveredBy);
+    const coveredNote = typeof value.coveredNote === 'string' ? cleanText(value.coveredNote) : '';
+
+    return {
+        ok: true,
+        value: {
+            searchTerms: uniqueBy(
+                value.searchTerms.map((term) => term.trim()).filter((term) => term !== ''),
+                (term) => (sanitizeSearchTerm(term) ?? term).toLowerCase()
+            ).slice(0, MAX_SEARCH_TERMS),
+            suggestedArtifacts: readPackageNames(value.suggestedPackages),
             ...(clarification === '' ? {} : { clarification }),
             ...(coveredBy.length === 0 ? {} : { coveredBy }),
             ...(coveredBy.length === 0 || coveredNote === '' ? {} : { coveredNote })

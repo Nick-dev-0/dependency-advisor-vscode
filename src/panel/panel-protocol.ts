@@ -94,6 +94,8 @@ export interface ResultCardView {
     reason: string;
     tradeoffs?: string;
     snippet: string;
+    // Replaces the usual wording of the copy button.
+    copyLabel?: string;
 }
 
 export type PanelResultView =
@@ -102,6 +104,8 @@ export type PanelResultView =
         summary: string;
         cards: ResultCardView[];
         considered: string;
+        // Set for npm packages, so the page names the right registry.
+        fromNpm?: boolean;
         notRecommended?: string;
         notFound?: string;
         searched?: string[];
@@ -112,7 +116,7 @@ export type PanelResultView =
     }
     | { kind: 'clarification'; message: string; projectNote?: string; timing?: string; usage?: string }
     | { kind: 'covered'; headline: string; note?: string; items: string[]; alternativesQuestion: string; projectNote?: string; timing?: string; usage?: string }
-    | { kind: 'no-candidates'; message: string; notFound?: string; searched?: string[]; warnings: string[]; projectNote?: string; timing?: string; usage?: string };
+    | { kind: 'no-candidates'; message: string; fromNpm?: boolean; notFound?: string; searched?: string[]; warnings: string[]; projectNote?: string; timing?: string; usage?: string };
 
 /** Where a vulnerability result belongs on the page. */
 export type VulnerabilityTarget = { kind: 'card'; index: number } | { kind: 'project' };

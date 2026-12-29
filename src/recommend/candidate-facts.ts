@@ -1,5 +1,6 @@
 import { findArtifactInProjectContext } from '../project/project-context-lookup';
 import type { ProjectContext } from '../models/project-context';
+import { libraryLabel } from '../security/vulnerability-types';
 import type { RetrievedCandidate } from './candidate-retrieval';
 
 const MILLISECONDS_PER_MONTH = 30.44 * 24 * 60 * 60 * 1000;
@@ -24,9 +25,25 @@ export interface CandidateFacts {
     versionCount?: number;
     // The other modules of the build that use this library.
     usedByModules?: string[];
+    monthlyDownloads?: number;
+    license?: string;
+    hasTypes?: boolean;
 }
 
 // Months are counted as whole periods of about 30 days, so zero can still fall in the previous calendar month.
+// Rounded, because the exact figure changes every day.
+export function describeDownloads(count: number): string {
+    if (count >= 999_500_000) {
+        return `${(count / 1_000_000_000).toFixed(1)} billion`;
+    }
+
+    if (count >= 999_500) {
+        return `${Math.round(count / 1_000_000)} million`;
+    }
+
+    return count >= 1000 ? `${Math.round(count / 1000)} thousand` : String(count);
+}
+
 export function describeReleaseAge(months: number): string {
     if (months === 0) {
         return 'less than a month ago';
@@ -80,7 +97,7 @@ export function buildCandidateFacts(candidates: readonly RetrievedCandidate[], p
             const entry = presence.paths[0]?.dependencyPath[0];
 
             if (entry !== undefined) {
-                facts.transitiveVia = `${entry.groupId}:${entry.artifactId}`;
+                facts.transitiveVia = libraryLabel(entry);
             }
         }
 
@@ -91,6 +108,18 @@ export function buildCandidateFacts(candidates: readonly RetrievedCandidate[], p
 
         if (candidate.versionCount !== undefined) {
             facts.versionCount = candidate.versionCount;
+        }
+
+        if (candidate.monthlyDownloads !== undefined) {
+            facts.monthlyDownloads = candidate.monthlyDownloads;
+        }
+
+        if (candidate.license !== undefined) {
+            facts.license = candidate.license;
+        }
+
+        if (candidate.hasTypes === true) {
+            facts.hasTypes = true;
         }
 
         return facts;

@@ -1,7 +1,8 @@
 import type { AiSettings } from '../ai/ai-connection';
 import { resolveAiConnection } from '../ai/ai-connection';
-import { ALTERNATIVES_QUESTION, COVERED_HEADLINE, describeCoveringArtifact, describeDetails, describeVersionOrigin, describePresence, describeRelease, describeSearch, describeTimings, formatUsage } from '../commands/recommendation-display';
+import { ALTERNATIVES_QUESTION, COVERED_HEADLINE, describeConsidered, describeCoveringArtifact, describeDetails, describeVersionOrigin, describePresence, describeRelease, describeSearch, describeTimings, formatUsage } from '../commands/recommendation-display';
 import type { AdvisorResult, Recommendation } from '../recommend/dependency-advisor';
+import { isNpmPackage, libraryLabel } from '../security/vulnerability-types';
 import type { AiStatusView, PanelResultView, ResultCardView } from './panel-protocol';
 import { MAX_PANEL_CARDS } from './panel-protocol';
 
@@ -50,14 +51,15 @@ function createCard(recommendation: Recommendation, index: number): ResultCardVi
 
     return {
         index,
-        title: `${recommendation.groupId}:${recommendation.artifactId}`,
+        title: libraryLabel(recommendation),
         confidence: `${recommendation.confidence} confidence`,
         versionLine: `${recommendation.version} ${describeVersionOrigin(recommendation)}`,
         facts: [describePresence(recommendation), ...(release === undefined ? [] : [release])],
         details: describeDetails(recommendation),
         reason: recommendation.reason,
         ...(recommendation.tradeoffs === undefined ? {} : { tradeoffs: recommendation.tradeoffs }),
-        snippet: recommendation.snippet
+        snippet: recommendation.snippet,
+        ...(isNpmPackage(recommendation) ? { copyLabel: 'Copy install command' } : {})
     };
 }
 
@@ -95,18 +97,19 @@ export function createResultView(result: AdvisorResult, projectNote?: string): P
     }
 
     if (result.kind === 'no-candidates') {
-        return { kind: 'no-candidates', message: result.message, ...notFoundLine(result.unverifiedSuggestions), ...searchedLines(result.searched), warnings: result.warnings, ...common };
+        return { kind: 'no-candidates', message: result.message, ...(result.fromNpm === true ? { fromNpm: true } : {}), ...notFoundLine(result.unverifiedSuggestions), ...searchedLines(result.searched), warnings: result.warnings, ...common };
     }
 
     const notRecommended = result.considered
         .filter((artifact) => !artifact.recommended)
-        .map((artifact) => `${artifact.groupId}:${artifact.artifactId} ${artifact.version}`);
+        .map((artifact) => `${libraryLabel(artifact)} ${artifact.version}`);
 
     return {
         kind: 'recommendations',
         summary: result.summary,
         cards: result.recommendations.slice(0, MAX_PANEL_CARDS).map(createCard),
-        considered: `Considered ${result.considered.length} ${result.considered.length === 1 ? 'artifact' : 'artifacts'} from Maven Central.`,
+        considered: describeConsidered(result.considered, result.fromNpm),
+        ...(result.fromNpm === true ? { fromNpm: true } : {}),
         ...(notRecommended.length === 0 ? {} : { notRecommended: notRecommended.join(', ') }),
         ...notFoundLine(result.unverifiedSuggestions),
         ...searchedLines(result.searched),

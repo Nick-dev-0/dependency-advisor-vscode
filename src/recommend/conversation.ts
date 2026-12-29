@@ -1,3 +1,4 @@
+import { libraryLabel } from '../security/vulnerability-types';
 import type { AdvisorResult } from './dependency-advisor';
 
 export const MAX_REMEMBERED_EXCHANGES = 3;
@@ -16,7 +17,7 @@ function replyToRemember(result: AdvisorResult): string | undefined {
             return result.message;
         case 'covered':
             // Kept, so that a reply such as "show me something else" still makes sense.
-            return `The project already covers this with ${result.artifacts.map((artifact) => `${artifact.groupId}:${artifact.artifactId}`).join(', ')}.${result.note === undefined ? '' : ` ${result.note}`}`;
+            return `The project already covers this with ${result.artifacts.map(libraryLabel).join(', ')}.${result.note === undefined ? '' : ` ${result.note}`}`;
         case 'recommendations':
             return result.recommendations.length > 0 ? undefined : result.summary;
     }
