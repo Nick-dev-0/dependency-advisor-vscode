@@ -4,13 +4,13 @@
 
 # Dependency Advisor
 
-Dependency Advisor is a Visual Studio Code extension for understanding the dependencies a software project already has and for discovering new ones. It currently supports Maven projects. It reads your POM files, builds Maven's effective view of the project, maps direct and transitive dependencies, checks the bytecode of the resolved JARs against your project's Java target, searches Maven Central for artifacts and versions, and can recommend dependencies from a plain description of what you need.
+Dependency Advisor is a Visual Studio Code extension for understanding the dependencies a software project already has and for discovering new ones. It supports Maven, Gradle and npm projects. It maps direct and transitive dependencies, checks them for known vulnerabilities and licenses, and can recommend dependencies from a plain description of what you need. For Java projects it also checks the bytecode of the resolved JARs against your project's Java target and searches Maven Central for artifacts and versions.
 
 The goal is to help developers of all experience levels make more informed decisions when adding and managing dependencies, by bringing project configuration, resolved dependency data and package information together in one place.
 
-The guiding idea is that the model proposes and ordinary code verifies. Every artifact that is recommended has been looked up on Maven Central, and every claim that the project already has something is checked against your real dependency tree.
+The guiding idea is that the model proposes and ordinary code verifies. Everything that is recommended has been looked up on Maven Central or the npm registry, and every claim that the project already has something is checked against your real dependency tree.
 
-**This project is under active development.** Maven and Gradle projects are supported. npm projects can be inspected, checked for known vulnerabilities and licenses, and given recommendations.
+**This project is under active development.** pnpm and Yarn projects are not supported yet.
 
 ## Table of contents
 
@@ -165,7 +165,7 @@ Dependency Advisor never edits your project files. Copy the snippet from a card 
 
 ### Where to use it
 
-- **The side panel.** Open the **Dependency Advisor** view in the Activity Bar. It shows your AI provider status, a question box and the results as cards with a **Copy dependency** button.
+- **The side panel.** Open the **Dependency Advisor** view in the Activity Bar. It shows your AI provider status, the project vulnerability check, a question box and the results as cards with a button to copy each one. Asking a question folds the findings of the check away, and clicking their headline opens them again.
 - **The command.** Run **Dependency Advisor: Recommend Dependencies** from the Command Palette. Results appear in the Output channel and in a pick list that copies the snippet you choose.
 
 ### Setting up an AI provider
@@ -320,11 +320,12 @@ src/
   compatibility/                    Java compatibility of recommended versions, JAR download and cache
   health/                           deps.dev lookups for license and project health, cache and wording
   security/                         OSV vulnerability checks, cache and wording
+  license/                          License report and levels
   recommend/                        Plan, retrieve, facts and rank pipeline, prompts, conversation memory
   panel/                            Side panel logic and the thin VS Code adapter
   project/                          Build tool neutral project context, lookup, store and build tool choice
   gradle/                           Gradle wrapper, init script, report parsing and project context
-  npm/                              Reading package.json and lockfiles, with no commands run
+  npm/                              Reading package.json and lockfiles, with no commands run, and the npm registry
   process/                          Running a command with timeouts, shared by Maven and Gradle
   maven/
     parser.ts                       POM parsing
@@ -378,6 +379,11 @@ npm run watch
 
 Dependency Advisor is being developed incrementally. Future improvements include:
 
+- A warning when the license of a dependency clashes with the license of your project.
+- An ignore list that is saved in the project, so a team can share it.
+- Exporting an SBOM, a standard list of all dependencies.
+- Leaving chosen folders out of the inspection, such as test fixtures.
+- Checking every project in the workspace at once.
 - Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
 - Support for pnpm and Yarn.
