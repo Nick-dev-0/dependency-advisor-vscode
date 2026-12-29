@@ -277,6 +277,37 @@
         return nodes;
     }
 
+    // The findings of the project check can be long and sit above the question box, so they can be folded away.
+    // The headline stays in view and opens them again.
+    function renderFoldableView(view) {
+        const nodes = renderVulnerabilityView(view, true);
+
+        if (view.entries.length === 0) {
+            return nodes;
+        }
+
+        const fold = create('details', 'findings');
+
+        fold.open = true;
+        fold.appendChild(create('summary', 'summary', view.headline));
+
+        // The first node is the headline, which the summary now shows.
+        for (const node of nodes.slice(1)) {
+            fold.appendChild(node);
+        }
+
+        return [fold];
+    }
+
+    // Called when a question is asked, so the answer is not pushed out of sight by the findings.
+    function foldFindings() {
+        const fold = elements.projectCheck.querySelector('details.findings');
+
+        if (fold) {
+            fold.open = false;
+        }
+    }
+
     function showVulnerabilities(message) {
         const slot = message.target.kind === 'project' ? elements.projectCheck : cardSlots.get(message.target.index);
 
@@ -291,7 +322,9 @@
             checking = false;
 
             if (message.state === 'done') {
-                slot.replaceChildren(...renderVulnerabilityView(message.view, message.target.kind === 'project'));
+                slot.replaceChildren(...(message.target.kind === 'project'
+                    ? renderFoldableView(message.view)
+                    : renderVulnerabilityView(message.view, false)));
             } else if (message.state === 'failed') {
                 slot.replaceChildren(create('p', 'vulnerability-problem', message.message));
             } else {
@@ -329,6 +362,7 @@
             alternatives.addEventListener('click', () => {
                 if (ready && !busy) {
                     clearMessage();
+                    foldFindings();
                     vscode.postMessage({ type: 'ask', question: result.alternativesQuestion });
                 }
             });
@@ -346,6 +380,7 @@
 
         if (ready && !busy && question.trim() !== '') {
             clearMessage();
+            foldFindings();
             vscode.postMessage({ type: 'ask', question });
         }
     }

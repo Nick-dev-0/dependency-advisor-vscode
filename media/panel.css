@@ -217,6 +217,10 @@ pre.snippet {
     margin: 4px 0;
 }
 
+.findings summary {
+    cursor: pointer;
+}
+
 .vulnerability-problem {
     color: var(--vscode-errorForeground);
 }
