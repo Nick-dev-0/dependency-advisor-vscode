@@ -40,6 +40,10 @@
                 "title": "Dependency Advisor: Check Dependency Licenses"
             },
             {
+                "command": "dependency-advisor.exportSbom",
+                "title": "Dependency Advisor: Export SBOM"
+            },
+            {
                 "command": "dependency-advisor.inspectCurrentProject",
                 "title": "Dependency Advisor: Inspect Current Project"
             },
