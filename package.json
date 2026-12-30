@@ -22,7 +22,10 @@
     "capabilities": {
         "untrustedWorkspaces": {
             "supported": "limited",
-            "description": "Maven and Gradle are not run in an untrusted workspace, because building a project runs its code. npm projects are only read from their files."
+            "description": "Maven and Gradle are not run in an untrusted workspace, because building a project runs its code. npm projects are only read from their files.",
+            "restrictedConfigurations": [
+                "dependencyAdvisor.excludedFolders"
+            ]
         }
     },
     "main": "./out/extension.js",
@@ -98,6 +101,15 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven, Gradle and npm projects. Off is recommended."
+                },
+                "dependencyAdvisor.excludedFolders": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "default": [],
+                    "scope": "resource",
+                    "markdownDescription": "Folders whose projects are not inspected, one per item. A name such as `test-fixtures` matches a folder of that name anywhere. A path such as `examples/old` starts at the top of the workspace folder. `*` stands for any part of one folder name. Its libraries are still checked through any project that depends on it."
                 },
                 "dependencyAdvisor.maven.path": {
                     "type": "string",

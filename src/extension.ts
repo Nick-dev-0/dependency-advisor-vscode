@@ -15,6 +15,7 @@ import { registerDependencyAdvisorPanel } from './panel/vscode-panel';
 import { IgnoredFindings } from './security/ignored-findings';
 import { BuildFileWarnings } from './security/vscode-build-file-warnings';
 import { registerLicenseCheckCommand } from './license/license-command';
+import { EXCLUDED_FOLDERS_SETTING } from './project/vscode-excluded-folders';
 
 const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml,package.json,package-lock.json,npm-shrinkwrap.json}';
 
@@ -78,6 +79,13 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.workspace.onDidSaveTextDocument((document) => {
             if (isBuildFileUri(document.uri) && vscode.workspace.getWorkspaceFolder(document.uri)) {
                 invalidateFile(document.uri, false);
+            }
+        }),
+        vscode.workspace.onDidChangeConfiguration((event) => {
+            // What was read before may hold a folder that is now left out, or miss one that is back.
+            if (event.affectsConfiguration(EXCLUDED_FOLDERS_SETTING)) {
+                coordinator.invalidate();
+                buildFilesAddedOrRemoved.fire();
             }
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => {
