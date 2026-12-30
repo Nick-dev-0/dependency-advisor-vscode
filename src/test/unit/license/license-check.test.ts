@@ -84,6 +84,6 @@ suite('License check', () => {
         assert.match(report, /Could not be looked up.*\n {2}demo:broken/);
         assert.match(report, /1 of 5 libraries/);
 
-        assert.doesNotMatch(formatLicenseReport(checked, { name: 'GPL', level: 'strong' }, 5).join('\n'), /Needs review/);
+        assert.doesNotMatch(formatLicenseReport(checked, { name: 'GPL', level: 'strong', ids: [] }, 5).join('\n'), /Needs review/);
     });
 });

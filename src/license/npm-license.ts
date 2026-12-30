@@ -58,5 +58,5 @@ export async function readNpmLicenseChecks(refs: readonly ProjectDependencyRef[]
 export function npmProjectLicense(licenses: readonly string[]): ProjectLicense | undefined {
     const level = levelOfLicenses(licenses);
 
-    return level === undefined ? undefined : { name: licenses.join(', '), level };
+    return level === undefined ? undefined : { name: licenses.join(', '), level, ids: [...licenses] };
 }
