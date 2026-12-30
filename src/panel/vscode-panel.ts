@@ -19,6 +19,8 @@ import type { BuildFileWarnings } from '../security/vscode-build-file-warnings';
 import { collectOtherVersions, collectProjectDependencies } from '../security/project-dependencies';
 import type { ProjectContext } from '../models/project-context';
 import { withoutIgnored } from '../security/ignored-findings';
+import { readSharedIgnoreList } from '../security/shared-ignore-list';
+import { sharedIgnoreFolder } from '../security/vscode-build-file-warnings';
 import type { IgnoredFindings } from '../security/ignored-findings';
 import { adviseUpgrades } from '../security/upgrade-advice';
 import type { ProjectDependencies } from '../security/project-dependencies';
@@ -186,10 +188,31 @@ function createActions(options: PanelOptions): PanelActions {
                     signal,
                     () => new OsvError('The check was cancelled.')
                 );
+                // The key of an inspected project is its build file.
+                const buildFile = checkedContext === undefined
+                    ? undefined
+                    : [...options.projectContextStore.getAll()].find(([, context]) => context === checkedContext)?.[0];
+                const shared = buildFile === undefined
+                    ? { findings: [], notes: [] }
+                    : await readSharedIgnoreList(sharedIgnoreFolder(buildFile), vscode.workspace.isTrusted);
                 // Ignored findings only apply to the project. A recommendation is new, so all of its findings are shown.
-                const ignored = project === undefined ? [] : options.ignoredFindings.list();
-                const { report, hidden } = withoutIgnored(found, ignored);
-                let view = project === undefined ? createArtifactView(report.checks[0]) : createProjectView(project, report, undefined, hidden);
+                const own = project === undefined ? [] : options.ignoredFindings.list();
+                const ignored = [...shared.findings, ...own];
+                // The shared file goes first, so that a finding ignored in both places is counted for the file.
+                const afterShared = withoutIgnored(found, shared.findings);
+                const { report, hidden } = withoutIgnored(afterShared.report, own);
+                const createView = (advice?: Map<string, string[]>) => {
+                    if (project === undefined) {
+                        return createArtifactView(report.checks[0]);
+                    }
+
+                    const view = createProjectView(project, report, advice, hidden, afterShared.hidden);
+
+                    view.notes.push(...shared.notes);
+
+                    return view;
+                };
+                let view = createView();
                 let advice: Map<string, string[]> | undefined;
 
                 if (project !== undefined && checkedContext !== undefined && view.entries.length > 0) {
@@ -212,7 +235,7 @@ function createActions(options: PanelOptions): PanelActions {
                             () => new OsvError('The check was cancelled.')
                         );
 
-                        view = createProjectView(project, report, advice, hidden);
+                        view = createView(advice);
 
                         if (checkedContext.buildTool === 'npm' && npm === undefined) {
                             view.notes.push('Newer releases were not looked up, because you did not allow the npm registry.');
@@ -225,11 +248,6 @@ function createActions(options: PanelOptions): PanelActions {
                         outputChannel.appendLine(`Upgrade advice could not be worked out. ${error instanceof Error ? error.message : String(error)}`);
                     }
                 }
-
-                // The key of an inspected project is its build file.
-                const buildFile = checkedContext === undefined
-                    ? undefined
-                    : [...options.projectContextStore.getAll()].find(([, context]) => context === checkedContext)?.[0];
 
                 if (project !== undefined && checkedContext !== undefined && buildFile !== undefined) {
                     const { marked, notPlaced } = await options.buildFileWarnings.show(buildFile, checkedContext, project, report, advice);

@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { ProjectContext } from '../models/project-context';
 import { findingKey } from './ignored-findings';
 import type { IgnoredFinding, IgnoredFindings } from './ignored-findings';
+import { readSharedIgnoreList, SHARED_IGNORE_FILE } from './shared-ignore-list';
 import { planBuildFileWarnings } from './build-file-warnings';
 import type { BuildFileText, BuildFileWarning } from './build-file-warnings';
 import type { ProjectDependencies } from './project-dependencies';
@@ -90,15 +91,21 @@ export class BuildFileWarnings implements vscode.Disposable {
 
     private async showIgnored(): Promise<void> {
         const findings = this.ignored.list();
+        // Those in the shared file are only mentioned, because the extension never changes it.
+        const lists = await Promise.all((vscode.workspace.workspaceFolders ?? []).map((folder) => readSharedIgnoreList(folder.uri.fsPath, vscode.workspace.isTrusted)));
+        const shared = lists.reduce((total, list) => total + list.findings.length, 0);
+        const fromFile = shared === 0 ? '' : ` ${SHARED_IGNORE_FILE} ignores ${shared} more, edit that file to show ${shared === 1 ? 'it' : 'them'} again.`;
 
         if (findings.length === 0) {
-            void vscode.window.showInformationMessage('Dependency Advisor: No vulnerabilities are ignored in this workspace.');
+            void vscode.window.showInformationMessage(shared === 0
+                ? 'Dependency Advisor: No vulnerabilities are ignored in this workspace.'
+                : `Dependency Advisor: ${SHARED_IGNORE_FILE} ignores ${shared} ${shared === 1 ? 'vulnerability' : 'vulnerabilities'}. Edit that file to show ${shared === 1 ? 'it' : 'them'} again.`);
             return;
         }
 
         const picked = await vscode.window.showQuickPick(
             findings.map((finding) => ({ label: finding.id, description: libraryLabel(finding), finding })),
-            { canPickMany: true, title: 'Ignored vulnerabilities', placeHolder: 'Select the ones to show again' }
+            { canPickMany: true, title: 'Ignored vulnerabilities', placeHolder: `Select the ones to show again.${fromFile}` }
         );
 
         if (picked !== undefined && picked.length > 0) {
@@ -137,6 +144,11 @@ export class BuildFileWarnings implements vscode.Disposable {
             return diagnostic;
         }));
     }
+}
+
+// The shared ignore list sits at the top of the workspace folder that holds the project.
+export function sharedIgnoreFolder(buildFile: string): string {
+    return vscode.workspace.getWorkspaceFolder(vscode.Uri.file(buildFile))?.uri.fsPath ?? path.dirname(buildFile);
 }
 
 // The build file of the project and, for Gradle, the version catalog of the build it belongs to.
