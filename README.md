@@ -112,6 +112,16 @@ For the runtime classpath of a Maven project, and the compile, runtime and test 
 - Licenses come from deps.dev, which reads what each package declares. When it cannot name a license, the library's POM and its parent POMs are read from Maven Central.
 - License information is not legal advice. Check the license and terms of anything you rely on yourself.
 
+### SBOM export
+
+**Dependency Advisor: Export SBOM** saves a list of everything a project depends on to a file you choose. It uses [CycloneDX](https://cyclonedx.org/) 1.6 JSON, a standard format that security and license tools can read.
+
+- Lists each library with its version, package URL and what depends on it. Test and development libraries are marked as excluded from runtime.
+- For npm it adds the licenses from your lockfile and `node_modules`. Maven and Gradle exports have no licenses.
+- Nothing is sent anywhere. The file is built from the inspection.
+- Includes the modules of your own build, so read the file before sharing it.
+- For Maven and Gradle a library that several others use may be linked under only one of them, as the build tool's tree lists it.
+
 ### Maven Central artifact discovery
 
 Search the public Maven Central Search API from inside VS Code.
@@ -265,6 +275,7 @@ code .
 | Command | What it does |
 | --- | --- |
 | **Dependency Advisor: Check Dependency Licenses** | Lists dependency licenses that need a look. |
+| **Dependency Advisor: Export SBOM** | Saves the dependencies of a project as a CycloneDX file. |
 | **Dependency Advisor: Show Ignored Vulnerabilities** | Brings back vulnerabilities you ignored in this workspace. |
 | **Dependency Advisor: Inspect Current Project** | Inspects the Maven, Gradle and npm projects in the open workspace. |
 | **Dependency Advisor: Search Maven Central** | Searches Maven Central for artifacts and published versions. |
@@ -359,6 +370,7 @@ src/
   health/                           deps.dev lookups for license and project health, cache and wording
   security/                         OSV vulnerability checks, cache and wording
   license/                          License report and levels
+  sbom/                             CycloneDX export
   recommend/                        Plan, retrieve, facts and rank pipeline, prompts, conversation memory
   panel/                            Side panel logic and the thin VS Code adapter
   project/                          Build tool neutral project context, lookup, store and build tool choice
@@ -417,7 +429,6 @@ npm run watch
 
 Dependency Advisor is being developed incrementally. Future improvements include:
 
-- Exporting an SBOM, a standard list of all dependencies.
 - Checking every project in the workspace at once.
 - Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.

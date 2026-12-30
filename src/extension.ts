@@ -15,6 +15,7 @@ import { registerDependencyAdvisorPanel } from './panel/vscode-panel';
 import { IgnoredFindings } from './security/ignored-findings';
 import { BuildFileWarnings } from './security/vscode-build-file-warnings';
 import { registerLicenseCheckCommand } from './license/license-command';
+import { registerSbomExportCommand } from './sbom/sbom-command';
 import { EXCLUDED_FOLDERS_SETTING } from './project/vscode-excluded-folders';
 
 const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml,package.json,package-lock.json,npm-shrinkwrap.json}';
@@ -166,6 +167,11 @@ export function activate(context: vscode.ExtensionContext): void {
         confirm: (disclosure) => aiDependencies.ui.confirmDisclosure(disclosure),
         outputChannel,
         state: context.globalState
+    });
+
+    registerSbomExportCommand(context, {
+        projectContextStore,
+        ensureProjectContext: () => runProjectInspection(undefined, false, false)
     });
 
     const ignoredFindings = new IgnoredFindings(context.workspaceState);
