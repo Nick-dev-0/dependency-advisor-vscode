@@ -148,8 +148,28 @@ For an npm project the same steps run against the npm registry. Suggested names 
 - **Safe upgrade advice.** After the project check, each vulnerable dependency says which version to move to. It suggests the lowest release that OSV lists no known vulnerabilities for, prefers one another project in the workspace already uses, and checks that it runs on your Java version. When no version does both, it says so and names the best one that runs. To do this, newer versions of those dependencies are also looked up on OSV and Maven Central. Advice is given for up to 10 dependencies.
 - **Warnings in build files.** After the project check, each vulnerable dependency is underlined in `pom.xml`, `build.gradle`, `build.gradle.kts` or `libs.versions.toml`, with the upgrade advice when you hover over it. One that arrives through another dependency is shown on the line of that dependency. The warnings are also in the Problems panel, and they go away when you edit the file. No file is changed.
 - **Ignore a finding.** Use the **Ignore** button in the project check, or the quick fix on an underlined line, to hide a vulnerability you have decided to accept. It applies to every version of that library, is remembered for this workspace only and is not shared with your team. **Dependency Advisor: Show Ignored Vulnerabilities** brings it back. The result says how many are hidden.
+- **Share ignored findings with your team.** See [Shared ignore list](#shared-ignore-list).
 - A list of what was searched, what was considered but not recommended, warnings, and how long each step took.
 - Slow lookups are retried, and a search that is still stuck shortly after the others have finished is skipped and reported instead of holding everything up.
+
+### Shared ignore list
+
+Add a file called `.dependency-advisor.json` to the top of your project folder and commit it, and everyone who checks the project hides the same findings. You write the file yourself. The extension reads it and never creates or changes it.
+
+```json
+{
+  "ignore": [
+    { "library": "lodash", "id": "GHSA-35jh-r3h4-6jhm", "reason": "We never call template" },
+    { "library": "org.apache.logging.log4j:log4j-core", "id": "GHSA-jfh8-c2jp-5v3q" }
+  ]
+}
+```
+
+- `library` is the name shown in the results without the version. That is `group:artifact` for Maven and Gradle and the package name for npm.
+- `id` is the identifier shown on the finding.
+- `reason` is optional and is there for your team.
+
+An entry applies to every version of that library. The result of a check says how many findings the file hid. The file is only used in a trusted workspace, and it cannot hide a malicious package report. Run the check again after you edit it. The **Ignore** button still works and only affects your computer.
 
 ### Adding a recommended dependency
 
@@ -380,7 +400,6 @@ npm run watch
 Dependency Advisor is being developed incrementally. Future improvements include:
 
 - A warning when the license of a dependency clashes with the license of your project.
-- An ignore list that is saved in the project, so a team can share it.
 - Exporting an SBOM, a standard list of all dependencies.
 - Leaving chosen folders out of the inspection, such as test fixtures.
 - Checking every project in the workspace at once.
