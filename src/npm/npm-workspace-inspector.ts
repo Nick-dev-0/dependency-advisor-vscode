@@ -2,12 +2,14 @@ import * as vscode from 'vscode';
 import type { ProjectContext } from '../models/project-context';
 import { NPM_IGNORED_GLOB } from '../project/build-tool-choice';
 import type { ProjectContextStore } from '../project/project-context-store';
+import { describeLeftOut, withoutExcluded } from '../project/vscode-excluded-folders';
 import { readNpmProjects } from './npm-project-reader';
 import type { NpmProblem } from './npm-project-reader';
 
 // Replaces the npm projects in the store. Only files are read, so this needs no approval and no trust.
 export async function inspectNpmWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore): Promise<NpmProblem[]> {
-    const packageFiles = await vscode.workspace.findFiles('**/package.json', NPM_IGNORED_GLOB);
+    const found = await vscode.workspace.findFiles('**/package.json', NPM_IGNORED_GLOB);
+    const packageFiles = withoutExcluded(found);
     const result = await readNpmProjects(packageFiles.flatMap((uri) => {
         const folder = vscode.workspace.getWorkspaceFolder(uri);
 
@@ -29,6 +31,10 @@ export async function inspectNpmWorkspace(outputChannel: vscode.OutputChannel, p
     }
 
     result.notes.forEach((note) => outputChannel.appendLine(note));
+
+    if (packageFiles.length < found.length) {
+        outputChannel.appendLine(describeLeftOut(found.length - packageFiles.length, 'package.json file'));
+    }
 
     return result.problems;
 }

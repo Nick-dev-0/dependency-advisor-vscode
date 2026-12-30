@@ -171,6 +171,22 @@ Add a file called `.dependency-advisor.json` to the top of your project folder a
 
 An entry applies to every version of that library. The result of a check says how many findings the file hid. The file is only used in a trusted workspace, and it cannot hide a malicious package report. Run the check again after you edit it. The **Ignore** button still works and only affects your computer.
 
+### Leaving folders out
+
+The `dependencyAdvisor.excludedFolders` setting keeps projects in chosen folders, such as test fixtures, out of the inspection and the checks. Put it in your user settings, or in `.vscode/settings.json` to share it with your team. A workspace setting only counts once you trust the workspace.
+
+```json
+{
+  "dependencyAdvisor.excludedFolders": ["test-fixtures", "examples/old", "sample-*"]
+}
+```
+
+- A name such as `test-fixtures` matches a folder of that name anywhere.
+- A path such as `examples/old` starts at the top of the workspace folder.
+- `*` stands for any part of one folder name.
+
+The Output channel says how many files or projects were left out. A module that a larger build includes is still part of that build. Maven and Gradle still build it, and in all three build tools its libraries are still checked through any project that depends on it. An excluded module that nothing depends on is not checked.
+
 ### Adding a recommended dependency
 
 Dependency Advisor never edits your project files. Copy the snippet from a card and add it yourself.
@@ -401,7 +417,6 @@ Dependency Advisor is being developed incrementally. Future improvements include
 
 - A warning when the license of a dependency clashes with the license of your project.
 - Exporting an SBOM, a standard list of all dependencies.
-- Leaving chosen folders out of the inspection, such as test fixtures.
 - Checking every project in the workspace at once.
 - Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.

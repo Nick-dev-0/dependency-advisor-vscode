@@ -17,6 +17,7 @@ import { generateMavenDependencyClasspath, hasOwnModuleDependency } from './depe
 import { ProjectContextStore } from '../project/project-context-store';
 import { inspectMavenDependencyJars } from './maven-dependency-jar-inspector';
 import { JarIndexCache } from './jar-index-cache';
+import { describeLeftOut, withoutExcluded } from '../project/vscode-excluded-folders';
 
 export interface MavenProjectInspectionOptions {
     showCompletionMessage?: boolean;
@@ -181,7 +182,8 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
         return true;
     }
 
-    const pomFiles = await vscode.workspace.findFiles('**/pom.xml');
+    const foundPomFiles = await vscode.workspace.findFiles('**/pom.xml');
+    const pomFiles = withoutExcluded(foundPomFiles);
 
     if (options.clearOutput === false) {
         outputChannel.appendLine('');
@@ -199,8 +201,12 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
         outputChannel.appendLine('');
     }
 
+    if (pomFiles.length < foundPomFiles.length) {
+        outputChannel.appendLine(describeLeftOut(foundPomFiles.length - pomFiles.length, 'pom.xml file'));
+    }
+
     if (pomFiles.length === 0) {
-        outputChannel.appendLine('No pom.xml files found.');
+        outputChannel.appendLine(foundPomFiles.length === 0 ? 'No pom.xml files found.' : 'There are no other pom.xml files.');
     } else {
         outputChannel.appendLine(`Found ${pomFiles.length} pom.xml file(s).`);
 

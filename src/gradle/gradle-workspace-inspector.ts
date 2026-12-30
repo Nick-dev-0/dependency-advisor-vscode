@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ProjectContextStore } from '../project/project-context-store';
+import { describeLeftOut, isExcludedFile, withoutExcluded } from '../project/vscode-excluded-folders';
 import { selectGradleBuilds } from './gradle-build-discovery';
 import { readGradleBuild } from './gradle-build-reader';
 import { describeGradleJarCompatibility } from './gradle-jar-compatibility';
@@ -56,7 +57,14 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
         vscode.workspace.findFiles('**/{settings.gradle,settings.gradle.kts}', ignored),
         vscode.workspace.findFiles('**/{build.gradle,build.gradle.kts}', ignored)
     ]);
-    const builds = selectGradleBuilds(settingsFiles.map((file) => file.fsPath), buildFiles.map((file) => file.fsPath));
+    const includedSettings = withoutExcluded(settingsFiles);
+    const includedBuilds = withoutExcluded(buildFiles);
+    const leftOutFiles = settingsFiles.length - includedSettings.length + buildFiles.length - includedBuilds.length;
+    const builds = selectGradleBuilds(includedSettings.map((file) => file.fsPath), includedBuilds.map((file) => file.fsPath));
+
+    if (leftOutFiles > 0) {
+        outputChannel.appendLine(describeLeftOut(leftOutFiles, 'Gradle file'));
+    }
 
     if (builds.length === 0) {
         projectContextStore.clearBuildTool('gradle');
@@ -82,6 +90,8 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
 
         return 'done';
     }
+
+    let leftOutProjects = 0;
 
     for (const build of builds) {
         const projectDirectory = build.directory;
@@ -137,7 +147,16 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
 
                     read.notes.forEach((line) => outputChannel.appendLine(line));
 
-                    for (const project of read.projects) {
+                    // Gradle reads every module of a build. Those in excluded folders are not kept.
+                    const kept = read.projects.filter((project) => !isExcludedFile(vscode.Uri.file(project.buildFile)));
+                    const dropped = read.projects.length - kept.length;
+
+                    if (dropped > 0) {
+                        leftOutProjects += dropped;
+                        outputChannel.appendLine(describeLeftOut(dropped, 'Gradle project'));
+                    }
+
+                    for (const project of kept) {
                         projectContextStore.add(project.buildFile, project.context);
                         project.description.forEach((line) => outputChannel.appendLine(line));
 
@@ -165,5 +184,5 @@ export async function inspectGradleWorkspace(outputChannel: vscode.OutputChannel
         outputChannel.appendLine('');
     }
 
-    return projectContextStore.getBuildTools().includes('gradle') ? 'done' : 'failed';
+    return projectContextStore.getBuildTools().includes('gradle') || leftOutProjects > 0 ? 'done' : 'failed';
 }
