@@ -1,5 +1,3 @@
-import { readFile, stat } from 'node:fs/promises';
-import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { REPOSITORY_URL } from '../ai/ai-consent';
 import type { AiDisclosure, StateStore } from '../ai/ai-consent';
@@ -7,15 +5,15 @@ import { chooseProject } from '../commands/recommend-dependencies-command';
 import { DEPS_DEV_HOST, DepsDevClient } from '../health/deps-dev-client';
 import type { ProjectContextStore } from '../project/project-context-store';
 import { collectProjectDependencies } from '../security/project-dependencies';
-import { detectProjectLicense, formatLicenseReport, lookUpLicenses } from './license-check';
-import type { ProjectLicense } from './license-check';
+import { formatLicenseReport, lookUpLicenses, sortLicenses } from './license-check';
+import type { CheckedLicense, ProjectLicense } from './license-check';
 import { npmProjectLicense, readNpmLicenseChecks } from './npm-license';
 import { readPomLicenses } from './pom-license';
+import { readProjectLicense } from './project-license';
+import { libraryLabel } from '../security/vulnerability-types';
 
 // Agreed to on its own, because it sends every dependency and not only the recommended ones.
 const CONSENT_KEY = 'dependencyAdvisor.licenseCheckConsent';
-const LICENSE_FILES = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'COPYING'];
-const MAX_LICENSE_BYTES = 200_000;
 
 export interface LicenseCommandDependencies {
     projectContextStore: ProjectContextStore;
@@ -25,29 +23,11 @@ export interface LicenseCommandDependencies {
     state: StateStore;
 }
 
-// Looks from the folder of the build file up to the workspace folder.
-async function readProjectLicense(buildFile: string): Promise<ProjectLicense | undefined> {
-    const root = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(buildFile))?.uri.fsPath;
+// The license of the project whose build file this is.
+async function projectLicenseOf(buildFile: string | undefined, declared?: ProjectLicense): Promise<ProjectLicense | undefined> {
+    const root = buildFile === undefined ? undefined : vscode.workspace.getWorkspaceFolder(vscode.Uri.file(buildFile))?.uri.fsPath;
 
-    for (let directory = path.dirname(buildFile); root !== undefined; directory = path.dirname(directory)) {
-        for (const name of LICENSE_FILES) {
-            const file = path.join(directory, name);
-
-            try {
-                if ((await stat(file)).size <= MAX_LICENSE_BYTES) {
-                    return detectProjectLicense(await readFile(file, 'utf8'));
-                }
-            } catch {
-                // There is no such file here.
-            }
-        }
-
-        if (path.relative(root, directory) === '' || path.dirname(directory) === directory) {
-            break;
-        }
-    }
-
-    return undefined;
+    return buildFile === undefined || root === undefined ? declared : readProjectLicense(buildFile, root, declared);
 }
 
 export function registerLicenseCheckCommand(context: vscode.ExtensionContext, dependencies: LicenseCommandDependencies): void {
@@ -58,6 +38,26 @@ export function registerLicenseCheckCommand(context: vscode.ExtensionContext, de
         outputChannel.appendLine(`License check of ${name}`);
         lines.forEach((line) => outputChannel.appendLine(line));
         outputChannel.show(true);
+    };
+
+    // The Output channel is easy to miss, so a finding that matters is also said out loud.
+    const warnAbout = (checked: readonly CheckedLicense[], license: ProjectLicense | undefined): void => {
+        const { review, clashes } = sortLicenses(checked, license);
+        const findings = [
+            ...review.map((entry) => ({ entry, reason: 'It can require you to share your own source.' })),
+            ...clashes
+        ];
+
+        if (findings.length === 0) {
+            return;
+        }
+
+        // Only the first is named, so the notification stays readable.
+        const [{ entry, reason }] = findings;
+        const others = findings.length - 1;
+        const more = others === 0 ? '' : ` ${others} more ${others === 1 ? 'library needs' : 'libraries need'} a look too.`;
+
+        void vscode.window.showWarningMessage(`Dependency Advisor: ${libraryLabel(entry.ref)} ${entry.ref.version}. ${entry.licenses.join(', ')}. ${reason}${more} See the Output channel for more info.`);
     };
 
     context.subscriptions.push(vscode.commands.registerCommand('dependency-advisor.checkLicenses', async () => {
@@ -103,9 +103,10 @@ export function registerLicenseCheckCommand(context: vscode.ExtensionContext, de
 
         if (npmLicenses !== undefined) {
             const checked = await readNpmLicenseChecks(refs, npmLicenses);
-            const license = (buildFile === undefined ? undefined : await readProjectLicense(buildFile)) ?? npmProjectLicense(npmLicenses.project);
+            const license = await projectLicenseOf(buildFile, npmProjectLicense(npmLicenses.project));
 
             showReport(projectContext.project.name, formatLicenseReport(checked, license, refs.length, 'Licenses come from your lockfile and the packages in node_modules. Nothing was sent anywhere.'));
+            warnAbout(checked, license);
 
             if (checked.some((entry) => entry.licenses.length === 0)) {
                 outputChannel.appendLine('Running npm install lets licenses missing from the lockfile be read from node_modules.');
@@ -128,9 +129,10 @@ export function registerLicenseCheckCommand(context: vscode.ExtensionContext, de
                     return;
                 }
 
-                const license = buildFile === undefined ? undefined : await readProjectLicense(buildFile);
+                const license = await projectLicenseOf(buildFile);
 
                 showReport(projectContext.project.name, formatLicenseReport(checked, license, refs.length));
+                warnAbout(checked, license);
             }
         );
     }));

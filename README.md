@@ -104,7 +104,9 @@ For the runtime classpath of a Maven project, and the compile, runtime and test 
 
 **Dependency Advisor: Check Dependency Licenses** writes the license of every dependency of a project to the Output channel. For Maven and Gradle they are looked up on `api.deps.dev`. For npm they are read from your own files, and the points below about deps.dev do not apply.
 
-- Compares them with the license in the project's `LICENSE` or `COPYING` file. Without a recognised one, the project is treated as permissive.
+- Compares them with the license in the project's `LICENSE` or `COPYING` file. Without a file, the license declared in `package.json` or a POM is used. Without a recognised one, the project is treated as permissive.
+- When your project uses the GPL or AGPL, it also names libraries whose license does not usually combine with it, following the [GNU license list](https://www.gnu.org/licenses/license-list.html). Apache 2.0 with GPL 2 is one example. Development tools are left out of this.
+- A notification tells you when a library can require sharing your source or can clash.
 - Lists libraries that can require you to share your own source first, then those with lighter conditions and those with no clear license.
 - When a library lists several licenses without saying how they relate, the strictest one counts.
 - Licenses come from deps.dev, which reads what each package declares. When it cannot name a license, the library's POM and its parent POMs are read from Maven Central.
@@ -415,7 +417,6 @@ npm run watch
 
 Dependency Advisor is being developed incrementally. Future improvements include:
 
-- A warning when the license of a dependency clashes with the license of your project.
 - Exporting an SBOM, a standard list of all dependencies.
 - Checking every project in the workspace at once.
 - Included builds and Android modules.

@@ -3,6 +3,7 @@ import { isNpmPackage, libraryLabel, libraryName } from '../security/vulnerabili
 import { mapWithConcurrency } from '../recommend/concurrency';
 import type { ProjectDependencyRef } from '../security/project-dependencies';
 import type { DeclaredLicense } from './pom-license';
+import { findLicenseClash } from './license-clash';
 
 export type PomLicenseReader = (groupId: string, artifactId: string, version: string, signal?: AbortSignal) => Promise<DeclaredLicense[]>;
 
@@ -54,6 +55,8 @@ export function levelOfLicenses(licenses: readonly string[]): LicenseLevel | und
 export interface ProjectLicense {
     name: string;
     level: LicenseLevel;
+    // Identifiers that say exactly which license, when that is known. Used to find clashing pairs.
+    ids: string[];
 }
 
 // Recognises the usual license texts by their title near the top of the file.
@@ -72,13 +75,23 @@ export function detectProjectLicense(text: string): ProjectLicense | undefined {
     ];
     const found = titles.find(([pattern]) => pattern.test(top));
 
-    return found === undefined ? undefined : { name: found[1], level: found[2] };
+    if (found === undefined) {
+        return undefined;
+    }
+
+    // A license file holds the text of one version, but does not say whether later ones are allowed too.
+    const version = /Version ([23]),/i.exec(top)?.[1];
+    const ids = (found[1] === 'GPL' || found[1] === 'AGPL') && version !== undefined ? [`${found[1]}-${version}.0`] : [];
+
+    return { name: found[1], level: found[2], ids };
 }
 
 export interface CheckedLicense {
     ref: ProjectDependencyRef;
     licenses: string[];
     level?: LicenseLevel;
+    // Set when the shown names are not identifiers. These are used to find clashing pairs instead.
+    ids?: string[];
     // True when deps.dev could not be asked.
     failed: boolean;
 }
@@ -94,6 +107,7 @@ export async function lookUpLicenses(lookup: Pick<DepsDevLookup, 'getVersion'>, 
                 const licenses = (await lookup.getVersion(ref.groupId, ref.artifactId, ref.version, signal))?.licenses ?? [];
                 let shown = licenses;
                 let level = levelOfLicenses(licenses);
+                let ids: string[] | undefined;
 
                 // deps.dev says non-standard when it cannot match the name, so the POM is read for it.
                 if (level === undefined && readPom !== undefined) {
@@ -102,10 +116,14 @@ export async function lookUpLicenses(lookup: Pick<DepsDevLookup, 'getVersion'>, 
                     if (declared.length > 0) {
                         shown = declared.map((license) => license.name);
                         level = levelOfLicenses(declared.map((license) => license.id ?? 'non-standard'));
+                        // A POM name that only says GPL is read as version 3, which is too unsure to compare.
+                        ids = declared.every((license) => license.id !== undefined && license.id !== 'GPL-3.0')
+                            ? declared.flatMap((license) => license.id ?? [])
+                            : [];
                     }
                 }
 
-                checked = { ref, licenses: shown, ...(level === undefined ? {} : { level }), failed: false };
+                checked = { ref, licenses: shown, ...(level === undefined ? {} : { level }), ...(ids === undefined ? {} : { ids }), failed: false };
             } catch {
                 // It is listed as not looked up.
             }
@@ -124,15 +142,44 @@ function describe({ ref, licenses }: CheckedLicense): string {
     return `  ${libraryLabel(ref)} ${ref.version}. ${licenses.length === 0 ? 'No license found' : licenses.join(', ')}.${through}${use}`;
 }
 
-// Puts what needs a look first. Libraries that ask no more than the project's own license are only counted.
-export function formatLicenseReport(checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number, source = 'Licenses come from deps.dev and from what each library declares in its POM.'): string[] {
+function isForDevelopment({ ref }: CheckedLicense): boolean {
+    return ref.scope === 'test' || (isNpmPackage(ref) && ref.scope === 'dev');
+}
+
+export interface SortedLicenses {
+    review: CheckedLicense[];
+    clashes: Array<{ entry: CheckedLicense; reason: string }>;
+    look: CheckedLicense[];
+    unknown: CheckedLicense[];
+    failed: CheckedLicense[];
+}
+
+// Each library is in one group at most. Those in none ask no more than the project's own license.
+export function sortLicenses(checked: readonly CheckedLicense[], project: ProjectLicense | undefined): SortedLicenses {
     const own = project === undefined ? 0 : RANK[project.level];
     const asksMore = (entry: CheckedLicense): boolean => entry.level !== undefined && RANK[entry.level] > own;
-    const review = checked.filter((entry) => asksMore(entry) && RANK[entry.level as LicenseLevel] >= RANK.strong && entry.ref.scope !== 'test' && !(isNpmPackage(entry.ref) && entry.ref.scope === 'dev'));
-    const look = checked.filter((entry) => asksMore(entry) && !review.includes(entry));
-    const unknown = checked.filter((entry) => !entry.failed && entry.level === undefined);
-    const failed = checked.filter((entry) => entry.failed);
-    const rest = checked.length - review.length - look.length - unknown.length - failed.length;
+    const review = checked.filter((entry) => asksMore(entry) && RANK[entry.level as LicenseLevel] >= RANK.strong && !isForDevelopment(entry));
+    // Tools used only for development are not combined with what the project ships.
+    const clashes = checked.filter((entry) => !review.includes(entry) && !isForDevelopment(entry)).flatMap((entry) => {
+        const reason = findLicenseClash(project?.ids ?? [], entry.ids ?? entry.licenses);
+
+        return reason === undefined ? [] : [{ entry, reason }];
+    });
+    const clashing = new Set(clashes.map(({ entry }) => entry));
+
+    return {
+        review,
+        clashes,
+        look: checked.filter((entry) => asksMore(entry) && !review.includes(entry) && !clashing.has(entry)),
+        unknown: checked.filter((entry) => !entry.failed && entry.level === undefined),
+        failed: checked.filter((entry) => entry.failed)
+    };
+}
+
+// Puts what needs a look first. The libraries that need none are only counted.
+export function formatLicenseReport(checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number, source = 'Licenses come from deps.dev and from what each library declares in its POM.'): string[] {
+    const { review, clashes, look, unknown, failed } = sortLicenses(checked, project);
+    const rest = checked.length - review.length - clashes.length - look.length - unknown.length - failed.length;
     const section = (title: string, entries: readonly CheckedLicense[]): string[] =>
         entries.length === 0 ? [] : ['', title, ...entries.map(describe)];
 
@@ -141,11 +188,12 @@ export function formatLicenseReport(checked: readonly CheckedLicense[], project:
             ? 'No license was recognised for your project, so it is compared as a permissive one.'
             : `Your project looks like it uses the ${project.name} license.`,
         ...section('Needs review. These can require you to share your own source.', review),
+        ...(clashes.length === 0 ? [] : ['', 'Can clash with your license.', ...clashes.map(({ entry, reason }) => `${describe(entry)} ${reason}`)]),
         ...section('Worth a look. These have conditions of their own.', look),
         ...section('Unknown. Check these yourself.', unknown),
         ...section('Could not be looked up. Try again later.', failed),
         '',
-        `${rest} of ${checked.length} libraries ask no more than your project license.`,
+        `${rest} of ${checked.length} libraries need no attention for your project license.`,
         ...(total > checked.length ? [`Only the first ${checked.length} of ${total} libraries were checked.`] : []),
         source,
         'This is a first look and not legal advice. Check the license of anything you rely on.'
