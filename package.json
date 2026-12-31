@@ -205,6 +205,7 @@
         "lint": "eslint src"
     },
     "devDependencies": {
+        "@types/js-yaml": "^4.0.9",
         "@types/mocha": "^10.0.10",
         "@types/node": "24.x",
         "@types/vscode": "^1.145.0",
@@ -222,6 +223,7 @@
     },
     "dependencies": {
         "fast-xml-parser": "^5.12.0",
+        "js-yaml": "^4.3.3",
         "yauzl": "^3.4.0"
     }
 }

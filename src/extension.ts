@@ -18,7 +18,7 @@ import { registerLicenseCheckCommand } from './license/license-command';
 import { registerSbomExportCommand } from './sbom/sbom-command';
 import { EXCLUDED_FOLDERS_SETTING } from './project/vscode-excluded-folders';
 
-const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml,package.json,package-lock.json,npm-shrinkwrap.json}';
+const BUILD_FILE_GLOB = '**/{pom.xml,build.gradle,build.gradle.kts,settings.gradle,settings.gradle.kts,libs.versions.toml,package.json,package-lock.json,npm-shrinkwrap.json,pnpm-lock.yaml}';
 
 function buildToolOfUri(uri: vscode.Uri): BuildTool | undefined {
     return buildToolOfPath(vscode.workspace.asRelativePath(uri, false));
