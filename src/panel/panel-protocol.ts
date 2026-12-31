@@ -21,12 +21,13 @@ export type WebviewMessage =
     | { type: 'startOver' }
     | { type: 'checkCard'; index: number }
     | { type: 'checkProject' }
+    | { type: 'checkAllProjects' }
     | { type: 'setBuildTool'; buildTool: BuildTool }
     | { type: 'copy'; index: number }
     // Which item of which entry of the project check.
     | { type: 'ignoreFinding'; entry: number; item: number };
 
-const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver', 'checkProject'] as const;
+const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver', 'checkProject', 'checkAllProjects'] as const;
 
 type SimpleMessageType = typeof SIMPLE_MESSAGES[number];
 

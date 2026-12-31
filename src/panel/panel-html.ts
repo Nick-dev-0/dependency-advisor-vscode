@@ -61,6 +61,7 @@ export function createPanelHtml(options: PanelHtmlOptions): string {
         <p class="muted">Checks the dependencies of your project against OSV. Only the group, name and version of each one are sent.</p>
         <div class="button-row">
             <button id="check-project" type="button" class="secondary">Check project dependencies</button>
+            <button id="check-all-projects" type="button" class="secondary">Check all projects</button>
         </div>
         <div id="project-check" class="vulnerabilities" aria-live="polite"></div>
     </section>

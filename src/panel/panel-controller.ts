@@ -18,7 +18,7 @@ export type RecommendOutcome =
     | { kind: 'cancelled' }
     | { kind: 'failed'; message: string };
 
-export type VulnerabilityRequest = { kind: 'artifact'; groupId: string; artifactId: string; version: string } | { kind: 'project'; sameProject?: boolean };
+export type VulnerabilityRequest = { kind: 'artifact'; groupId: string; artifactId: string; version: string } | { kind: 'project'; sameProject?: boolean } | { kind: 'all-projects' };
 
 export type VulnerabilityOutcome =
     | { kind: 'result'; view: VulnerabilityView }
@@ -63,6 +63,8 @@ export class PanelController {
     private copyTargets: CopyTarget[] = [];
     // What the items of the last project check stand for, by entry and item.
     private projectFindings: IgnoredFinding[][] = [];
+    // Whether the shown findings came from a check of all projects, so that it is the one repeated.
+    private checkedAll = false;
     private disposed = false;
     private checking = false;
     private checkAbortController: AbortController | undefined;
@@ -118,6 +120,9 @@ export class PanelController {
             }
             case 'checkProject':
                 await this.check({ kind: 'project' }, { kind: 'project' });
+                return;
+            case 'checkAllProjects':
+                await this.check({ kind: 'project' }, { kind: 'all-projects' });
                 return;
             case 'ignoreFinding':
                 await this.ignoreFinding(this.projectFindings[message.entry]?.[message.item]);
@@ -259,7 +264,7 @@ export class PanelController {
 
         this.projectFindings = [];
         await this.actions.ignoreFinding(finding);
-        await this.check({ kind: 'project' }, { kind: 'project', sameProject: true });
+        await this.check({ kind: 'project' }, this.checkedAll ? { kind: 'all-projects' } : { kind: 'project', sameProject: true });
     }
 
     private async check(target: VulnerabilityTarget, request: VulnerabilityRequest): Promise<void> {
@@ -280,6 +285,7 @@ export class PanelController {
 
             if (outcome.kind === 'result') {
                 if (target.kind === 'project') {
+                    this.checkedAll = request.kind === 'all-projects';
                     this.projectFindings = outcome.view.entries.map(({ library, items }) => library === undefined ? [] : items.map(({ id }) => ({ ...library, id })));
                 }
 

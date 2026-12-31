@@ -834,5 +834,11 @@ suite('Panel ignoring a finding', () => {
 
         assert.deepStrictEqual(ignored, [{ groupId: 'g', artifactId: 'a', id: 'GHSA-aaaa-aaaa-aaaa' }]);
         assert.deepStrictEqual(requests, [{ kind: 'project' }, { kind: 'project', sameProject: true }]);
+
+        // After a check of all projects, ignoring a finding repeats that check.
+        requests.length = 0;
+        await controller.handle({ type: 'checkAllProjects' });
+        await controller.handle({ type: 'ignoreFinding', entry: 0, item: 0 });
+        assert.deepStrictEqual(requests, [{ kind: 'all-projects' }, { kind: 'all-projects' }]);
     });
 });
