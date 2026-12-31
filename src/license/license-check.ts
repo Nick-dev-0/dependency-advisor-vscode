@@ -94,6 +94,8 @@ export interface CheckedLicense {
     ids?: string[];
     // True when deps.dev could not be asked.
     failed: boolean;
+    // Set when the package is not installed, so there was nothing to read a license from.
+    absent?: boolean;
 }
 
 export async function lookUpLicenses(lookup: Pick<DepsDevLookup, 'getVersion'>, refs: readonly ProjectDependencyRef[], signal?: AbortSignal, onProgress?: (done: number, total: number) => void, readPom?: PomLicenseReader): Promise<CheckedLicense[]> {
@@ -151,6 +153,7 @@ export interface SortedLicenses {
     clashes: Array<{ entry: CheckedLicense; reason: string }>;
     look: CheckedLicense[];
     unknown: CheckedLicense[];
+    absent: CheckedLicense[];
     failed: CheckedLicense[];
 }
 
@@ -171,15 +174,16 @@ export function sortLicenses(checked: readonly CheckedLicense[], project: Projec
         review,
         clashes,
         look: checked.filter((entry) => asksMore(entry) && !review.includes(entry) && !clashing.has(entry)),
-        unknown: checked.filter((entry) => !entry.failed && entry.level === undefined),
+        unknown: checked.filter((entry) => !entry.failed && !entry.absent && entry.level === undefined),
+        absent: checked.filter((entry) => entry.absent),
         failed: checked.filter((entry) => entry.failed)
     };
 }
 
 // Puts what needs a look first. The libraries that need none are only counted.
 export function formatLicenseReport(checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number, source = 'Licenses come from deps.dev and from what each library declares in its POM.'): string[] {
-    const { review, clashes, look, unknown, failed } = sortLicenses(checked, project);
-    const rest = checked.length - review.length - clashes.length - look.length - unknown.length - failed.length;
+    const { review, clashes, look, unknown, absent, failed } = sortLicenses(checked, project);
+    const rest = checked.length - review.length - clashes.length - look.length - unknown.length - absent.length - failed.length;
     const section = (title: string, entries: readonly CheckedLicense[]): string[] =>
         entries.length === 0 ? [] : ['', title, ...entries.map(describe)];
 
@@ -191,6 +195,7 @@ export function formatLicenseReport(checked: readonly CheckedLicense[], project:
         ...(clashes.length === 0 ? [] : ['', 'Can clash with your license.', ...clashes.map(({ entry, reason }) => `${describe(entry)} ${reason}`)]),
         ...section('Worth a look. These have conditions of their own.', look),
         ...section('Unknown. Check these yourself.', unknown),
+        ...section('Not installed here, so no license could be read. Builds for other operating systems are the usual reason.', absent),
         ...section('Could not be looked up. Try again later.', failed),
         '',
         `${rest} of ${checked.length} libraries need no attention for your project license.`,

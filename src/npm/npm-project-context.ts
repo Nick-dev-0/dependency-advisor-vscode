@@ -26,7 +26,7 @@ export interface NpmProjectSource {
     lockfileFolder: string;
 }
 
-interface Target {
+export interface PackageTarget {
     key: string;
     name: string;
     version?: string;
@@ -40,7 +40,7 @@ function nameFromKey(key: string): string {
 }
 
 // Finds a dependency the way Node does, in the node_modules of the package's folder and then of the folders above it.
-function resolveDependency(entries: ReadonlyMap<string, NpmLockEntry>, fromKey: string, name: string): Target | undefined {
+function resolveDependency(entries: ReadonlyMap<string, NpmLockEntry>, fromKey: string, name: string): PackageTarget | undefined {
     const outside = fromKey.startsWith('../');
 
     for (let directory = fromKey; ;) {
@@ -75,17 +75,80 @@ function scopeOfRank(rank: Rank | undefined): string | undefined {
     return rank === RANKS.dev ? 'dev' : rank === RANKS.optional ? 'optional' : undefined;
 }
 
+// What a lockfile says about the installed packages, in a form that does not depend on who wrote it.
+export interface PackageGraph {
+    tool: 'npm' | 'pnpm';
+    projectKey: string;
+    // Follows a dependency of the package with this key. Nothing when the lockfile does not have it.
+    resolve(fromKey: string, name: string): PackageTarget | undefined;
+    declaredOf(key: string): ReadonlyMap<string, { kind: NpmDependencyKind }> | undefined;
+    infoOf(key: string): { name: string; version?: string; licenses: readonly string[] };
+    // True for a folder outside the project, whose own dependencies the lockfile may not have.
+    isOutside(key: string): boolean;
+    // The names of the person's own packages.
+    ownNames: ReadonlySet<string>;
+    // True when package.json changed after the lockfile was written.
+    stale: boolean;
+    // Names that are allowed to be missing, because an override can remove a dependency.
+    mayBeMissing: ReadonlySet<string>;
+}
+
+export interface PackageProjectSource {
+    manifest: NpmManifest;
+    folderName: string;
+    lockfileName: string;
+    lockfileFolder: string;
+    // Set for a pnpm project at the root of a workspace, where adding a package needs to say so.
+    workspaceRoot?: boolean;
+    // Set for pnpm, see NpmLicenses.
+    pnpmFolders?: readonly string[];
+}
+
 export function createNpmProject(source: NpmProjectSource): NpmProject {
-    const { manifest, entries, projectKey, lockfileName } = source;
+    const { manifest, entries, projectKey } = source;
+    // Local folders that are linked into the project are the person's own code.
+    const ownNames = new Set<string>();
+
+    for (const [key, entry] of entries) {
+        if (entry.linkTarget !== undefined) {
+            ownNames.add(entries.get(entry.linkTarget)?.name ?? nameFromKey(key));
+        }
+    }
+
+    const locked = entries.get(projectKey)?.declared;
+    const stale = locked === undefined
+        || locked.size !== manifest.declared.size
+        || [...manifest.declared].some(([dependency, { spec, kind }]) => locked.get(dependency)?.spec !== spec || locked.get(dependency)?.kind !== kind);
+
+    return createPackageProject(source, {
+        tool: 'npm',
+        projectKey,
+        resolve: (fromKey, name) => resolveDependency(entries, fromKey, name),
+        declaredOf: (key) => entries.get(key)?.declared,
+        infoOf: (key) => {
+            const entry = entries.get(key);
+
+            return { name: entry?.name ?? nameFromKey(key), ...(entry?.version === undefined ? {} : { version: entry.version }), licenses: entry?.licenses ?? [] };
+        },
+        isOutside: (key) => key.startsWith('../'),
+        ownNames,
+        stale,
+        mayBeMissing: new Set()
+    });
+}
+
+export function createPackageProject(source: PackageProjectSource, graph: PackageGraph): NpmProject {
+    const { manifest, lockfileName } = source;
+    const { tool, projectKey, ownNames } = graph;
     const missing = new Set<string>();
     let missingOutside = false;
 
-    const resolve = (fromKey: string, name: string, kind: NpmDependencyKind): Target | undefined => {
-        const target = resolveDependency(entries, fromKey, name);
+    const resolve = (fromKey: string, name: string, kind: NpmDependencyKind): PackageTarget | undefined => {
+        const target = graph.resolve(fromKey, name);
 
         // Optional and peer dependencies may be left out on purpose.
-        if (target === undefined && (kind === 'prod' || (kind === 'dev' && fromKey === projectKey))) {
-            if (fromKey.startsWith('../')) {
+        if (target === undefined && !graph.mayBeMissing.has(name) && (kind === 'prod' || (kind === 'dev' && fromKey === projectKey))) {
+            if (graph.isOutside(fromKey)) {
                 missingOutside = true;
             } else {
                 missing.add(name);
@@ -113,7 +176,7 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
         starts.forEach(visit);
 
         for (let index = 0; index < queue.length; index++) {
-            for (const [name, { kind }] of entries.get(queue[index])?.declared ?? []) {
+            for (const [name, { kind }] of graph.declaredOf(queue[index]) ?? []) {
                 // The development dependencies of a dependency are not installed for this project.
                 if (kind === 'dev') {
                     continue;
@@ -141,18 +204,18 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
     rankFrom(startsOf('dev'), RANKS.dev);
 
     // The same version can be installed in several places, and all of them count the same.
-    const versionKey = (target: Target): string => `${target.name}@${target.version ?? ''}`;
+    const versionKey = (target: PackageTarget): string => `${target.name}@${target.version ?? ''}`;
     const versionRanks = new Map<string, Rank>();
 
     for (const [key, rank] of ranks) {
-        const entry = entries.get(key);
-        const id = versionKey({ key, name: entry?.name ?? nameFromKey(key), version: entry?.version });
+        const { name, version } = graph.infoOf(key);
+        const id = versionKey({ key, name, version });
         const known = versionRanks.get(id);
 
         versionRanks.set(id, known === undefined || rank < known ? rank : known);
     }
 
-    const createNode = (target: Target): ProjectDependencyNode => {
+    const createNode = (target: PackageTarget): ProjectDependencyNode => {
         const scope = scopeOfRank(versionRanks.get(versionKey(target)));
 
         // npm has no groupId. It stays empty, which no Maven or Gradle library can have, and the whole package name is the artifactId.
@@ -182,7 +245,7 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
     for (let index = 0; index < queue.length; index++) {
         const { key, node, top, depth } = queue[index];
 
-        for (const [name, { kind }] of entries.get(key)?.declared ?? []) {
+        for (const [name, { kind }] of graph.declaredOf(key) ?? []) {
             const target = kind === 'dev' ? undefined : resolve(key, name, kind);
 
             if (target === undefined) {
@@ -200,15 +263,6 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
         }
     }
 
-    // Local folders that are linked into the project are the person's own code.
-    const ownNames = new Set<string>();
-
-    for (const [key, entry] of entries) {
-        if (entry.linkTarget !== undefined) {
-            ownNames.add(entries.get(entry.linkTarget)?.name ?? nameFromKey(key));
-        }
-    }
-
     const declaredDependencies: DeclaredProjectDependency[] = direct.map(({ name, kind, target }) => ({
         groupId: '',
         // For an alias this is the real package, which is the one that is installed.
@@ -219,13 +273,8 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
     }));
     const name = manifest.name ?? source.folderName;
     const warnings: string[] = [];
-    const locked = entries.get(projectKey)?.declared;
-    const stale = locked === undefined
-        || locked.size !== manifest.declared.size
-        || [...manifest.declared].some(([dependency, { spec, kind }]) => locked.get(dependency)?.spec !== spec || locked.get(dependency)?.kind !== kind);
-
-    if (stale) {
-        warnings.push(`package.json and ${lockfileName} do not match. Run npm install, then inspect again.`);
+    if (graph.stale) {
+        warnings.push(`package.json and ${lockfileName} do not match. Run ${tool} install, then inspect again.`);
     }
 
     if (missing.size > 0) {
@@ -239,12 +288,12 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
     const packages = new Map<string, { licenses: readonly string[]; folder: string }>();
 
     for (const key of ranks.keys()) {
-        const entry = entries.get(key);
-        const id = `${entry?.name ?? nameFromKey(key)}@${entry?.version ?? ''}`;
+        const { name: packageName, version, licenses } = graph.infoOf(key);
+        const id = `${packageName}@${version ?? ''}`;
 
         // The same version can be installed twice. A copy that states its license is preferred.
         if ((packages.get(id)?.licenses.length ?? 0) === 0) {
-            packages.set(id, { licenses: entry?.licenses ?? [], folder: key });
+            packages.set(id, { licenses, folder: key });
         }
     }
 
@@ -259,8 +308,8 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
         managedDependencyCount: 0,
         javaConfiguration: 'not-applicable',
         warnings,
-        snippetStyle: { buildTool: 'npm' },
-        npmLicenses: { root: source.lockfileFolder, packages, project: manifest.licenses },
+        snippetStyle: tool === 'pnpm' ? { buildTool: 'npm', manager: 'pnpm', ...(source.workspaceRoot ? { workspaceRoot: true } : {}) } : { buildTool: 'npm' },
+        npmLicenses: { root: source.lockfileFolder, packages, project: manifest.licenses, ...(source.pnpmFolders === undefined ? {} : { pnpmFolders: source.pnpmFolders }) },
         ...(ownNames.size === 0 ? {} : { ownModules: [...ownNames].map((own) => `:${own}`) })
     };
 
@@ -274,7 +323,7 @@ export function createNpmProject(source: NpmProjectSource): NpmProject {
         return `    ${label}${alias}${note}`;
     });
     const description = [
-        `npm project. ${name}${manifest.version === undefined ? '' : ` ${manifest.version}`}`,
+        `${tool} project. ${name}${manifest.version === undefined ? '' : ` ${manifest.version}`}`,
         `  Read from ${lockfileName} without running any command.`,
         `  Dependencies. ${direct.length} direct and ${libraries.length} installed in total, ${developmentOnly} of them only for development.`,
         ...listed,

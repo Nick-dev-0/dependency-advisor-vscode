@@ -97,13 +97,13 @@ suite('npm project reader', () => {
         assert.strictEqual(await hasNpmDependencies([path.join(root, 'package.json')]), false);
     });
 
-    test('says that pnpm and Yarn are not supported', async () => {
-        await write('pnpm-lock.yaml', 'lockfileVersion: 9');
+    test('says that Yarn is not supported', async () => {
+        await write('yarn.lock', '# yarn lockfile v1');
         await write('web/package.json', APP);
 
         const result = await readAll('web/package.json');
 
-        assert.deepStrictEqual(result.problems.map((problem) => [problem.message, problem.needsInstall]), [['pnpm projects are not supported yet.', false]]);
+        assert.deepStrictEqual(result.problems.map((problem) => [problem.message, problem.needsInstall]), [['Yarn projects are not supported yet.', false]]);
     });
 
     test('reports an old lockfile and a broken package.json', async () => {

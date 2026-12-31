@@ -14,6 +14,24 @@ export interface WorkspaceInspectionOptions extends MavenProjectInspectionOption
     buildTools?: readonly BuildTool[];
 }
 
+function describeNpmProblems(problems: readonly NpmProblem[]): string {
+    const waiting = problems.filter((problem) => problem.needsInstall);
+
+    if (waiting.length === 0) {
+        const kind = problems.every((problem) => problem.tool === 'pnpm') ? 'a pnpm' : 'an npm';
+
+        return `Dependency Advisor could not read ${kind} project. See the Dependency Advisor Output channel for the reason.`;
+    }
+
+    if (waiting.every((problem) => problem.tool === 'pnpm')) {
+        return 'Dependency Advisor needs an up to date pnpm-lock.yaml to read a pnpm project. Run pnpm install, then inspect again.';
+    }
+
+    return waiting.every((problem) => problem.tool === 'npm')
+        ? 'Dependency Advisor needs an up to date package-lock.json to read an npm project. Run npm install, then inspect again.'
+        : 'Dependency Advisor needs up to date lockfiles to read these projects. See the Dependency Advisor Output channel for what to run.';
+}
+
 // Reads the Maven projects first, then the Gradle projects and then the npm projects.
 export async function inspectWorkspace(outputChannel: vscode.OutputChannel, projectContextStore: ProjectContextStore, options: WorkspaceInspectionOptions = {}): Promise<InspectionOutcome> {
     const buildTools = options.buildTools ?? BUILD_TOOLS;
@@ -69,9 +87,7 @@ export async function inspectWorkspace(outputChannel: vscode.OutputChannel, proj
         }
 
         if (npmProblems.length > 0) {
-            void vscode.window.showWarningMessage(npmProblems.some((problem) => problem.needsInstall)
-                ? 'Dependency Advisor needs an up to date package-lock.json to read an npm project. Run npm install, then inspect again.'
-                : 'Dependency Advisor could not read an npm project. See the Dependency Advisor Output channel for the reason.');
+            void vscode.window.showWarningMessage(describeNpmProblems(npmProblems));
         }
     }
 

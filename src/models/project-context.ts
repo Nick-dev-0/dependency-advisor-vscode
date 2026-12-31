@@ -7,6 +7,8 @@ export interface NpmLicenses {
     packages: ReadonlyMap<string, { licenses: readonly string[]; folder: string }>;
     // What package.json says about the project itself.
     project: readonly string[];
+    // Set for pnpm. The folders whose node_modules are searched, since pnpm does not say where a package is.
+    pnpmFolders?: readonly string[];
 }
 
 // A dependency tree entry. The Maven tree node type fits this shape, so Maven trees can be used as they are.
@@ -46,7 +48,8 @@ export interface KnownDirectDependency {
 export type SnippetStyle =
     | { buildTool: 'maven' }
     | { buildTool: 'gradle'; dsl: 'kotlin' | 'groovy'; versionCatalog: boolean }
-    | { buildTool: 'npm' };
+    // The same packages can be installed by npm or pnpm, which add them with different commands.
+    | { buildTool: 'npm'; manager?: 'pnpm'; workspaceRoot?: boolean };
 
 // A library that other modules of the same build use and this one does not declare.
 export interface SiblingDependency {

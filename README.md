@@ -4,13 +4,13 @@
 
 # Dependency Advisor
 
-Dependency Advisor is a Visual Studio Code extension for understanding the dependencies a software project already has and for discovering new ones. It supports Maven, Gradle and npm projects. It maps direct and transitive dependencies, checks them for known vulnerabilities and licenses, and can recommend dependencies from a plain description of what you need. For Java projects it also checks the bytecode of the resolved JARs against your project's Java target and searches Maven Central for artifacts and versions.
+Dependency Advisor is a Visual Studio Code extension for understanding the dependencies a software project already has and for discovering new ones. It supports Maven, Gradle, npm and pnpm projects. It maps direct and transitive dependencies, checks them for known vulnerabilities and licenses, and can recommend dependencies from a plain description of what you need. For Java projects it also checks the bytecode of the resolved JARs against your project's Java target and searches Maven Central for artifacts and versions.
 
 The goal is to help developers of all experience levels make more informed decisions when adding and managing dependencies, by bringing project configuration, resolved dependency data and package information together in one place.
 
 The guiding idea is that the model proposes and ordinary code verifies. Everything that is recommended has been looked up on Maven Central or the npm registry, and every claim that the project already has something is checked against your real dependency tree.
 
-**This project is under active development.** pnpm and Yarn projects are not supported yet.
+**This project is under active development.** Yarn projects are not supported yet.
 
 ## Table of contents
 
@@ -76,15 +76,16 @@ The guiding idea is that the model proposes and ordinary code verifies. Everythi
 - A project without a Gradle Wrapper and with no installed Gradle is skipped with a note.
 - When a workspace has both Maven and Gradle projects, the panel shows a **Build tool** dropdown so you choose which one recommendations and checks use. Only the chosen build tool is run, and the other one is left alone until you choose it. The dropdown follows the workspace, so it appears or goes away when you add or delete a `pom.xml` or a Gradle build file.
 
-### npm project inspection
+### npm and pnpm project inspection
 
-- Reads `package.json` and `package-lock.json` or `npm-shrinkwrap.json`. No command is run and nothing is installed, so it also works in an untrusted workspace.
-- Lists the direct dependencies and counts everything installed, with what is only used for development counted apart. npm workspaces and aliases are understood.
-- Needs a lockfile from npm 7 or newer. Without one you are asked to run `npm install`.
-- pnpm and Yarn projects are not supported yet.
+- Reads `package.json` with `package-lock.json`, `npm-shrinkwrap.json` or `pnpm-lock.yaml`. No command is run and nothing is installed, so it also works in an untrusted workspace.
+- Lists the direct dependencies and counts everything installed, with what is only used for development counted apart. Workspaces and aliases are understood.
+- Needs a lockfile from npm 7 or pnpm 8 or newer. Without one you are asked to run `npm install` or `pnpm install`.
+- When a folder has both an npm and a pnpm lockfile, the tool named by `packageManager` in `package.json` decides. Without it, the one that installed `node_modules` does.
+- Yarn projects are not supported yet.
 - Checks every installed package against OSV, with a newer release to move to where one exists. Warnings are added to the lines of `package.json`. Malicious package reports count as critical.
 - Finding newer releases sends the names of the vulnerable packages to `registry.npmjs.org`, after you agree once.
-- The license check reads the lockfile and `node_modules`, so nothing is sent and there is nothing to agree to. Lockfiles from npm 7 and 8 hold no licenses, so the packages have to be installed.
+- The license check reads the lockfile and `node_modules`, so nothing is sent and there is nothing to agree to. pnpm lockfiles and lockfiles from npm 7 and 8 hold no licenses, so the packages have to be installed. For pnpm, packages that are not installed on your computer, such as builds for other operating systems, are listed apart.
 - Recommendations suggest npm packages. See [AI assisted recommendations](#ai-assisted-recommendations) for how they differ.
 
 ### Dependency JAR inspection and Java bytecode compatibility
@@ -102,7 +103,7 @@ For the runtime classpath of a Maven project, and the compile, runtime and test 
 
 ### License check
 
-**Dependency Advisor: Check Dependency Licenses** writes the license of every dependency of a project to the Output channel. For Maven and Gradle they are looked up on `api.deps.dev`. For npm they are read from your own files, and the points below about deps.dev do not apply.
+**Dependency Advisor: Check Dependency Licenses** writes the license of every dependency of a project to the Output channel. For Maven and Gradle they are looked up on `api.deps.dev`. For npm and pnpm they are read from your own files, and the points below about deps.dev do not apply.
 
 - Compares them with the license in the project's `LICENSE` or `COPYING` file. Without a file, the license declared in `package.json` or a POM is used. Without a recognised one, the project is treated as permissive.
 - When your project uses the GPL or AGPL, it also names libraries whose license does not usually combine with it, following the [GNU license list](https://www.gnu.org/licenses/license-list.html). Apache 2.0 with GPL 2 is one example. Development tools are left out of this.
@@ -117,7 +118,7 @@ For the runtime classpath of a Maven project, and the compile, runtime and test 
 **Dependency Advisor: Export SBOM** saves a list of everything a project depends on to a file you choose. It uses [CycloneDX](https://cyclonedx.org/) 1.6 JSON, a standard format that security and license tools can read.
 
 - Lists each library with its version, package URL and what depends on it. Test and development libraries are marked as excluded from runtime.
-- For npm it adds the licenses from your lockfile and `node_modules`. Maven and Gradle exports have no licenses.
+- For npm and pnpm it adds the licenses it finds in your own files. Maven and Gradle exports have no licenses.
 - Nothing is sent anywhere. The file is built from the inspection.
 - Includes the modules of your own build, so read the file before sharing it.
 - For Maven and Gradle a library that several others use may be linked under only one of them, as the build tool's tree lists it.
@@ -147,7 +148,7 @@ Describe what you need in your own words, for example `parse CSV files` or `stor
 3. **Check the facts.** Each candidate is compared with your project. It is marked as a direct dependency, a transitive dependency or not present, and the version your project already manages is used when there is one. The newest release, its date and the number of releases are shown.
 4. **Rank.** The model picks from the real candidates only, and its answer is validated before it is used.
 
-For an npm project the same steps run against the npm registry. Suggested names and search terms go to `registry.npmjs.org`, after you agree once. Packages that do not exist, are deprecated, are flagged as insecure by the registry or have no stable release are left out. Each card shows the license, the downloads in the last month and whether TypeScript types are included. The Java compatibility and deps.dev points below are for Maven and Gradle only.
+For an npm or pnpm project the same steps run against the npm registry. Suggested names and search terms go to `registry.npmjs.org`, after you agree once. Packages that do not exist, are deprecated, are flagged as insecure by the registry or have no stable release are left out. Each card shows the license, the downloads in the last month and whether TypeScript types are included. The Java compatibility and deps.dev points below are for Maven and Gradle only.
 
 ### What you get
 
@@ -208,7 +209,7 @@ Dependency Advisor never edits your project files. Copy the snippet from a card 
 
 **Gradle with a Kotlin or Groovy build script.** Paste the line inside `dependencies { }` in `build.gradle.kts` or `build.gradle`. The scope becomes a configuration. Compile is `implementation`, runtime is `runtimeOnly`, provided is `compileOnly` and test is `testImplementation`. The version is left out only when a platform that your build declares manages it.
 
-**npm.** Run the `npm install` command in the folder of your `package.json`. It includes `--save-dev` for a package that is only needed for development.
+**npm and pnpm.** Run the command in the folder of your `package.json`. For npm it is `npm install`, with `--save-dev` for a package that is only needed for development. For pnpm it is `pnpm add`, with `-D` for development and `-w` at the root of a workspace.
 
 **Gradle with a version catalog.** When the project has `gradle/libs.versions.toml`, the snippet has two parts. Add the lines under `[versions]` and `[libraries]` in the catalog, then add the line that uses it to your build script. The alias is made from the artifact name, so check that it does not already exist in your catalog.
 
@@ -356,7 +357,7 @@ Timings are from one development machine and vary between runs.
 - **npm release lookups** send only the names of vulnerable npm packages to `registry.npmjs.org`, after you agree once. No AI model is involved.
 - **npm recommendations** send the search words and package names that the model chose to `registry.npmjs.org`, after you agree once. Nothing else about your project is sent to it.
 - **Package health lookups** send only the group, name and version of each recommended library to `api.deps.dev`, after you agree once. No AI model is involved.
-- **License checks** for Maven and Gradle send only the group, name and version of the project's dependencies to `api.deps.dev`, after you agree once. When a license is not recognised there, the library's POM is downloaded from Maven Central. No AI model is involved. License checks for npm read local files and send nothing.
+- **License checks** for Maven and Gradle send only the group, name and version of the project's dependencies to `api.deps.dev`, after you agree once. When a license is not recognised there, the library's POM is downloaded from Maven Central. No AI model is involved. License checks for npm and pnpm read local files and send nothing.
 - **Java compatibility checks** download JARs from Maven Central, up to 40 MB each. Nothing about your project is sent.
 - **Maven is never run without your approval.**
 
@@ -432,7 +433,7 @@ Dependency Advisor is being developed incrementally. Future improvements include
 
 - Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
-- Support for pnpm and Yarn.
+- Support for Yarn.
 - Support for development environments beyond VS Code.
 
 These are planned capabilities and are not currently implemented.

@@ -10,7 +10,7 @@ export const BUILD_TOOL_LABELS: Record<BuildTool, string> = {
 };
 
 const GRADLE_FILE_NAMES = new Set(['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'libs.versions.toml']);
-const NPM_FILE_NAMES = new Set(['package.json', 'package-lock.json', 'npm-shrinkwrap.json']);
+const NPM_FILE_NAMES = new Set(['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml']);
 // Installed packages and build output hold package.json files that are not projects of the person.
 const NPM_IGNORED_FOLDERS = ['node_modules', '.gradle', '.vscode-test', 'build', 'buildSrc', 'dist', 'out', 'target'];
 

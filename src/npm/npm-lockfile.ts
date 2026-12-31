@@ -26,6 +26,10 @@ export interface NpmManifest {
     declared: NpmDeclared;
     licenses: string[];
     hasWorkspaces: boolean;
+    // Every range written for a name. declared keeps one, and pnpm can have locked another.
+    specs: ReadonlyMap<string, readonly string[]>;
+    // The tool the project says it is managed with, such as pnpm.
+    packageManager?: string;
 }
 
 export interface NpmLockEntry {
@@ -92,6 +96,29 @@ function readIdentity(source: Record<string, unknown>): { name?: string; version
     };
 }
 
+function readSpecs(source: Record<string, unknown>): Map<string, string[]> {
+    const specs = new Map<string, string[]>();
+
+    for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
+        const values = source[section];
+
+        for (const [name, spec] of isObject(values) ? Object.entries(values) : []) {
+            if (isPackageName(name) && typeof spec === 'string') {
+                specs.set(name, [...(specs.get(name) ?? []), spec]);
+            }
+        }
+    }
+
+    return specs;
+}
+
+// Written as name@version, such as pnpm@10.1.0.
+function readPackageManager(value: unknown): { packageManager?: string } {
+    const name = typeof value === 'string' ? /^(npm|pnpm|yarn)@/.exec(value)?.[1] : undefined;
+
+    return name === undefined ? {} : { packageManager: name };
+}
+
 // The license field is an SPDX expression. Old packages use an object or a list of objects instead.
 export function readNpmLicenses(source: Record<string, unknown>): string[] {
     const value = source.license ?? source.licenses;
@@ -110,7 +137,14 @@ export function parseNpmManifest(text: string): NpmManifest | undefined {
 
     return source === undefined
         ? undefined
-        : { ...readIdentity(source), declared: readDeclared(source), licenses: readNpmLicenses(source), hasWorkspaces: source.workspaces !== undefined };
+        : {
+            ...readIdentity(source),
+            ...readPackageManager(source.packageManager),
+            declared: readDeclared(source),
+            specs: readSpecs(source),
+            licenses: readNpmLicenses(source),
+            hasWorkspaces: source.workspaces !== undefined
+        };
 }
 
 export function parseNpmLockfile(text: string): NpmLockfile {

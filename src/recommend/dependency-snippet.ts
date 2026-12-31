@@ -98,16 +98,21 @@ function createGradleSnippet(groupId: string, artifactId: string, version: strin
         : `${configuration} '${groovyString(coordinate)}'`;
 }
 
-// The command the person would run. npm writes the version range into package.json itself.
-function createNpmSnippet(name: string, version: string | undefined, scope: DependencyScope): string {
+// The command the person would run. npm and pnpm write the version range into package.json themselves.
+function createNpmSnippet(name: string, version: string | undefined, scope: DependencyScope, style: Extract<SnippetStyle, { buildTool: 'npm' }>): string {
     const target = version === undefined ? name : `${name}@${version}`;
+
+    if (style.manager === 'pnpm') {
+        // Older pnpm releases refuse to add to the root of a workspace unless told to.
+        return `pnpm add ${style.workspaceRoot ? '-w ' : ''}${scope === 'test' ? '-D ' : ''}${target}`;
+    }
 
     return `npm install ${scope === 'test' ? '--save-dev ' : ''}${target}`;
 }
 
 export function createDependencySnippet(groupId: string, artifactId: string, version: string | undefined, scope: DependencyScope, style: SnippetStyle = MAVEN_STYLE, catalogLibrary?: CatalogLibrary): string {
     if (style.buildTool === 'npm') {
-        return createNpmSnippet(artifactId, version, scope);
+        return createNpmSnippet(artifactId, version, scope, style);
     }
 
     return style.buildTool === 'gradle'
