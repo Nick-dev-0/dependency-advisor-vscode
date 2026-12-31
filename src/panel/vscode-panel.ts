@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { ProviderError, isProviderError } from '../ai/chat-provider';
 import { prepareChatProvider } from '../ai/chat-provider-factory';
@@ -26,7 +27,9 @@ import { adviseUpgrades } from '../security/upgrade-advice';
 import type { ProjectDependencies } from '../security/project-dependencies';
 import { VulnerabilityCache } from '../security/vulnerability-cache';
 import { checkVulnerabilities } from '../security/vulnerability-check';
-import { createArtifactView, createProjectView, formatVulnerabilityLines } from '../security/vulnerability-display';
+import { createArtifactView, createProjectView, createWorkspaceView, formatVulnerabilityLines } from '../security/vulnerability-display';
+import type { CheckedProject } from '../security/vulnerability-display';
+import { listProjects, reportForProject, uniqueCoordinates } from '../security/check-all-projects';
 import type { StateStore } from '../ai/ai-consent';
 import { recommendDependencies } from '../recommend/dependency-advisor';
 import { describeSummarySize } from '../recommend/summary-limit';
@@ -65,6 +68,108 @@ function createActions(options: PanelOptions): PanelActions {
     const osv = new OsvClient();
     const cache = new VulnerabilityCache(options.state);
     let lastChecked: ProjectContext | undefined;
+
+    // Every library version is asked about once. Ignored findings, advice and warnings are still worked out for each project.
+    const checkAllProjects = async (signal: AbortSignal): Promise<VulnerabilityOutcome> => {
+        if (!await options.ensureProjectContext(undefined)) {
+            return { kind: 'failed', message: 'The projects could not be inspected. See the Dependency Advisor Output channel for details.' };
+        }
+
+        const contexts = options.projectContextStore.getAll();
+        const projects = listProjects(contexts, (buildFile) => vscode.workspace.asRelativePath(path.dirname(buildFile)));
+        const coordinates = uniqueCoordinates(projects);
+
+        if (coordinates.length === 0) {
+            return { kind: 'failed', message: projects.length === 0 ? 'No project could be read. See the Dependency Advisor Output channel for details.' : 'The projects have no dependencies to check.' };
+        }
+
+        if (signal.aborted) {
+            return { kind: 'cancelled' };
+        }
+
+        try {
+            const found = await raceWithAbort(checkVulnerabilities(osv, coordinates, { cache, signal }), signal, () => new OsvError('The check was cancelled.'));
+            const own = options.ignoredFindings.list();
+            const otherNotes = new Set<string>();
+            const checked: CheckedProject[] = [];
+            let npm: NpmRegistryClient | undefined;
+            let npmAsked = false;
+            let marked = 0;
+            let notPlaced = 0;
+
+            for (const { name, buildFile, context, project } of projects) {
+                const shared = await readSharedIgnoreList(sharedIgnoreFolder(buildFile), vscode.workspace.isTrusted);
+                const part = reportForProject(found, project, shared.findings, own);
+                let advice: Map<string, string[]> | undefined;
+
+                shared.notes.forEach((note) => otherNotes.add(note));
+
+                if (part.report.checks.some((check) => check.status === 'checked' && check.vulnerabilities.length > 0)) {
+                    // Advice is an extra, so a problem with it never loses the result of the check.
+                    try {
+                        if (context.buildTool === 'npm' && !npmAsked) {
+                            npmAsked = true;
+                            npm = await ensureNpmRegistryConsent(ai.consent, (disclosure) => ai.ui.confirmDisclosure(disclosure)) ? new NpmRegistryClient() : undefined;
+
+                            if (npm === undefined) {
+                                otherNotes.add('Newer releases were not looked up, because you did not allow the npm registry.');
+                            }
+                        }
+
+                        advice = await raceWithAbort(
+                            adviseUpgrades(createUpgradeAdviceDependencies(osv, options.state, context.buildTool === 'npm' ? npm : undefined), part.report, project.dependencies, {
+                                cache,
+                                ignored: [...shared.findings, ...own],
+                                signal,
+                                ...(context.javaTargetVersion === undefined ? {} : { javaTarget: context.javaTargetVersion }),
+                                otherVersions: collectOtherVersions(contexts.values(), context)
+                            }),
+                            signal,
+                            () => new OsvError('The check was cancelled.')
+                        );
+                    } catch (error) {
+                        if (signal.aborted) {
+                            return { kind: 'cancelled' };
+                        }
+
+                        outputChannel.appendLine(`Upgrade advice could not be worked out for ${name}. ${error instanceof Error ? error.message : String(error)}`);
+                    }
+                }
+
+                const warnings = await options.buildFileWarnings.show(buildFile, context, project, part.report, advice);
+
+                marked += warnings.marked;
+                notPlaced += warnings.notPlaced;
+                checked.push({ name, project, ...part, ...(advice === undefined ? {} : { advice }) });
+            }
+
+            const view = createWorkspaceView(checked);
+
+            view.notes.push(...otherNotes);
+
+            if (marked > 0) {
+                view.notes.push('Warnings were added to your build files. See the Problems panel.');
+            }
+
+            if (notPlaced > 0) {
+                view.notes.push('Some findings could not be matched to a line of a build file.');
+            }
+
+            formatVulnerabilityLines('All projects', view).forEach((line) => outputChannel.appendLine(line));
+
+            return { kind: 'result', view };
+        } catch (error) {
+            if (signal.aborted) {
+                return { kind: 'cancelled' };
+            }
+
+            const message = error instanceof Error ? error.message : 'Something went wrong.';
+
+            outputChannel.appendLine(`Vulnerability check failed. ${message}`);
+
+            return { kind: 'failed', message: `The check could not be completed. ${message}` };
+        }
+    };
 
     return {
         async readStatus() {
@@ -143,6 +248,10 @@ function createActions(options: PanelOptions): PanelActions {
         async checkVulnerabilities(request, signal, buildTool): Promise<VulnerabilityOutcome> {
             if (!await ensureOsvConsent(ai.consent, (disclosure) => ai.ui.confirmDisclosure(disclosure))) {
                 return { kind: 'declined' };
+            }
+
+            if (request.kind === 'all-projects') {
+                return checkAllProjects(signal);
             }
 
             let coordinates: OsvCoordinate[];

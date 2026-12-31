@@ -19,6 +19,7 @@
         message: byId('message'),
         results: byId('results'),
         checkProject: byId('check-project'),
+        checkAllProjects: byId('check-all-projects'),
         projectCheck: byId('project-check'),
         buildToolSection: byId('build-tool-section'),
         buildTool: byId('build-tool')
@@ -59,6 +60,7 @@
         elements.setUp.disabled = busy;
         elements.openSettings.disabled = busy;
         elements.checkProject.disabled = busy || checking;
+        elements.checkAllProjects.disabled = busy || checking;
         elements.buildTool.disabled = busy || checking;
 
         for (const button of document.querySelectorAll('.check-button')) {
@@ -214,7 +216,14 @@
     function renderVulnerabilityView(view, canIgnore) {
         const nodes = [create('p', 'summary', view.headline)];
 
+        let group;
+
         for (const [entryIndex, entry] of view.entries.entries()) {
+            if (entry.group !== group) {
+                group = entry.group;
+                nodes.push(create('h3', 'project-group', group));
+            }
+
             const node = create('article', 'vulnerability-entry');
 
             node.appendChild(create('h4', undefined, entry.title));
@@ -395,6 +404,11 @@
     elements.checkProject.addEventListener('click', () => {
         if (!busy && !checking) {
             vscode.postMessage({ type: 'checkProject' });
+        }
+    });
+    elements.checkAllProjects.addEventListener('click', () => {
+        if (!busy && !checking) {
+            vscode.postMessage({ type: 'checkAllProjects' });
         }
     });
     elements.startOver.addEventListener('click', () => vscode.postMessage({ type: 'startOver' }));
