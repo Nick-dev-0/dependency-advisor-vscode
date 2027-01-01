@@ -4,10 +4,13 @@ import { MAX_LOCKFILE_BYTES, MAX_MANIFEST_BYTES, parseNpmLockfile, parseNpmManif
 import type { NpmLockfile, NpmManifest } from './npm-lockfile';
 import { createNpmProject } from './npm-project-context';
 import type { NpmProject } from './npm-project-context';
+import { isBerryLockfile, parseBerryLockfile } from './yarn-berry-lockfile';
+import type { BerryLockfile } from './yarn-berry-lockfile';
+import { createBerryProject } from './yarn-berry-project-context';
 import { parseYarnLockfile } from './yarn-lockfile';
 import type { YarnLockfile } from './yarn-lockfile';
 import { createYarnProject } from './yarn-project-context';
-import { readYarnFolders } from './yarn-workspace';
+import { readFolderManifests, readYarnFolders } from './yarn-workspace';
 import { parsePnpmLockfile } from './pnpm-lockfile';
 import type { PnpmLockfile } from './pnpm-lockfile';
 import { createPnpmProject } from './pnpm-project-context';
@@ -50,7 +53,7 @@ export interface NpmReadResult {
 type FoundLockfile = { name: string; folder: string } & (
     | { tool: 'npm'; lockfile: NpmLockfile }
     | { tool: 'pnpm'; lockfile: PnpmLockfile }
-    | { tool: 'yarn'; lockfile: YarnLockfile; members: ReadonlyMap<string, NpmManifest>; linked: ReadonlyMap<string, NpmManifest> }
+    | { tool: 'yarn'; lockfile: YarnLockfile | BerryLockfile; members: ReadonlyMap<string, NpmManifest>; linked: ReadonlyMap<string, NpmManifest> }
 );
 
 // Nothing when there is no file. The size is checked first, and only a normal file is read.
@@ -103,7 +106,7 @@ function listsFolder(found: FoundLockfile, key: string): boolean {
         return found.lockfile.ok && found.lockfile.importers.has(key);
     }
 
-    return found.lockfile.ok && (key === '' || found.members.has(key));
+    return found.lockfile.ok && (key === '' || ('format' in found.lockfile ? found.lockfile.workspaces.has(key) : found.members.has(key)));
 }
 
 // For a folder with lockfiles of several tools. The one that package.json names wins, then one that installed node_modules.
@@ -145,8 +148,12 @@ function localPackageFolders(found: FoundLockfile): Set<string> {
     }
 
     if (found.tool === 'yarn' && found.lockfile.ok) {
-        for (const { directory } of [...found.lockfile.folders.values()].flat()) {
-            folders.add(path.resolve(found.folder, directory ?? ''));
+        const local = 'format' in found.lockfile ? [...found.lockfile.entries.values()] : [...found.lockfile.folders.values()].flat();
+
+        for (const { directory } of local) {
+            if (directory !== undefined) {
+                folders.add(path.resolve(found.folder, directory));
+            }
         }
     }
 
@@ -250,10 +257,18 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
             return { ...common, tool, lockfile: read === 'too-large' ? TOO_LARGE : parsePnpmLockfile(read.text) };
         }
 
-        const lockfile = read === 'too-large' ? TOO_LARGE : parseYarnLockfile(read.text);
-        const folders = lockfile.ok
-            ? await readYarnFolders(directory, lockfile, readManifest, MAX_PROJECTS)
-            : { members: new Map<string, NpmManifest>(), linked: new Map<string, NpmManifest>() };
+        const lockfile = read === 'too-large' ? TOO_LARGE
+            : isBerryLockfile(read.text) ? parseBerryLockfile(read.text) : parseYarnLockfile(read.text);
+        const none = new Map<string, NpmManifest>();
+
+        if (!lockfile.ok) {
+            return { ...common, tool, lockfile, members: none, linked: none };
+        }
+
+        // Newer lockfiles list the workspace folders, older ones leave that to package.json.
+        const folders = 'format' in lockfile
+            ? { members: await readFolderManifests(directory, lockfile.workspaces.keys(), readManifest, MAX_PROJECTS), linked: none }
+            : await readYarnFolders(directory, lockfile, readManifest, MAX_PROJECTS);
 
         return { ...common, tool, lockfile, ...folders };
     };
@@ -312,8 +327,8 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
                 report(packageFile, found.lockfile.problem, false, found.tool);
             } else if (manifest.declared.size === 0) {
                 result.notes.push(`${packageFile} declares no dependencies.`);
-            } else if (!listsFolder(found, found.key) && found.tool === 'pnpm') {
-                report(packageFile, `${found.name} does not list this folder. Run pnpm install, then inspect again.`, true, 'pnpm');
+            } else if (!listsFolder(found, found.key) && found.tool !== 'npm') {
+                report(packageFile, `${found.name} does not list this folder. Run ${found.tool} install, then inspect again.`, true, found.tool);
             } else {
                 const common = { manifest, folderName: path.basename(directory), projectKey: found.key, lockfileName: found.name, lockfileFolder: found.folder };
                 let project: NpmProject;
@@ -321,7 +336,15 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
                 if (found.tool === 'npm') {
                     project = createNpmProject({ ...common, entries: found.lockfile.entries });
                 } else if (found.tool === 'yarn') {
-                    project = createYarnProject({ ...common, lockfile: found.lockfile, members: found.members, linked: found.linked });
+                    const { lockfile, members, linked } = found;
+
+                    if ('format' in lockfile) {
+                        const resolutions = (await readManifest(path.join(found.folder, 'package.json')))?.resolutions ?? [];
+
+                        project = createBerryProject({ ...common, lockfile, members, resolutions });
+                    } else {
+                        project = createYarnProject({ ...common, lockfile, members, linked });
+                    }
                 } else {
                     const names = importerNames.get(found.folder) ?? await readImporterNames(found.folder, found.lockfile.importers.keys());
 

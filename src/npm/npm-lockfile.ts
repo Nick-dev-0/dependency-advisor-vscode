@@ -28,6 +28,8 @@ export interface NpmManifest {
     hasWorkspaces: boolean;
     // The folders that workspaces names, such as packages/*.
     workspacePatterns: readonly string[];
+    // What resolutions puts in place of a dependency, as Yarn reads it.
+    resolutions: ReadonlyArray<readonly [string, string]>;
     // Every range written for a name. declared keeps one, and pnpm can have locked another.
     specs: ReadonlyMap<string, readonly string[]>;
     // The tool the project says it is managed with, such as pnpm.
@@ -128,6 +130,11 @@ function readWorkspacePatterns(value: unknown): string[] {
     return Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string' && entry.length <= MAX_KEY_LENGTH && !entry.startsWith('!')) : [];
 }
 
+function readResolutionsField(value: unknown): Array<[string, string]> {
+    return (isObject(value) ? Object.entries(value) : []).flatMap(([pattern, to]): Array<[string, string]> =>
+        typeof to === 'string' && pattern.length <= MAX_KEY_LENGTH && to.length <= MAX_KEY_LENGTH ? [[pattern, to]] : []);
+}
+
 // The license field is an SPDX expression. Old packages use an object or a list of objects instead.
 export function readNpmLicenses(source: Record<string, unknown>): string[] {
     const value = source.license ?? source.licenses;
@@ -153,7 +160,8 @@ export function parseNpmManifest(text: string): NpmManifest | undefined {
             specs: readSpecs(source),
             licenses: readNpmLicenses(source),
             hasWorkspaces: source.workspaces !== undefined,
-            workspacePatterns: readWorkspacePatterns(source.workspaces)
+            workspacePatterns: readWorkspacePatterns(source.workspaces),
+            resolutions: readResolutionsField(source.resolutions)
         };
 }
 

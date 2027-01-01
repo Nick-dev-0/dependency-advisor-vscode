@@ -5,6 +5,7 @@ import { MAX_MANIFEST_BYTES, readNpmLicenses } from '../npm/npm-lockfile';
 import type { ProjectDependencyRef } from '../security/project-dependencies';
 import { levelOfLicenses } from './license-check';
 import type { CheckedLicense, ProjectLicense } from './license-check';
+import { readArchivedManifests } from '../npm/yarn-cache';
 
 const MAX_PACKAGES_READ = 100_000;
 
@@ -134,6 +135,21 @@ export async function readNpmLicenseChecks(refs: readonly ProjectDependencyRef[]
     const searched = declared.installedFolders !== undefined
         ? await searchInstalledLicenses(declared.installedFolders, new Set(refs.map((ref) => `${ref.artifactId}@${ref.version}`)))
         : undefined;
+
+    if (searched !== undefined && declared.archiveFolders !== undefined) {
+        const missing = refs.flatMap(({ artifactId, version }) =>
+            version === undefined || searched.packages.has(`${artifactId}@${version}`) ? [] : [{ name: artifactId, version }]);
+
+        for (const [id, manifest] of await readArchivedManifests(declared.archiveFolders, missing)) {
+            const found = readNpmLicenses(manifest);
+
+            searched.packages.add(id);
+
+            if (found.length > 0) {
+                searched.licenses.set(id, found);
+            }
+        }
+    }
 
     for (const ref of refs) {
         const id = `${ref.artifactId}@${ref.version}`;

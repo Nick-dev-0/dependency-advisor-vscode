@@ -105,7 +105,8 @@ export function registerLicenseCheckCommand(context: vscode.ExtensionContext, de
             const checked = await readNpmLicenseChecks(refs, npmLicenses);
             const license = await projectLicenseOf(buildFile, npmProjectLicense(npmLicenses.project));
 
-            const source = npmLicenses.installedFolders !== undefined ? 'the packages in node_modules' : 'your lockfile and the packages in node_modules';
+            const source = npmLicenses.archiveFolders !== undefined ? 'the packages Yarn installed'
+                : npmLicenses.installedFolders !== undefined ? 'the packages in node_modules' : 'your lockfile and the packages in node_modules';
 
             showReport(projectContext.project.name, formatLicenseReport(checked, license, refs.length, `Licenses come from ${source}. Nothing was sent anywhere.`));
             warnAbout(checked, license);

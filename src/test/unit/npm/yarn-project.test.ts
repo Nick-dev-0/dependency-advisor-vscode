@@ -68,7 +68,6 @@ suite('Yarn lockfile', () => {
             return lockfile.ok ? undefined : lockfile.problem;
         };
 
-        assert.match(problem('__metadata:\n  version: 8\n') ?? '', /Yarn 2 and newer are not supported yet/);
         assert.match(problem(`${HEADER}<<<<<<< HEAD\nms@^2:\n`) ?? '', /merge conflicts/);
         assert.match(problem('{ "not": "yarn" }') ?? '', /format that is not supported/);
         assert.strictEqual(problem(HEADER), undefined);
