@@ -6,6 +6,8 @@ import * as path from 'node:path';
 import * as yauzl from 'yauzl';
 import { MAX_MANIFEST_BYTES } from './npm-lockfile';
 
+const MAX_CANDIDATES = 20;
+
 // The cache inside the project, and the one Yarn shares between projects, where its own defaults put it.
 export function yarnArchiveFolders(lockfileFolder: string, env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): string[] {
     const global = platform === 'win32'
@@ -60,6 +62,17 @@ function readFromZip(archive: string, wanted: string): Promise<string | undefine
     });
 }
 
+// Nothing when a zip or its package.json is broken, which leaves the license unknown.
+function parseManifest(text: string | undefined): Record<string, unknown> | undefined {
+    try {
+        const manifest: unknown = JSON.parse(text ?? '');
+
+        return typeof manifest === 'object' && manifest !== null ? manifest as Record<string, unknown> : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 // The package.json of each wanted package that has a zip, by name@version. Yarn names a zip
 // after the package and version, then two hashes, such as ms-npm-2.1.3-81ff3cfac1-10c0.zip.
 export async function readArchivedManifests(
@@ -78,36 +91,32 @@ export async function readArchivedManifests(
         }
 
         // By the part before the two hashes.
-        const archives = new Map<string, string>();
+        const archives = new Map<string, string[]>();
 
         for (const file of files) {
             const start = /^(.+)-[0-9a-f]{10}-[0-9a-z]+\.zip$/.exec(file)?.[1];
 
             if (start !== undefined) {
-                archives.set(start, file);
+                archives.set(start, [...archives.get(start) ?? [], file]);
             }
         }
 
         for (const { name, version } of wanted) {
             const id = `${name}@${version}`;
             const slug = name.replace('/', '-');
-            // A tarball from a folder or a URL has no version in its name, so the package.json inside decides.
-            const file = archives.get(`${slug}-npm-${version}`) ?? archives.get(`${slug}-file`) ?? archives.get(`${slug}-https`);
+            // A tarball from a folder or a URL has no version in its name, and the cache can still
+            // hold older ones. Each is opened until the package.json inside is the wanted one.
+            const candidates = [`${slug}-npm-${version}`, `${slug}-file`, `${slug}-https`]
+                .flatMap((start) => archives.get(start) ?? [])
+                .slice(0, MAX_CANDIDATES);
 
-            if (file === undefined || manifests.has(id)) {
-                continue;
-            }
+            for (const file of manifests.has(id) ? [] : candidates) {
+                const manifest = parseManifest(await readFromZip(path.join(folder, file), `node_modules/${name}/package.json`));
 
-            const text = await readFromZip(path.join(folder, file), `node_modules/${name}/package.json`);
-
-            try {
-                const manifest: unknown = JSON.parse(text ?? '');
-
-                if (typeof manifest === 'object' && manifest !== null && 'name' in manifest && manifest.name === name && 'version' in manifest && manifest.version === version) {
-                    manifests.set(id, manifest as Record<string, unknown>);
+                if (manifest?.name === name && manifest.version === version) {
+                    manifests.set(id, manifest);
+                    break;
                 }
-            } catch {
-                // A broken zip leaves the license unknown.
             }
         }
     }
