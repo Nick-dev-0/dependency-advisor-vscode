@@ -7,7 +7,7 @@ import { readNpmLicenseChecks } from '../../../license/npm-license';
 import type { ProjectDependencyNode } from '../../../models/project-context';
 import { readNpmProjects } from '../../../npm/npm-project-reader';
 import { parseBerryLockfile } from '../../../npm/yarn-berry-lockfile';
-import { yarnArchiveFolders } from '../../../npm/yarn-cache';
+import { readArchivedManifests, yarnArchiveFolders } from '../../../npm/yarn-cache';
 import { createDependencySnippet } from '../../../recommend/dependency-snippet';
 import { collectProjectDependencies } from '../../../security/project-dependencies';
 import { createStoredZip } from '../maven/test-jars';
@@ -222,6 +222,20 @@ suite('Yarn 2 and newer', () => {
         const checked = await readNpmLicenseChecks(collectProjectDependencies(context).dependencies, context.npmLicenses);
 
         assert.deepStrictEqual(checked.map((each) => [each.licenses, each.absent]), [[['MIT'], undefined], [['MIT'], undefined]]);
+    });
+
+    test('tries every tarball zip of a name, since older ones stay in the cache', async () => {
+        const zip = (version: string) => createStoredZip([
+            { name: 'node_modules/made-up/package.json', data: Buffer.from(JSON.stringify({ name: 'made-up', version, license: 'MIT' })) }
+        ]);
+
+        await write('cache/made-up-file-0000000000-10c0.zip', zip('1.0.0'));
+        await write('cache/made-up-file-ffffffffff-10c0.zip', zip('1.5.0'));
+        await write('cache/made-up-https-0123456789-10c0.zip', zip('2.0.0'));
+
+        const found = await readArchivedManifests([path.join(root, 'cache')], [{ name: 'made-up', version: '2.0.0' }]);
+
+        assert.deepStrictEqual([...found.keys()], ['made-up@2.0.0']);
     });
 
     test('looks for the shared cache where Yarn puts it', () => {
