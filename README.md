@@ -147,7 +147,7 @@ Describe what you need in your own words, for example `parse CSV files` or `stor
 3. **Check the facts.** Each candidate is compared with your project. It is marked as a direct dependency, a transitive dependency or not present, and the version your project already manages is used when there is one. The newest release, its date and the number of releases are shown.
 4. **Rank.** The model picks from the real candidates only, and its answer is validated before it is used.
 
-For an npm, pnpm or Yarn project the same steps run against the npm registry. Suggested names and search terms go to `registry.npmjs.org`, after you agree once. Packages that do not exist, are deprecated, are flagged as insecure by the registry or have no stable release are left out. Each card shows the license, the downloads in the last month and whether TypeScript types are included. The Java compatibility and deps.dev points below are for Maven and Gradle only.
+For an npm, pnpm or Yarn project the same steps run against the npm registry. Suggested names and search terms go to `registry.npmjs.org`, after you agree once. Packages that do not exist, are deprecated, are flagged as insecure by the registry or have no stable release are left out. Each card shows the license, the downloads in the last month and whether TypeScript types are included. A package that only offers ES modules says so, and so does one that needs a newer Node than the `engines` field of your `package.json` allows. The Java compatibility and deps.dev points below are for Maven and Gradle only.
 
 ### What you get
 

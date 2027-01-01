@@ -1,3 +1,4 @@
+import { describeNodeNeed } from '../npm/npm-compatibility';
 import { createProjectSummary, formatProjectSummary } from '../ai/project-summary';
 import type { ChatProvider, ChatUsage } from '../ai/chat-provider';
 import { requestStructured } from '../ai/structured-output';
@@ -59,6 +60,9 @@ export interface Recommendation {
     monthlyDownloads?: number;
     license?: string;
     hasTypes?: boolean;
+    esmOnly?: boolean;
+    // Set when the package needs a newer Node than the project says it supports, or a recent one.
+    nodeNeed?: string;
 }
 
 // An artifact that is already in the project and covers the request.
@@ -303,6 +307,7 @@ export async function recommendDependencies(
     const pickedIds = new Set(rankingResult.value.picks.map((pick) => pick.id));
     const recommendations = rankingResult.value.picks.map((pick): Recommendation => {
         const entry = factsById.get(pick.id) as CandidateFacts;
+        const nodeNeed = describeNodeNeed(entry.nodeRange, projectContext.nodeRange);
 
         return {
             groupId: entry.groupId,
@@ -324,6 +329,8 @@ export async function recommendDependencies(
             ...(entry.monthlyDownloads === undefined ? {} : { monthlyDownloads: entry.monthlyDownloads }),
             ...(entry.license === undefined ? {} : { license: entry.license }),
             ...(entry.hasTypes === true ? { hasTypes: true } : {}),
+            ...(entry.esmOnly === true ? { esmOnly: true } : {}),
+            ...(nodeNeed === undefined ? {} : { nodeNeed }),
             snippet: createDependencySnippet(entry.groupId, entry.artifactId, entry.versionManaged ? undefined : entry.version, pick.scope, projectContext.snippetStyle, projectContext.catalogLibraries?.get(`${entry.groupId}:${entry.artifactId}`))
         };
     });

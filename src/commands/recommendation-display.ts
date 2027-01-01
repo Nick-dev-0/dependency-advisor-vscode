@@ -54,14 +54,16 @@ export interface DetailGroup {
     lines: string[];
 }
 
-type DetailedRecommendation = Pick<Recommendation, 'scope' | 'javaFit' | 'fittingVersion' | 'health' | 'monthlyDownloads' | 'license' | 'hasTypes'> & { groupId?: string };
+type DetailedRecommendation = Pick<Recommendation, 'scope' | 'javaFit' | 'fittingVersion' | 'health' | 'monthlyDownloads' | 'license' | 'hasTypes' | 'esmOnly' | 'nodeNeed'> & { groupId?: string };
 
 // What the npm registry said about a package. These take the place of the deps.dev facts.
 function describeNpmFacts(recommendation: DetailedRecommendation): string[] {
     return [
         ...(recommendation.license === undefined ? [] : [`License ${recommendation.license}`]),
         ...(recommendation.monthlyDownloads === undefined ? [] : [`${describeDownloads(recommendation.monthlyDownloads)} downloads in the last month`]),
-        ...(recommendation.hasTypes === true ? ['Includes TypeScript types'] : [])
+        ...(recommendation.hasTypes === true ? ['Includes TypeScript types'] : []),
+        ...(recommendation.esmOnly === true ? ['ESM only. Use import. require only works on Node 20.19, 22.12 and newer'] : []),
+        ...(recommendation.nodeNeed === undefined ? [] : [recommendation.nodeNeed])
     ];
 }
 

@@ -28,6 +28,8 @@ export interface CandidateFacts {
     monthlyDownloads?: number;
     license?: string;
     hasTypes?: boolean;
+    esmOnly?: boolean;
+    nodeRange?: string;
 }
 
 // Months are counted as whole periods of about 30 days, so zero can still fall in the previous calendar month.
@@ -120,6 +122,14 @@ export function buildCandidateFacts(candidates: readonly RetrievedCandidate[], p
 
         if (candidate.hasTypes === true) {
             facts.hasTypes = true;
+        }
+
+        if (candidate.esmOnly === true) {
+            facts.esmOnly = true;
+        }
+
+        if (candidate.nodeRange !== undefined) {
+            facts.nodeRange = candidate.nodeRange;
         }
 
         return facts;
