@@ -97,13 +97,14 @@ suite('npm project reader', () => {
         assert.strictEqual(await hasNpmDependencies([path.join(root, 'package.json')]), false);
     });
 
-    test('says that Yarn is not supported', async () => {
+    test('asks for yarn install next to a Yarn lockfile that does not cover the folder', async () => {
         await write('yarn.lock', '# yarn lockfile v1');
         await write('web/package.json', APP);
 
         const result = await readAll('web/package.json');
 
-        assert.deepStrictEqual(result.problems.map((problem) => [problem.message, problem.needsInstall]), [['Yarn projects are not supported yet.', false]]);
+        assert.deepStrictEqual(result.problems.map((problem) => [problem.message, problem.needsInstall, problem.tool]),
+            [['There is no yarn.lock. Run yarn install in this folder, then inspect again.', true, 'yarn']]);
     });
 
     test('reports an old lockfile and a broken package.json', async () => {

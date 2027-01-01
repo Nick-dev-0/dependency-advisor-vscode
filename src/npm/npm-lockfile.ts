@@ -26,6 +26,8 @@ export interface NpmManifest {
     declared: NpmDeclared;
     licenses: string[];
     hasWorkspaces: boolean;
+    // The folders that workspaces names, such as packages/*.
+    workspacePatterns: readonly string[];
     // Every range written for a name. declared keeps one, and pnpm can have locked another.
     specs: ReadonlyMap<string, readonly string[]>;
     // The tool the project says it is managed with, such as pnpm.
@@ -119,6 +121,13 @@ function readPackageManager(value: unknown): { packageManager?: string } {
     return name === undefined ? {} : { packageManager: name };
 }
 
+// A list, or an object whose packages field is the list.
+function readWorkspacePatterns(value: unknown): string[] {
+    const list: unknown = isObject(value) ? value.packages : value;
+
+    return Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string' && entry.length <= MAX_KEY_LENGTH && !entry.startsWith('!')) : [];
+}
+
 // The license field is an SPDX expression. Old packages use an object or a list of objects instead.
 export function readNpmLicenses(source: Record<string, unknown>): string[] {
     const value = source.license ?? source.licenses;
@@ -143,7 +152,8 @@ export function parseNpmManifest(text: string): NpmManifest | undefined {
             declared: readDeclared(source),
             specs: readSpecs(source),
             licenses: readNpmLicenses(source),
-            hasWorkspaces: source.workspaces !== undefined
+            hasWorkspaces: source.workspaces !== undefined,
+            workspacePatterns: readWorkspacePatterns(source.workspaces)
         };
 }
 

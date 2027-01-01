@@ -71,7 +71,7 @@ function modulesHolding(folder: string): string | undefined {
     return path.basename(holder) === 'node_modules' ? holder : undefined;
 }
 
-// pnpm names its folders in ways that differ between releases and systems, so each installed
+// The lockfiles of pnpm and Yarn do not say where a package is installed, so each installed
 // package.json is asked who it is. The links are followed from the project to what it depends on,
 // which also works when pnpm keeps the packages outside the project. The wanted packages are keyed by name@version.
 async function searchInstalledLicenses(folders: readonly string[], wanted: ReadonlySet<string>): Promise<Installed> {
@@ -131,8 +131,8 @@ async function searchInstalledLicenses(folders: readonly string[], wanted: Reado
 // Nothing is sent anywhere. The licenses come from the lockfile and, where it has none, from the installed package.
 export async function readNpmLicenseChecks(refs: readonly ProjectDependencyRef[], declared: NpmLicenses): Promise<CheckedLicense[]> {
     const checked: CheckedLicense[] = [];
-    const searched = declared.pnpmFolders !== undefined
-        ? await searchInstalledLicenses(declared.pnpmFolders, new Set(refs.map((ref) => `${ref.artifactId}@${ref.version}`)))
+    const searched = declared.installedFolders !== undefined
+        ? await searchInstalledLicenses(declared.installedFolders, new Set(refs.map((ref) => `${ref.artifactId}@${ref.version}`)))
         : undefined;
 
     for (const ref of refs) {

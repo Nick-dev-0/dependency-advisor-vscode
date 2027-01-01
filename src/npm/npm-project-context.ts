@@ -77,7 +77,7 @@ function scopeOfRank(rank: Rank | undefined): string | undefined {
 
 // What a lockfile says about the installed packages, in a form that does not depend on who wrote it.
 export interface PackageGraph {
-    tool: 'npm' | 'pnpm';
+    tool: 'npm' | 'pnpm' | 'yarn';
     projectKey: string;
     // Follows a dependency of the package with this key. Nothing when the lockfile does not have it.
     resolve(fromKey: string, name: string): PackageTarget | undefined;
@@ -98,10 +98,10 @@ export interface PackageProjectSource {
     folderName: string;
     lockfileName: string;
     lockfileFolder: string;
-    // Set for a pnpm project at the root of a workspace, where adding a package needs to say so.
+    // Set for a pnpm or Yarn project at the root of a workspace, where adding a package needs to say so.
     workspaceRoot?: boolean;
-    // Set for pnpm, see NpmLicenses.
-    pnpmFolders?: readonly string[];
+    // Set for pnpm and Yarn, see NpmLicenses.
+    installedFolders?: readonly string[];
 }
 
 export function createNpmProject(source: NpmProjectSource): NpmProject {
@@ -308,8 +308,8 @@ export function createPackageProject(source: PackageProjectSource, graph: Packag
         managedDependencyCount: 0,
         javaConfiguration: 'not-applicable',
         warnings,
-        snippetStyle: tool === 'pnpm' ? { buildTool: 'npm', manager: 'pnpm', ...(source.workspaceRoot ? { workspaceRoot: true } : {}) } : { buildTool: 'npm' },
-        npmLicenses: { root: source.lockfileFolder, packages, project: manifest.licenses, ...(source.pnpmFolders === undefined ? {} : { pnpmFolders: source.pnpmFolders }) },
+        snippetStyle: tool !== 'npm' ? { buildTool: 'npm', manager: tool, ...(source.workspaceRoot ? { workspaceRoot: true } : {}) } : { buildTool: 'npm' },
+        npmLicenses: { root: source.lockfileFolder, packages, project: manifest.licenses, ...(source.installedFolders === undefined ? {} : { installedFolders: source.installedFolders }) },
         ...(ownNames.size === 0 ? {} : { ownModules: [...ownNames].map((own) => `:${own}`) })
     };
 
