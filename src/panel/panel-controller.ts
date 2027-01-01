@@ -5,7 +5,8 @@ import type { AdvisorResult } from '../recommend/dependency-advisor';
 import { Conversation } from '../recommend/conversation';
 import { normalizeQuestion } from '../recommend/recommendation-prompts';
 import type { VulnerabilityView } from '../security/vulnerability-display';
-import type { AiStatusView, PanelMessage, VulnerabilityTarget, VulnerabilityUpdate } from './panel-protocol';
+import type { AiStatusView, LicenseUpdate, PanelMessage, VulnerabilityTarget, VulnerabilityUpdate } from './panel-protocol';
+import type { LicenseView } from '../license/license-check';
 import { parseWebviewMessage } from './panel-protocol';
 import { createResultView } from './panel-view';
 
@@ -26,6 +27,12 @@ export type VulnerabilityOutcome =
     | { kind: 'cancelled' }
     | { kind: 'failed'; message: string };
 
+export type LicenseOutcome =
+    | { kind: 'result'; view: LicenseView }
+    | { kind: 'declined' }
+    | { kind: 'cancelled' }
+    | { kind: 'failed'; message: string };
+
 export interface PanelActions {
     readStatus(): Promise<AiStatusView>;
     // The build tools the workspace uses, found from its files without running anything.
@@ -34,6 +41,7 @@ export interface PanelActions {
     recommend(question: string, signal: AbortSignal, conversation: Conversation, buildTool: BuildTool | undefined): Promise<RecommendOutcome>;
     copy(snippet: string, artifactId: string): Promise<void>;
     ignoreFinding?(finding: IgnoredFinding): Promise<void>;
+    checkLicenses?(signal: AbortSignal, buildTool: BuildTool | undefined): Promise<LicenseOutcome>;
     checkVulnerabilities(request: VulnerabilityRequest, signal: AbortSignal, buildTool: BuildTool | undefined): Promise<VulnerabilityOutcome>;
 }
 
@@ -123,6 +131,9 @@ export class PanelController {
                 return;
             case 'checkAllProjects':
                 await this.check({ kind: 'project' }, { kind: 'all-projects' });
+                return;
+            case 'checkLicenses':
+                await this.checkLicenses();
                 return;
             case 'ignoreFinding':
                 await this.ignoreFinding(this.projectFindings[message.entry]?.[message.item]);
@@ -289,6 +300,42 @@ export class PanelController {
                     this.projectFindings = outcome.view.entries.map(({ library, items }) => library === undefined ? [] : items.map(({ id }) => ({ ...library, id })));
                 }
 
+                post({ state: 'done', view: outcome.view });
+            } else if (outcome.kind === 'failed') {
+                post({ state: 'failed', message: outcome.message });
+            } else {
+                post({ state: 'idle' });
+            }
+        } catch {
+            post({ state: 'failed', message: 'The check could not be completed.' });
+        } finally {
+            this.checking = false;
+            this.checkAbortController = undefined;
+        }
+
+        if (this.buildToolsStale) {
+            await this.reloadBuildTools();
+        }
+    }
+
+    // Shares the flag of the vulnerability check, so only one of the two runs at a time.
+    private async checkLicenses(): Promise<void> {
+        if (this.actions.checkLicenses === undefined || this.busy || this.checking || this.commandRunning) {
+            return;
+        }
+
+        this.checking = true;
+
+        const controller = new AbortController();
+        const post = (update: LicenseUpdate): void => this.host.post({ type: 'licenses', ...update });
+
+        this.checkAbortController = controller;
+        post({ state: 'checking' });
+
+        try {
+            const outcome = await this.actions.checkLicenses(controller.signal, resolveBuildTool(this.buildTools, this.selectedBuildTool));
+
+            if (outcome.kind === 'result') {
                 post({ state: 'done', view: outcome.view });
             } else if (outcome.kind === 'failed') {
                 post({ state: 'failed', message: outcome.message });

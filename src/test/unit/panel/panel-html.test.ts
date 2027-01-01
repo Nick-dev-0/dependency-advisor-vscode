@@ -42,7 +42,7 @@ suite('Panel page', () => {
     test('has the controls the script looks for', () => {
         const html = createPanelHtml(options);
 
-        for (const id of ['status-headline', 'status-details', 'set-up', 'test-connection', 'remove-key', 'open-settings', 'question', 'ask-button', 'cancel-button', 'busy-text', 'message', 'results', 'check-project', 'project-check']) {
+        for (const id of ['status-headline', 'status-details', 'set-up', 'test-connection', 'remove-key', 'open-settings', 'question', 'ask-button', 'cancel-button', 'busy-text', 'message', 'results', 'check-project', 'project-check', 'check-licenses', 'license-check']) {
             assert.ok(html.includes(`id="${id}"`), id);
         }
     });
