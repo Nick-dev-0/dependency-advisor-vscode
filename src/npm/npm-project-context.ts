@@ -102,6 +102,8 @@ export interface PackageProjectSource {
     workspaceRoot?: boolean;
     // Set for pnpm and Yarn, see NpmLicenses.
     installedFolders?: readonly string[];
+    // Set for Yarn 2 and newer, see NpmLicenses.
+    archiveFolders?: readonly string[];
 }
 
 export function createNpmProject(source: NpmProjectSource): NpmProject {
@@ -309,7 +311,7 @@ export function createPackageProject(source: PackageProjectSource, graph: Packag
         javaConfiguration: 'not-applicable',
         warnings,
         snippetStyle: tool !== 'npm' ? { buildTool: 'npm', manager: tool, ...(source.workspaceRoot ? { workspaceRoot: true } : {}) } : { buildTool: 'npm' },
-        npmLicenses: { root: source.lockfileFolder, packages, project: manifest.licenses, ...(source.installedFolders === undefined ? {} : { installedFolders: source.installedFolders }) },
+        npmLicenses: { root: source.lockfileFolder, packages, project: manifest.licenses, ...(source.installedFolders === undefined ? {} : { installedFolders: source.installedFolders }), ...(source.archiveFolders === undefined ? {} : { archiveFolders: source.archiveFolders }) },
         ...(ownNames.size === 0 ? {} : { ownModules: [...ownNames].map((own) => `:${own}`) })
     };
 

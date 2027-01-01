@@ -4,13 +4,13 @@
 
 # Dependency Advisor
 
-Dependency Advisor is a Visual Studio Code extension for understanding the dependencies a software project already has and for discovering new ones. It supports Maven, Gradle, npm, pnpm and Yarn 1 projects. It maps direct and transitive dependencies, checks them for known vulnerabilities and licenses, and can recommend dependencies from a plain description of what you need. For Java projects it also checks the bytecode of the resolved JARs against your project's Java target and searches Maven Central for artifacts and versions.
+Dependency Advisor is a Visual Studio Code extension for understanding the dependencies a software project already has and for discovering new ones. It supports Maven, Gradle, npm, pnpm and Yarn projects. It maps direct and transitive dependencies, checks them for known vulnerabilities and licenses, and can recommend dependencies from a plain description of what you need. For Java projects it also checks the bytecode of the resolved JARs against your project's Java target and searches Maven Central for artifacts and versions.
 
 The goal is to help developers of all experience levels make more informed decisions when adding and managing dependencies, by bringing project configuration, resolved dependency data and package information together in one place.
 
 The guiding idea is that the model proposes and ordinary code verifies. Everything that is recommended has been looked up on Maven Central or the npm registry, and every claim that the project already has something is checked against your real dependency tree.
 
-**This project is under active development.** Yarn projects are not supported yet.
+**This project is under active development.**
 
 ## Table of contents
 
@@ -80,12 +80,11 @@ The guiding idea is that the model proposes and ordinary code verifies. Everythi
 
 - Reads `package.json` with `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` or `yarn.lock`. No command is run and nothing is installed, so it also works in an untrusted workspace.
 - Lists the direct dependencies and counts everything installed, with what is only used for development counted apart. Workspaces and aliases are understood.
-- Needs a lockfile from npm 7 or newer, pnpm 8 or newer or Yarn 1. Without one you are asked to run `npm install`, `pnpm install` or `yarn install`. Yarn 2 and newer are not supported yet.
+- Needs a lockfile from npm 7 or newer, pnpm 8 or newer or Yarn. Without one you are asked to run `npm install`, `pnpm install` or `yarn install`.
 - When a folder has lockfiles of more than one tool, the tool named by `packageManager` in `package.json` decides. Without it, the one that installed `node_modules` does.
-- Yarn projects are not supported yet.
 - Checks every installed package against OSV, with a newer release to move to where one exists. Warnings are added to the lines of `package.json`. Malicious package reports count as critical.
 - Finding newer releases sends the names of the vulnerable packages to `registry.npmjs.org`, after you agree once.
-- The license check reads the lockfile and `node_modules`, so nothing is sent and there is nothing to agree to. pnpm and Yarn lockfiles and lockfiles from npm 7 and 8 hold no licenses, so the packages have to be installed. For pnpm and Yarn, packages that are not installed on your computer, such as builds for other operating systems, are listed apart.
+- The license check reads the lockfile and `node_modules`, so nothing is sent and there is nothing to agree to. pnpm and Yarn lockfiles and lockfiles from npm 7 and 8 hold no licenses, so the packages have to be installed. For Yarn 2 and newer with Plug'n'Play, which has no `node_modules`, licenses are read from the zips in `.yarn/cache` or in the cache Yarn shares between projects, in its default place. For pnpm and Yarn, packages that are not installed on your computer, such as builds for other operating systems, are listed apart.
 - Recommendations suggest npm packages. See [AI assisted recommendations](#ai-assisted-recommendations) for how they differ.
 
 ### Dependency JAR inspection and Java bytecode compatibility
@@ -433,7 +432,6 @@ Dependency Advisor is being developed incrementally. Future improvements include
 
 - Included builds and Android modules.
 - More AI providers, such as GitHub Copilot through the VS Code language model API.
-- Support for Yarn.
 - Support for development environments beyond VS Code.
 
 These are planned capabilities and are not currently implemented.

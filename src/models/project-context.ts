@@ -9,6 +9,8 @@ export interface NpmLicenses {
     project: readonly string[];
     // Set for pnpm and Yarn. The folders whose node_modules are searched, since their lockfiles do not say where a package is.
     installedFolders?: readonly string[];
+    // Set for Yarn 2 and newer. Folders with the zips of the packages, for those that are not in node_modules.
+    archiveFolders?: readonly string[];
 }
 
 // A dependency tree entry. The Maven tree node type fits this shape, so Maven trees can be used as they are.

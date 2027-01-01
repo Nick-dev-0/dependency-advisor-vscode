@@ -175,11 +175,6 @@ function readBlocks(lines: readonly string[]): Block[] | undefined {
 export function parseYarnLockfile(text: string): YarnLockfile {
     const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
 
-    // Yarn 2 and newer use the same file name for a different format.
-    if (lines.some((line) => line.startsWith('__metadata:'))) {
-        return { ok: false, problem: 'Yarn 2 and newer are not supported yet. Only Yarn 1 lockfiles can be read.' };
-    }
-
     if (lines.some((line) => line.startsWith('<<<<<<< '))) {
         return { ok: false, problem: 'The lockfile has merge conflicts. Run yarn install, then inspect again.' };
     }

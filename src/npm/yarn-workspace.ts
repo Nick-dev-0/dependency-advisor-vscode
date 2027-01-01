@@ -80,26 +80,29 @@ async function matchingFolders(root: string, pattern: string, budget: { left: nu
     return folders.filter((folder) => folder !== '' && isInside(folder));
 }
 
+// The package.json files of folders below the root, by folder. One that leads outside it is not read.
+export async function readFolderManifests(root: string, folders: Iterable<string>, readManifest: ReadManifest, maxFolders: number): Promise<Map<string, NpmManifest>> {
+    const manifests = new Map<string, NpmManifest>();
+
+    for (const folder of [...new Set(folders)].filter(isInside).slice(0, maxFolders)) {
+        const file = path.join(root, folder, 'package.json');
+        const manifest = await staysInside(root, file) ? await readManifest(file) : undefined;
+
+        if (manifest !== undefined) {
+            manifests.set(folder, manifest);
+        }
+    }
+
+    return manifests;
+}
+
 export async function readYarnFolders(
     root: string,
     lockfile: YarnLockfileData,
     readManifest: ReadManifest,
     maxFolders: number
 ): Promise<{ members: Map<string, NpmManifest>; linked: Map<string, NpmManifest> }> {
-    const read = async (folders: Iterable<string>): Promise<Map<string, NpmManifest>> => {
-        const manifests = new Map<string, NpmManifest>();
-
-        for (const folder of [...new Set(folders)].slice(0, maxFolders)) {
-            const file = path.join(root, folder, 'package.json');
-            const manifest = await staysInside(root, file) ? await readManifest(file) : undefined;
-
-            if (manifest !== undefined) {
-                manifests.set(folder, manifest);
-            }
-        }
-
-        return manifests;
-    };
+    const read = (folders: Iterable<string>) => readFolderManifests(root, folders, readManifest, maxFolders);
 
     const patterns = (await readManifest(path.join(root, 'package.json')))?.workspacePatterns ?? [];
     const budget = { left: MAX_LISTED };
