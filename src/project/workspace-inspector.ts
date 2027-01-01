@@ -23,9 +23,9 @@ function describeNpmProblems(problems: readonly NpmProblem[]): string {
     const [tool] = tools;
 
     if (waiting.length === 0) {
-        const kind = tools.size === 1 ? PROJECT_KINDS[tool] : PROJECT_KINDS.npm;
+        const what = tools.size === 1 ? `${PROJECT_KINDS[tool]} project` : 'some projects';
 
-        return `Dependency Advisor could not read ${kind} project. See the Dependency Advisor Output channel for the reason.`;
+        return `Dependency Advisor could not read ${what}. See the Dependency Advisor Output channel for the reason.`;
     }
 
     return tools.size === 1

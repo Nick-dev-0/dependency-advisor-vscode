@@ -346,7 +346,9 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
 
         // Installing has to run where the workspaces are declared, not in a member.
         let installFile = packageFile;
-        let tool: Tool = 'npm';
+        // The nearest folder that says which tool is used. A settings file of Yarn counts only when nothing else does.
+        let named: Tool | undefined;
+        let hasYarnSettings = false;
 
         for (const folder of folders) {
             const above = path.join(folder, 'package.json');
@@ -356,24 +358,29 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
                 installFile = above;
             }
 
-            // A lockfile of pnpm further up does not list this folder, but it says which tool is used here.
-            if (parent?.packageManager === 'pnpm' || await exists(path.join(folder, PNPM_LOCKFILE_NAME))) {
-                tool = 'pnpm';
-            } else if (parent?.packageManager === 'yarn' || await exists(path.join(folder, YARN_LOCKFILE_NAME))) {
-                tool = 'yarn';
-            } else {
-                for (const name of YARN_SETTINGS_NAMES) {
-                    if (await exists(path.join(folder, name))) {
-                        tool = 'yarn';
-                    }
+            const pnpmWorkspace = await exists(path.join(folder, PNPM_WORKSPACE_NAME));
+
+            if (pnpmWorkspace) {
+                installFile = above;
+            }
+
+            // A lockfile further up does not list this folder, but it says which tool is used here.
+            if (named === undefined) {
+                if (pnpmWorkspace || parent?.packageManager === 'pnpm' || await exists(path.join(folder, PNPM_LOCKFILE_NAME))) {
+                    named = 'pnpm';
+                } else if (parent?.packageManager === 'yarn' || await exists(path.join(folder, YARN_LOCKFILE_NAME))) {
+                    named = 'yarn';
+                } else if (parent?.packageManager === 'npm') {
+                    named = 'npm';
                 }
             }
 
-            if (await exists(path.join(folder, PNPM_WORKSPACE_NAME))) {
-                tool = 'pnpm';
-                installFile = above;
+            for (const name of YARN_SETTINGS_NAMES) {
+                hasYarnSettings ||= await exists(path.join(folder, name));
             }
         }
+
+        const tool: Tool = named ?? (hasYarnSettings ? 'yarn' : 'npm');
 
         if (installFile !== packageFile && await findLockfile(path.dirname(installFile)) !== undefined) {
             report(packageFile, `The lockfile of the workspace does not list this folder yet. Run ${tool} install, then inspect again.`, true, tool);

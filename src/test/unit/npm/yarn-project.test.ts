@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, suite, test } from 'mocha';
@@ -143,6 +143,61 @@ suite('Yarn project', () => {
         assert.deepStrictEqual([...one.ownModules ?? []].sort(), [':@w/two', ':copied', ':linked']);
         assert.strictEqual(createDependencySnippet('', 'ms', undefined, 'compile', rootProject.snippetStyle), 'yarn add -W ms');
         assert.strictEqual(createDependencySnippet('', 'ms', undefined, 'compile', one.snippetStyle), 'yarn add ms');
+    });
+
+    test('does not read a workspace folder that is a link to somewhere outside the project', async () => {
+        await write('app/package.json', { name: 'app', workspaces: ['packages/out'], dependencies: { outside: '*' } });
+        await write('app/yarn.lock', HEADER);
+        await write('elsewhere/package.json', { name: 'outside', version: '1.0.0' });
+        await mkdir(path.join(root, 'app', 'packages'), { recursive: true });
+        await symlink(path.join(root, 'elsewhere'), path.join(root, 'app', 'packages', 'out'), 'junction');
+
+        const { context } = (await readAll('app/package.json')).projects[0];
+
+        assert.deepStrictEqual(context.ownModules, undefined);
+        assert.match(context.warnings.join(' '), /do not match/);
+    });
+
+    test('does not take one local folder for another', async () => {
+        await write('package.json', { name: 'app', dependencies: { tool: 'file:./two' } });
+        await write('yarn.lock', `${HEADER}"tool@file:./one":\n  version "1.0.0"\n\n`);
+
+        const { context } = (await readAll('package.json')).projects[0];
+
+        assert.match(context.warnings.join(' '), /do not match/);
+    });
+
+    test('finds a folder that a copied folder depends on, which Yarn writes as a path into its cache', async () => {
+        await write('package.json', { name: 'app', dependencies: { dir: 'file:./dir' } });
+        await write('yarn.lock', `${HEADER}"dir@file:./dir":\n  version "1.0.0"\n  dependencies:\n    inner "file:../cache/npm-dir-1.0.0/node_modules/dir/inner"\n\n`
+            + '"inner@file:./dir/inner":\n  version "1.0.0"\n\n');
+
+        const { context } = (await readAll('package.json')).projects[0];
+
+        assert.deepStrictEqual(context.warnings, []);
+        assert.deepStrictEqual([...context.ownModules ?? []].sort(), [':dir', ':inner']);
+    });
+
+    // Yarn 1.22 lists the same folders for these patterns.
+    test('matches workspace patterns the way Yarn does', async () => {
+        await write('package.json', { name: 'root', workspaces: ['packages/**', '!packages/legacy'], devDependencies: { a: '*', b: '*' } });
+        await write('packages/package.json', { name: 'a', version: '1.0.0' });
+        await write('packages/legacy/package.json', { name: 'b', version: '1.0.0' });
+        await write('yarn.lock', HEADER);
+
+        const { context } = (await readAll('package.json')).projects[0];
+
+        assert.deepStrictEqual(context.warnings, []);
+        assert.deepStrictEqual([...context.ownModules ?? []].sort(), [':a', ':b']);
+    });
+
+    test('is not talked into Yarn by a settings file when the project names another tool', async () => {
+        await write('.yarnrc', '');
+        await write('web/package.json', { ...APP, packageManager: 'pnpm@10.1.0' });
+
+        const { problems } = await readAll('web/package.json');
+
+        assert.deepStrictEqual(problems.map((problem) => problem.tool), ['pnpm']);
     });
 
     test('says when package.json changed after the lockfile was written', async () => {

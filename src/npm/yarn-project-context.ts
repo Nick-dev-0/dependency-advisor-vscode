@@ -79,7 +79,11 @@ export function createYarnProject(source: YarnProjectSource): NpmProject {
         const folders = lockfile.folders.get(name) ?? [];
         const wanted = yarnFolder(from, localPath(spec));
 
-        return folders.find(({ directory }) => yarnFolder('', directory ?? '') === wanted) ?? (folders.length === 1 ? folders[0] : undefined);
+        const match = folders.find(({ directory }) => yarnFolder('', directory ?? '') === wanted);
+        // A folder that a copied folder depends on is written as a path into the cache of Yarn, which matches nothing.
+        const cached = /[\\/]node_modules[\\/]/.test(spec);
+
+        return match ?? (cached && folders.length === 1 ? folders[0] : undefined);
     };
 
     const follow = (name: string, found: YarnPackage): PackageTarget => {

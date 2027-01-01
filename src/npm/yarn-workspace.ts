@@ -1,6 +1,6 @@
 // Finds the folders that a Yarn lockfile leaves out: the workspace folders and the linked ones.
 // Only package.json files below the folder of the lockfile are read.
-import { readdir } from 'node:fs/promises';
+import { readdir, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { NpmManifest } from './npm-lockfile';
 import type { YarnLockfileData } from './yarn-lockfile';
@@ -15,6 +15,17 @@ type ReadManifest = (packageFile: string) => Promise<NpmManifest | undefined>;
 
 function isInside(folder: string): boolean {
     return folder !== '..' && !folder.startsWith('../') && !path.posix.isAbsolute(folder) && !path.isAbsolute(folder);
+}
+
+// A folder in the project can be a link to somewhere else, so the real place of the file is what counts.
+async function staysInside(root: string, file: string): Promise<boolean> {
+    try {
+        const relative = path.relative(await realpath(root), await realpath(file));
+
+        return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+    } catch {
+        return false;
+    }
 }
 
 function segmentMatcher(segment: string): RegExp {
@@ -79,7 +90,8 @@ export async function readYarnFolders(
         const manifests = new Map<string, NpmManifest>();
 
         for (const folder of [...new Set(folders)].slice(0, maxFolders)) {
-            const manifest = await readManifest(path.join(root, folder, 'package.json'));
+            const file = path.join(root, folder, 'package.json');
+            const manifest = await staysInside(root, file) ? await readManifest(file) : undefined;
 
             if (manifest !== undefined) {
                 manifests.set(folder, manifest);
