@@ -182,7 +182,9 @@ export async function retrieveNpmCandidates(source: NpmPackageSource, plan: Retr
                 ...(hit?.timestamp === undefined || hit.version !== release.version ? {} : { timestamp: hit.timestamp }),
                 ...(hit?.monthlyDownloads === undefined ? {} : { monthlyDownloads: hit.monthlyDownloads }),
                 ...(release.license === undefined ? {} : { license: release.license }),
-                ...(release.hasTypes ? { hasTypes: true } : {})
+                ...(release.hasTypes ? { hasTypes: true } : {}),
+                ...(release.esmOnly ? { esmOnly: true } : {}),
+                ...(release.nodeRange === undefined ? {} : { nodeRange: release.nodeRange })
             }
         };
     };

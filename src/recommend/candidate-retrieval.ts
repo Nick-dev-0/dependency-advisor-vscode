@@ -82,6 +82,8 @@ export interface RetrievedCandidate {
     monthlyDownloads?: number;
     license?: string;
     hasTypes?: boolean;
+    esmOnly?: boolean;
+    nodeRange?: string;
 }
 
 export interface SlowRequest {

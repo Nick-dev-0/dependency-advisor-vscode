@@ -26,6 +26,8 @@ export interface NpmManifest {
     declared: NpmDeclared;
     licenses: string[];
     hasWorkspaces: boolean;
+    // What engines says about Node.
+    nodeRange?: string;
     // The folders that workspaces names, such as packages/*.
     workspacePatterns: readonly string[];
     // What resolutions puts in place of a dependency, as Yarn reads it.
@@ -156,6 +158,7 @@ export function parseNpmManifest(text: string): NpmManifest | undefined {
         : {
             ...readIdentity(source),
             ...readPackageManager(source.packageManager),
+            ...(isObject(source.engines) && typeof source.engines.node === 'string' ? { nodeRange: source.engines.node } : {}),
             declared: readDeclared(source),
             specs: readSpecs(source),
             licenses: readNpmLicenses(source),

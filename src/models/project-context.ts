@@ -81,6 +81,8 @@ export interface ProjectContext {
     // Versions the build tool manages, keyed by groupId:artifactId. Only versions that are fully resolved are listed.
     managedVersions: ReadonlyMap<string, string>;
     managedDependencyCount: number;
+    // Set for npm. The Node versions package.json says the project supports.
+    nodeRange?: string;
     javaTargetVersion?: number;
     javaConfiguration: string;
     // Facts that were not available, written as sentences for the person.

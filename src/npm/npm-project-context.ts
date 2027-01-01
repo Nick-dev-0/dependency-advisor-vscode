@@ -302,6 +302,7 @@ export function createPackageProject(source: PackageProjectSource, graph: Packag
     const context: ProjectContext = {
         buildTool: 'npm',
         project: { name },
+        ...(manifest.nodeRange === undefined ? {} : { nodeRange: manifest.nodeRange }),
         importedPlatforms: [],
         declaredDependencies,
         knownDirectDependencies: declaredDependencies.map(({ groupId, artifactId, version }) => ({ groupId, artifactId, ...(version === undefined ? {} : { version }) })),

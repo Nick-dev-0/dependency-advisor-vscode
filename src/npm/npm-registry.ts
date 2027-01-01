@@ -1,3 +1,4 @@
+import { isEsmOnly } from './npm-compatibility';
 import { REPOSITORY_URL } from '../ai/ai-consent';
 import type { AiConsent, AiDisclosure } from '../ai/ai-consent';
 import { isPackageName, isPackageVersion } from './npm-lockfile';
@@ -24,6 +25,9 @@ export interface NpmLatestRelease {
     deprecated: boolean;
     license?: string;
     hasTypes: boolean;
+    esmOnly?: boolean;
+    // The Node versions the package says it works with.
+    nodeRange?: string;
 }
 
 export interface NpmSearchHit {
@@ -122,11 +126,15 @@ export function readLatestRelease(raw: unknown): NpmLatestRelease | undefined {
 
     const license = typeof raw.license === 'string' && LICENSE_TEXT.test(raw.license) ? raw.license : undefined;
 
+    const node = isRecord(raw.engines) ? raw.engines.node : undefined;
+
     return {
         version: raw.version,
         deprecated: raw.deprecated !== undefined && raw.deprecated !== false && raw.deprecated !== '',
         ...(license === undefined ? {} : { license }),
-        hasTypes: typeof raw.types === 'string' || typeof raw.typings === 'string'
+        hasTypes: typeof raw.types === 'string' || typeof raw.typings === 'string',
+        ...(isEsmOnly(raw) ? { esmOnly: true } : {}),
+        ...(typeof node === 'string' ? { nodeRange: node } : {})
     };
 }
 
