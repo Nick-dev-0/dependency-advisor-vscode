@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import type { StateStore } from '../ai/ai-consent';
 import { chooseProject } from '../commands/recommend-dependencies-command';
+import { knownLicenses } from '../license/license-store';
 import { readNpmLicenseChecks } from '../license/npm-license';
 import type { ProjectContext } from '../models/project-context';
 import { buildToolOfPath } from '../project/build-tool-choice';
@@ -12,14 +14,16 @@ import { createSbom } from './cyclonedx';
 export interface SbomCommandDependencies {
     projectContextStore: ProjectContextStore;
     ensureProjectContext: () => Promise<boolean>;
+    state: StateStore;
 }
 
-// Only npm states licenses in local files. Looking others up would send the dependencies somewhere.
-async function localLicenses(projectContext: ProjectContext): Promise<Map<string, readonly string[]> | undefined> {
+// npm states licenses in local files. For Maven and Gradle the last license check is used,
+// because looking them up here would send the dependencies somewhere.
+async function localLicenses(projectContext: ProjectContext, state: StateStore): Promise<Map<string, readonly string[]>> {
     const { npmLicenses } = projectContext;
 
     if (npmLicenses === undefined) {
-        return undefined;
+        return knownLicenses(state, collectProjectDependencies(projectContext).dependencies);
     }
 
     const checked = await readNpmLicenseChecks(collectProjectDependencies(projectContext).dependencies, npmLicenses);
@@ -43,9 +47,9 @@ export function registerSbomExportCommand(context: vscode.ExtensionContext, depe
             return;
         }
 
-        const licenses = await localLicenses(projectContext);
+        const licenses = await localLicenses(projectContext, dependencies.state);
         const sbom = createSbom(projectContext, {
-            ...(licenses === undefined ? {} : { licenses }),
+            licenses,
             projectLicenses: projectContext.npmLicenses?.project ?? [],
             toolVersion: String(context.extension.packageJSON.version),
             serialNumber: `urn:uuid:${randomUUID()}`,
@@ -82,7 +86,9 @@ export function registerSbomExportCommand(context: vscode.ExtensionContext, depe
         }
 
         const count = `${sbom.componentCount} ${sbom.componentCount === 1 ? 'library' : 'libraries'}`;
-        const message = `Dependency Advisor: Exported ${count} to ${path.basename(target.fsPath)}.`;
+        const withoutCheck = projectContext.npmLicenses === undefined && licenses.size === 0 && sbom.componentCount > 0;
+        const hint = withoutCheck ? ' Check licenses first and export again to include them.' : '';
+        const message = `Dependency Advisor: Exported ${count} to ${path.basename(target.fsPath)}.${hint}`;
 
         void (sbom.complete
             ? vscode.window.showInformationMessage(message)

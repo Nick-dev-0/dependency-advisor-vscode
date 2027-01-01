@@ -117,7 +117,7 @@ For the runtime classpath of a Maven project, and the compile, runtime and test 
 **Dependency Advisor: Export SBOM** saves a list of everything a project depends on to a file you choose. It uses [CycloneDX](https://cyclonedx.org/) 1.6 JSON, a standard format that security and license tools can read.
 
 - Lists each library with its version, package URL and what depends on it. Test and development libraries are marked as excluded from runtime.
-- For npm, pnpm and Yarn it adds the licenses it finds in your own files. Maven and Gradle exports have no licenses.
+- For npm, pnpm and Yarn it adds the licenses it finds in your own files. For Maven and Gradle it adds what **Check licenses** last found, so run that first. Nothing is looked up during the export.
 - Nothing is sent anywhere. The file is built from the inspection.
 - Includes the modules of your own build, so read the file before sharing it.
 - For Maven and Gradle a library that several others use may be linked under only one of them, as the build tool's tree lists it.

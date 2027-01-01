@@ -171,7 +171,8 @@ export function activate(context: vscode.ExtensionContext): void {
 
     registerSbomExportCommand(context, {
         projectContextStore,
-        ensureProjectContext: () => runProjectInspection(undefined, false, false)
+        ensureProjectContext: () => runProjectInspection(undefined, false, false),
+        state: context.globalState
     });
 
     const ignoredFindings = new IgnoredFindings(context.workspaceState);

@@ -10,6 +10,7 @@ import type { CheckedLicense, LicenseView, ProjectLicense } from './license-chec
 import type { ProjectContext } from '../models/project-context';
 import { npmProjectLicense, readNpmLicenseChecks } from './npm-license';
 import { readPomLicenses } from './pom-license';
+import { rememberLicenses } from './license-store';
 import { readProjectLicense } from './project-license';
 import { libraryLabel } from '../security/vulnerability-types';
 
@@ -117,7 +118,14 @@ export async function runLicenseCheck(projectContext: ProjectContext, dependenci
             const checked = await lookUpLicenses(new DepsDevClient(), refs, abort.signal, (done, total) => progress.report({ message: `${done}/${total}` }),
                 (groupId, artifactId, version, lookupSignal) => readPomLicenses(groupId, artifactId, version, fetch, lookupSignal));
 
-            return abort.signal.aborted ? { kind: 'cancelled' } : report(checked, await projectLicenseOf(buildFile));
+            if (abort.signal.aborted) {
+                return { kind: 'cancelled' };
+            }
+
+            // For the SBOM export, which does not look anything up.
+            await rememberLicenses(state, checked);
+
+            return report(checked, await projectLicenseOf(buildFile));
         }
     );
 }
