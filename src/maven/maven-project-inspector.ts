@@ -683,8 +683,12 @@ export async function inspectMavenWorkspace(outputChannel: vscode.OutputChannel,
 
             outputChannel.appendLine('');
             outputChannel.appendLine(`Project artifactId: ${mavenProject.artifactId}`);
-            outputChannel.appendLine(`Project groupId: ${mavenProject.groupId ?? '(not declared in this POM)'}`);
-            outputChannel.appendLine(`Project version: ${mavenProject.version ?? '(not declared in this POM)'}`);
+            // A module usually leaves these to its parent.
+            const inherited = (value: string | undefined, fromParent: string | undefined): string =>
+                value ?? (fromParent === undefined ? '(not declared in this POM)' : `${fromParent}, from the parent`);
+
+            outputChannel.appendLine(`Project groupId: ${inherited(mavenProject.groupId, mavenProject.parent?.groupId)}`);
+            outputChannel.appendLine(`Project version: ${inherited(mavenProject.version, mavenProject.parent?.version)}`);
             outputChannel.appendLine(`Dependency analysis source: ${projectContext.dependencyAnalysisSource === 'effective-pom' ? 'Effective POM' : 'Original POM (fallback)'}`);
 
             logJavaCompatibilityAnalysis(outputChannel, projectContext.javaCompatibilityAnalysis);
