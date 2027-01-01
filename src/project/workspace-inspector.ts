@@ -14,21 +14,22 @@ export interface WorkspaceInspectionOptions extends MavenProjectInspectionOption
     buildTools?: readonly BuildTool[];
 }
 
+const LOCKFILES = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lock' };
+const PROJECT_KINDS = { npm: 'an npm', pnpm: 'a pnpm', yarn: 'a Yarn' };
+
 function describeNpmProblems(problems: readonly NpmProblem[]): string {
     const waiting = problems.filter((problem) => problem.needsInstall);
+    const tools = new Set((waiting.length === 0 ? problems : waiting).map((problem) => problem.tool));
+    const [tool] = tools;
 
     if (waiting.length === 0) {
-        const kind = problems.every((problem) => problem.tool === 'pnpm') ? 'a pnpm' : 'an npm';
+        const what = tools.size === 1 ? `${PROJECT_KINDS[tool]} project` : 'some projects';
 
-        return `Dependency Advisor could not read ${kind} project. See the Dependency Advisor Output channel for the reason.`;
+        return `Dependency Advisor could not read ${what}. See the Dependency Advisor Output channel for the reason.`;
     }
 
-    if (waiting.every((problem) => problem.tool === 'pnpm')) {
-        return 'Dependency Advisor needs an up to date pnpm-lock.yaml to read a pnpm project. Run pnpm install, then inspect again.';
-    }
-
-    return waiting.every((problem) => problem.tool === 'npm')
-        ? 'Dependency Advisor needs an up to date package-lock.json to read an npm project. Run npm install, then inspect again.'
+    return tools.size === 1
+        ? `Dependency Advisor needs an up to date ${LOCKFILES[tool]} to read ${PROJECT_KINDS[tool]} project. Run ${tool} install, then inspect again.`
         : 'Dependency Advisor needs up to date lockfiles to read these projects. See the Dependency Advisor Output channel for what to run.';
 }
 

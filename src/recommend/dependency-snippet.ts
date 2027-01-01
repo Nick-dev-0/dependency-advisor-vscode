@@ -98,13 +98,18 @@ function createGradleSnippet(groupId: string, artifactId: string, version: strin
         : `${configuration} '${groovyString(coordinate)}'`;
 }
 
-// The command the person would run. npm and pnpm write the version range into package.json themselves.
+// The command the person would run. npm, pnpm and Yarn write the version range into package.json themselves.
 function createNpmSnippet(name: string, version: string | undefined, scope: DependencyScope, style: Extract<SnippetStyle, { buildTool: 'npm' }>): string {
     const target = version === undefined ? name : `${name}@${version}`;
 
     if (style.manager === 'pnpm') {
         // Older pnpm releases refuse to add to the root of a workspace unless told to.
         return `pnpm add ${style.workspaceRoot ? '-w ' : ''}${scope === 'test' ? '-D ' : ''}${target}`;
+    }
+
+    if (style.manager === 'yarn') {
+        // Yarn 1 refuses to add to the root of a workspace unless told to.
+        return `yarn add ${style.workspaceRoot ? '-W ' : ''}${scope === 'test' ? '-D ' : ''}${target}`;
     }
 
     return `npm install ${scope === 'test' ? '--save-dev ' : ''}${target}`;

@@ -105,15 +105,18 @@ export function registerLicenseCheckCommand(context: vscode.ExtensionContext, de
             const checked = await readNpmLicenseChecks(refs, npmLicenses);
             const license = await projectLicenseOf(buildFile, npmProjectLicense(npmLicenses.project));
 
-            const source = npmLicenses.pnpmFolders !== undefined ? 'the packages in node_modules' : 'your lockfile and the packages in node_modules';
+            const source = npmLicenses.installedFolders !== undefined ? 'the packages in node_modules' : 'your lockfile and the packages in node_modules';
 
             showReport(projectContext.project.name, formatLicenseReport(checked, license, refs.length, `Licenses come from ${source}. Nothing was sent anywhere.`));
             warnAbout(checked, license);
 
-            if (npmLicenses.pnpmFolders !== undefined) {
+            if (npmLicenses.installedFolders !== undefined) {
                 // With nothing installed, the project was most likely never installed here.
                 if (checked.every((entry) => entry.absent)) {
-                    outputChannel.appendLine('Run pnpm install, then check again. pnpm lockfiles hold no licenses.');
+                    const { snippetStyle } = projectContext;
+                    const manager = snippetStyle?.buildTool === 'npm' && snippetStyle.manager === 'yarn' ? 'yarn' : 'pnpm';
+
+                    outputChannel.appendLine(`Run ${manager} install, then check again. ${manager === 'yarn' ? 'Yarn' : 'pnpm'} lockfiles hold no licenses.`);
                 }
             } else if (checked.some((entry) => entry.licenses.length === 0)) {
                 outputChannel.appendLine('Running npm install lets licenses missing from the lockfile be read from node_modules.');

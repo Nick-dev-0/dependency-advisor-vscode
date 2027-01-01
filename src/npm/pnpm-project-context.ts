@@ -131,7 +131,7 @@ export function createPnpmProject(source: PnpmProjectSource): NpmProject {
         lockfileName: source.lockfileName,
         lockfileFolder: source.lockfileFolder,
         workspaceRoot: projectKey === '' && importers.size > 1,
-        pnpmFolders: [...new Set([path.join(source.lockfileFolder, projectKey), source.lockfileFolder])]
+        installedFolders: [...new Set([path.join(source.lockfileFolder, projectKey), source.lockfileFolder])]
     }, {
         tool: 'pnpm',
         projectKey: `${IMPORTER}${projectKey}`,

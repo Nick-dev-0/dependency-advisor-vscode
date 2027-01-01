@@ -392,7 +392,7 @@ function createActions(options: PanelOptions): PanelActions {
         },
         async copy(snippet, artifactId) {
             await vscode.env.clipboard.writeText(snippet);
-            void vscode.window.showInformationMessage(`Dependency Advisor: The ${/^(npm install|pnpm add) /.test(snippet) ? 'install command' : 'dependency'} for ${artifactId} was copied to the clipboard.`);
+            void vscode.window.showInformationMessage(`Dependency Advisor: The ${/^(npm install|pnpm add|yarn add) /.test(snippet) ? 'install command' : 'dependency'} for ${artifactId} was copied to the clipboard.`);
         }
     };
 }

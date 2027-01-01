@@ -4,6 +4,10 @@ import { MAX_LOCKFILE_BYTES, MAX_MANIFEST_BYTES, parseNpmLockfile, parseNpmManif
 import type { NpmLockfile, NpmManifest } from './npm-lockfile';
 import { createNpmProject } from './npm-project-context';
 import type { NpmProject } from './npm-project-context';
+import { parseYarnLockfile } from './yarn-lockfile';
+import type { YarnLockfile } from './yarn-lockfile';
+import { createYarnProject } from './yarn-project-context';
+import { readYarnFolders } from './yarn-workspace';
 import { parsePnpmLockfile } from './pnpm-lockfile';
 import type { PnpmLockfile } from './pnpm-lockfile';
 import { createPnpmProject } from './pnpm-project-context';
@@ -12,9 +16,16 @@ import { createPnpmProject } from './pnpm-project-context';
 const NPM_LOCKFILE_NAMES = ['npm-shrinkwrap.json', 'package-lock.json'];
 const PNPM_LOCKFILE_NAME = 'pnpm-lock.yaml';
 const PNPM_WORKSPACE_NAME = 'pnpm-workspace.yaml';
-const OTHER_LOCKFILES: Array<[string, string]> = [['yarn.lock', 'Yarn']];
+const YARN_LOCKFILE_NAME = 'yarn.lock';
+// Settings files that only Yarn reads.
+const YARN_SETTINGS_NAMES = ['.yarnrc', '.yarnrc.yml'];
 const TOO_LARGE = { ok: false as const, problem: 'The lockfile is too large to read.' };
 const MAX_PROJECTS = 200;
+
+type Tool = 'npm' | 'pnpm' | 'yarn';
+
+// What each tool leaves in node_modules after installing.
+const INSTALL_MARKERS: Record<Tool, string> = { npm: '.package-lock.json', pnpm: '.modules.yaml', yarn: '.yarn-integrity' };
 
 export interface NpmPackageFile {
     packageFile: string;
@@ -27,7 +38,7 @@ export interface NpmProblem {
     message: string;
     needsInstall: boolean;
     // The tool whose install command would help.
-    tool: 'npm' | 'pnpm';
+    tool: Tool;
 }
 
 export interface NpmReadResult {
@@ -36,7 +47,11 @@ export interface NpmReadResult {
     notes: string[];
 }
 
-type FoundLockfile = { name: string; folder: string } & ({ tool: 'npm'; lockfile: NpmLockfile } | { tool: 'pnpm'; lockfile: PnpmLockfile });
+type FoundLockfile = { name: string; folder: string } & (
+    | { tool: 'npm'; lockfile: NpmLockfile }
+    | { tool: 'pnpm'; lockfile: PnpmLockfile }
+    | { tool: 'yarn'; lockfile: YarnLockfile; members: ReadonlyMap<string, NpmManifest>; linked: ReadonlyMap<string, NpmManifest> }
+);
 
 // Nothing when there is no file. The size is checked first, and only a normal file is read.
 async function readLimited(file: string, maxBytes: number): Promise<{ text: string } | 'too-large' | undefined> {
@@ -84,23 +99,32 @@ function listsFolder(found: FoundLockfile, key: string): boolean {
         return found.lockfile.ok && found.lockfile.entries.has(key);
     }
 
-    return found.lockfile.ok && found.lockfile.importers.has(key);
-}
-
-// For a folder with a lockfile of each. The one that package.json names wins, then the one that installed node_modules.
-async function preferredTool(directory: string): Promise<'npm' | 'pnpm'> {
-    const named = (await readManifest(path.join(directory, 'package.json')))?.packageManager;
-
-    if (named === 'npm' || named === 'pnpm') {
-        return named;
+    if (found.tool === 'pnpm') {
+        return found.lockfile.ok && found.lockfile.importers.has(key);
     }
 
-    return await exists(path.join(directory, 'node_modules', '.modules.yaml')) && !await exists(path.join(directory, 'node_modules', '.package-lock.json'))
-        ? 'pnpm'
-        : 'npm';
+    return found.lockfile.ok && (key === '' || found.members.has(key));
 }
 
-// Folders that a pnpm lockfile uses as packages without giving them a section of their own.
+// For a folder with lockfiles of several tools. The one that package.json names wins, then one that installed node_modules.
+async function preferredTool(directory: string, tools: readonly Tool[]): Promise<Tool> {
+    const named = (await readManifest(path.join(directory, 'package.json')))?.packageManager;
+    const match = tools.find((tool) => tool === named);
+
+    if (match !== undefined) {
+        return match;
+    }
+
+    for (const tool of tools) {
+        if (await exists(path.join(directory, 'node_modules', INSTALL_MARKERS[tool]))) {
+            return tool;
+        }
+    }
+
+    return tools[0];
+}
+
+// Folders that a pnpm or Yarn lockfile uses as packages without listing them as projects.
 function localPackageFolders(found: FoundLockfile): Set<string> {
     const folders = new Set<string>();
 
@@ -117,6 +141,12 @@ function localPackageFolders(found: FoundLockfile): Set<string> {
                     folders.add(path.resolve(found.folder, importer, ref.slice('link:'.length)));
                 }
             }
+        }
+    }
+
+    if (found.tool === 'yarn' && found.lockfile.ok) {
+        for (const { directory } of [...found.lockfile.folders.values()].flat()) {
+            folders.add(path.resolve(found.folder, directory ?? ''));
         }
     }
 
@@ -162,7 +192,7 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
     const result: NpmReadResult = { projects: [], problems: [], notes: [] };
     const reported = new Set<string>();
 
-    const report = (file: string, message: string, needsInstall = false, tool: 'npm' | 'pnpm' = 'npm'): void => {
+    const report = (file: string, message: string, needsInstall = false, tool: Tool = 'npm'): void => {
         if (!reported.has(`${file} ${message}`)) {
             reported.add(`${file} ${message}`);
             result.problems.push({ file, message, needsInstall, tool });
@@ -178,27 +208,54 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
             }
         }
 
-        const hasPnpm = await exists(path.join(directory, PNPM_LOCKFILE_NAME));
+        const names: Array<[Tool, string]> = [];
 
-        if (npmName === undefined && !hasPnpm) {
+        if (npmName !== undefined) {
+            names.push(['npm', npmName]);
+        }
+
+        for (const [tool, name] of [['pnpm', PNPM_LOCKFILE_NAME], ['yarn', YARN_LOCKFILE_NAME]] as const) {
+            if (await exists(path.join(directory, name))) {
+                names.push([tool, name]);
+            }
+        }
+
+        if (names.length === 0) {
             return undefined;
         }
 
-        const tool = npmName !== undefined && hasPnpm ? await preferredTool(directory) : hasPnpm ? 'pnpm' : 'npm';
-        const name = tool === 'pnpm' ? PNPM_LOCKFILE_NAME : npmName ?? '';
+        const tool = names.length === 1 ? names[0][0] : await preferredTool(directory, names.map(([each]) => each));
+        const name = names.find(([each]) => each === tool)?.[1] ?? '';
         const read = await readLimited(path.join(directory, name), MAX_LOCKFILE_BYTES);
 
         if (read === undefined) {
             return undefined;
         }
 
-        if (npmName !== undefined && hasPnpm) {
-            result.notes.push(`${directory} has both ${npmName} and ${PNPM_LOCKFILE_NAME}. ${name} was read.`);
+        if (names.length > 1) {
+            const all = names.map(([, each]) => each);
+
+            const list = all.length === 2 ? `both ${all[0]} and ${all[1]}` : `${all[0]}, ${all[1]} and ${all[2]}`;
+
+            result.notes.push(`${directory} has ${list}. ${name} was read.`);
         }
 
-        return tool === 'pnpm'
-            ? { name, folder: directory, tool, lockfile: read === 'too-large' ? TOO_LARGE : parsePnpmLockfile(read.text) }
-            : { name, folder: directory, tool, lockfile: read === 'too-large' ? TOO_LARGE : parseNpmLockfile(read.text) };
+        const common = { name, folder: directory };
+
+        if (tool === 'npm') {
+            return { ...common, tool, lockfile: read === 'too-large' ? TOO_LARGE : parseNpmLockfile(read.text) };
+        }
+
+        if (tool === 'pnpm') {
+            return { ...common, tool, lockfile: read === 'too-large' ? TOO_LARGE : parsePnpmLockfile(read.text) };
+        }
+
+        const lockfile = read === 'too-large' ? TOO_LARGE : parseYarnLockfile(read.text);
+        const folders = lockfile.ok
+            ? await readYarnFolders(directory, lockfile, readManifest, MAX_PROJECTS)
+            : { members: new Map<string, NpmManifest>(), linked: new Map<string, NpmManifest>() };
+
+        return { ...common, tool, lockfile, ...folders };
     };
 
     const findLockfile = async (directory: string): Promise<FoundLockfile | undefined> => {
@@ -263,6 +320,8 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
 
                 if (found.tool === 'npm') {
                     project = createNpmProject({ ...common, entries: found.lockfile.entries });
+                } else if (found.tool === 'yarn') {
+                    project = createYarnProject({ ...common, lockfile: found.lockfile, members: found.members, linked: found.linked });
                 } else {
                     const names = importerNames.get(found.folder) ?? await readImporterNames(found.folder, found.lockfile.importers.keys());
 
@@ -285,18 +344,13 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
             continue;
         }
 
-        let other: string | undefined;
         // Installing has to run where the workspaces are declared, not in a member.
         let installFile = packageFile;
-        let tool: 'npm' | 'pnpm' = 'npm';
+        // The nearest folder that says which tool is used. A settings file of Yarn counts only when nothing else does.
+        let named: Tool | undefined;
+        let hasYarnSettings = false;
 
         for (const folder of folders) {
-            for (const [name, tool] of OTHER_LOCKFILES) {
-                if (other === undefined && await exists(path.join(folder, name))) {
-                    other = tool;
-                }
-            }
-
             const above = path.join(folder, 'package.json');
             const parent = await readManifest(above);
 
@@ -304,23 +358,34 @@ export async function readNpmProjects(files: readonly NpmPackageFile[]): Promise
                 installFile = above;
             }
 
-            // A lockfile of pnpm further up does not list this folder, but it says which tool is used here.
-            if (parent?.packageManager === 'pnpm' || await exists(path.join(folder, PNPM_LOCKFILE_NAME))) {
-                tool = 'pnpm';
+            const pnpmWorkspace = await exists(path.join(folder, PNPM_WORKSPACE_NAME));
+
+            if (pnpmWorkspace) {
+                installFile = above;
             }
 
-            if (await exists(path.join(folder, PNPM_WORKSPACE_NAME))) {
-                tool = 'pnpm';
-                installFile = above;
+            // A lockfile further up does not list this folder, but it says which tool is used here.
+            if (named === undefined) {
+                if (pnpmWorkspace || parent?.packageManager === 'pnpm' || await exists(path.join(folder, PNPM_LOCKFILE_NAME))) {
+                    named = 'pnpm';
+                } else if (parent?.packageManager === 'yarn' || await exists(path.join(folder, YARN_LOCKFILE_NAME))) {
+                    named = 'yarn';
+                } else if (parent?.packageManager === 'npm') {
+                    named = 'npm';
+                }
+            }
+
+            for (const name of YARN_SETTINGS_NAMES) {
+                hasYarnSettings ||= await exists(path.join(folder, name));
             }
         }
 
-        if (other !== undefined) {
-            report(packageFile, `${other} projects are not supported yet.`);
-        } else if (installFile !== packageFile && await findLockfile(path.dirname(installFile)) !== undefined) {
+        const tool: Tool = named ?? (hasYarnSettings ? 'yarn' : 'npm');
+
+        if (installFile !== packageFile && await findLockfile(path.dirname(installFile)) !== undefined) {
             report(packageFile, `The lockfile of the workspace does not list this folder yet. Run ${tool} install, then inspect again.`, true, tool);
         } else {
-            const missing = tool === 'pnpm' ? PNPM_LOCKFILE_NAME : 'package-lock.json';
+            const missing = { npm: 'package-lock.json', pnpm: PNPM_LOCKFILE_NAME, yarn: YARN_LOCKFILE_NAME }[tool];
 
             report(installFile, `There is no ${missing}. Run ${tool} install in this folder, then inspect again.`, true, tool);
         }
