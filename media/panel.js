@@ -19,6 +19,8 @@
         message: byId('message'),
         results: byId('results'),
         checkProject: byId('check-project'),
+        checkLicenses: byId('check-licenses'),
+        licenseCheck: byId('license-check'),
         checkAllProjects: byId('check-all-projects'),
         projectCheck: byId('project-check'),
         buildToolSection: byId('build-tool-section'),
@@ -61,6 +63,7 @@
         elements.openSettings.disabled = busy;
         elements.checkProject.disabled = busy || checking;
         elements.checkAllProjects.disabled = busy || checking;
+        elements.checkLicenses.disabled = busy || checking;
         elements.buildTool.disabled = busy || checking;
 
         for (const button of document.querySelectorAll('.check-button')) {
@@ -310,11 +313,54 @@
 
     // Called when a question is asked, so the answer is not pushed out of sight by the findings.
     function foldFindings() {
-        const fold = elements.projectCheck.querySelector('details.findings');
+        for (const slot of [elements.projectCheck, elements.licenseCheck]) {
+            const fold = slot.querySelector('details.findings');
 
-        if (fold) {
-            fold.open = false;
+            if (fold) {
+                fold.open = false;
+            }
         }
+    }
+
+    // The headline stays in view. Only the libraries that need a look are listed under it.
+    function renderLicenseView(view) {
+        const nodes = [create('p', 'muted', view.projectLicense)];
+
+        for (const group of view.groups) {
+            const list = create('ul', 'facts');
+
+            list.replaceChildren(...group.items.map((item) => create('li', undefined, item)));
+            nodes.push(create('h4', 'license-group', group.title), list);
+        }
+
+        nodes.push(...view.notes.map((note) => create('p', 'muted', note)));
+
+        if (view.groups.length === 0) {
+            return [create('p', 'summary', view.headline), ...nodes];
+        }
+
+        const fold = create('details', 'findings');
+
+        fold.open = true;
+        fold.replaceChildren(create('summary', 'summary', view.headline), ...nodes);
+
+        return [fold];
+    }
+
+    function showLicenses(message) {
+        checking = message.state === 'checking';
+
+        if (message.state === 'checking') {
+            elements.licenseCheck.replaceChildren(create('p', 'muted', 'Checking licenses.'));
+        } else if (message.state === 'done') {
+            elements.licenseCheck.replaceChildren(...renderLicenseView(message.view));
+        } else if (message.state === 'failed') {
+            elements.licenseCheck.replaceChildren(create('p', 'vulnerability-problem', message.message));
+        } else {
+            elements.licenseCheck.replaceChildren();
+        }
+
+        updateControls();
     }
 
     function showVulnerabilities(message) {
@@ -406,6 +452,11 @@
             vscode.postMessage({ type: 'checkProject' });
         }
     });
+    elements.checkLicenses.addEventListener('click', () => {
+        if (!busy && !checking) {
+            vscode.postMessage({ type: 'checkLicenses' });
+        }
+    });
     elements.checkAllProjects.addEventListener('click', () => {
         if (!busy && !checking) {
             vscode.postMessage({ type: 'checkAllProjects' });
@@ -440,6 +491,8 @@
             }
         } else if (message.type === 'vulnerabilities') {
             showVulnerabilities(message);
+        } else if (message.type === 'licenses') {
+            showLicenses(message);
         } else if (message.type === 'clearResults') {
             elements.results.replaceChildren();
             cardSlots.clear();

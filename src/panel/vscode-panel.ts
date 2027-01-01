@@ -12,6 +12,7 @@ import { describeAdvisorError, formatResultForOutput, formatRunStartedForOutput 
 import type { ProjectContextStore } from '../project/project-context-store';
 import { raceWithAbort } from '../recommend/concurrency';
 import { libraryLabel } from '../security/vulnerability-types';
+import { runLicenseCheck } from '../license/license-command';
 import { OsvClient, OsvError } from '../security/osv-client';
 import { ensureNpmRegistryConsent, NpmRegistryClient } from '../npm/npm-registry';
 import type { OsvCoordinate } from '../security/osv-client';
@@ -34,7 +35,7 @@ import type { StateStore } from '../ai/ai-consent';
 import { recommendDependencies } from '../recommend/dependency-advisor';
 import { describeSummarySize } from '../recommend/summary-limit';
 import { PanelController } from './panel-controller';
-import type { PanelActions, PanelCommand, RecommendOutcome, VulnerabilityOutcome } from './panel-controller';
+import type { LicenseOutcome, PanelActions, PanelCommand, RecommendOutcome, VulnerabilityOutcome } from './panel-controller';
 import { createNonce, createPanelHtml } from './panel-html';
 import { createAiStatusView } from './panel-view';
 
@@ -383,6 +384,38 @@ function createActions(options: PanelOptions): PanelActions {
                 const message = error instanceof OsvError ? error.message : error instanceof Error ? `Something went wrong. ${error.message}` : 'Something went wrong.';
 
                 outputChannel.appendLine(`Vulnerability check failed. ${message}`);
+
+                return { kind: 'failed', message: `The check could not be completed. ${message}` };
+            }
+        },
+        async checkLicenses(signal, buildTool): Promise<LicenseOutcome> {
+            if (!await options.ensureProjectContext(buildTool)) {
+                return { kind: 'failed', message: 'The project could not be inspected. See the Dependency Advisor Output channel for details.' };
+            }
+
+            const projectContext = await chooseProject(options.projectContextStore, buildTool);
+
+            if (projectContext === undefined) {
+                return { kind: 'declined' };
+            }
+
+            try {
+                const run = await runLicenseCheck(projectContext, {
+                    projectContextStore: options.projectContextStore,
+                    confirm: (disclosure) => ai.ui.confirmDisclosure(disclosure),
+                    outputChannel,
+                    state: options.state
+                }, signal);
+
+                if (run.kind === 'done') {
+                    return { kind: 'result', view: run.view };
+                }
+
+                return run.kind === 'nothing' ? { kind: 'failed', message: 'The project has no dependencies to check.' } : run;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'Something went wrong.';
+
+                outputChannel.appendLine(`License check failed. ${message}`);
 
                 return { kind: 'failed', message: `The check could not be completed. ${message}` };
             }

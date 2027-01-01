@@ -841,4 +841,31 @@ suite('Panel ignoring a finding', () => {
         await controller.handle({ type: 'ignoreFinding', entry: 0, item: 0 });
         assert.deepStrictEqual(requests, [{ kind: 'all-projects' }, { kind: 'all-projects' }]);
     });
+
+    test('checks licenses for the panel, one check at a time', async () => {
+        const posted: PanelMessage[] = [];
+        const view = { headline: 'app. 1 of 1 libraries need no attention for your project license.', projectLicense: 'p', groups: [], notes: [] };
+        let calls = 0;
+        let release = (): void => undefined;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        const controller = new PanelController({
+            readStatus: async () => { throw new Error('not needed'); },
+            readBuildTools: async () => [],
+            runCommand: async () => undefined,
+            recommend: async () => ({ kind: 'declined' }),
+            copy: async () => undefined,
+            checkVulnerabilities: async () => { throw new Error('a license check is running'); },
+            checkLicenses: async () => { calls++; await gate; return { kind: 'result', view }; }
+        }, { post: (message) => posted.push(message) });
+
+        const first = controller.handle({ type: 'checkLicenses' });
+
+        await controller.handle({ type: 'checkLicenses' });
+        await controller.handle({ type: 'checkProject' });
+        release();
+        await first;
+
+        assert.strictEqual(calls, 1);
+        assert.deepStrictEqual(posted, [{ type: 'licenses', state: 'checking' }, { type: 'licenses', state: 'done', view }]);
+    });
 });

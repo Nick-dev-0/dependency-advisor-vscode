@@ -57,13 +57,15 @@ export function createPanelHtml(options: PanelHtmlOptions): string {
     </section>
 
     <section class="security" aria-labelledby="security-heading">
-        <h2 id="security-heading">Check known vulnerabilities</h2>
-        <p class="muted">Checks the dependencies of your project against OSV. Only the group, name and version of each one are sent.</p>
+        <h2 id="security-heading">Check your dependencies</h2>
+        <p class="muted">Checks the dependencies your project already has. OSV and deps.dev only get the group, name and version of each one. npm, pnpm and Yarn licenses are read from your own files.</p>
         <div class="button-row">
-            <button id="check-project" type="button" class="secondary">Check project dependencies</button>
-            <button id="check-all-projects" type="button" class="secondary">Check all projects</button>
+            <button id="check-project" type="button" class="secondary">Check vulnerabilities</button>
+            <button id="check-licenses" type="button" class="secondary">Check licenses</button>
+            <button id="check-all-projects" type="button" class="secondary">Vulnerabilities in all projects</button>
         </div>
         <div id="project-check" class="vulnerabilities" aria-live="polite"></div>
+        <div id="license-check" class="vulnerabilities" aria-live="polite"></div>
     </section>
 
     <section class="ask" aria-labelledby="ask-heading">

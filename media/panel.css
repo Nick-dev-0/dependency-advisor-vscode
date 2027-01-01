@@ -200,6 +200,10 @@ pre.snippet {
     word-break: break-all;
 }
 
+.license-group {
+    margin: 14px 0 4px;
+}
+
 .vulnerability-entry {
     margin: 8px 0;
     padding: 6px 8px;

@@ -141,7 +141,7 @@ function describe({ ref, licenses }: CheckedLicense): string {
     const through = ref.direct || ref.via === undefined ? '' : ` Through ${libraryName(ref.via)}.`;
     const use = ref.scope === 'test' ? ' Used by tests only.' : isNpmPackage(ref) && ref.scope === 'dev' ? ' Used for development only.' : '';
 
-    return `  ${libraryLabel(ref)} ${ref.version}. ${licenses.length === 0 ? 'No license found' : licenses.join(', ')}.${through}${use}`;
+    return `${libraryLabel(ref)} ${ref.version}. ${licenses.length === 0 ? 'No license found' : licenses.join(', ')}.${through}${use}`;
 }
 
 function isForDevelopment({ ref }: CheckedLicense): boolean {
@@ -180,27 +180,72 @@ export function sortLicenses(checked: readonly CheckedLicense[], project: Projec
     };
 }
 
-// Puts what needs a look first. The libraries that need none are only counted.
-export function formatLicenseReport(checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number, source = 'Licenses come from deps.dev and from what each library declares in its POM.'): string[] {
+const MAX_PANEL_ITEMS = 20;
+const DEPS_DEV_SOURCE = 'Licenses come from deps.dev and from what each library declares in its POM.';
+const NOT_ADVICE = 'This is a first look and not legal advice. Check the license of anything you rely on.';
+
+export interface LicenseView {
+    headline: string;
+    projectLicense: string;
+    groups: Array<{ title: string; items: string[] }>;
+    notes: string[];
+}
+
+// What both the Output channel and the panel show. The libraries that need no attention are only counted.
+function summarizeLicenses(checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number): {
+    projectLicense: string;
+    groups: LicenseView['groups'];
+    headline: string;
+    cut: string[];
+} {
     const { review, clashes, look, unknown, absent, failed } = sortLicenses(checked, project);
     const rest = checked.length - review.length - clashes.length - look.length - unknown.length - absent.length - failed.length;
-    const section = (title: string, entries: readonly CheckedLicense[]): string[] =>
-        entries.length === 0 ? [] : ['', title, ...entries.map(describe)];
+    const groups = [
+        { title: 'Needs review. These can require you to share your own source.', items: review.map(describe) },
+        { title: 'Can clash with your license.', items: clashes.map(({ entry, reason }) => `${describe(entry)} ${reason}`) },
+        { title: 'Worth a look. These have conditions of their own.', items: look.map(describe) },
+        { title: 'Unknown. Check these yourself.', items: unknown.map(describe) },
+        { title: 'Not installed here, so no license could be read. Builds for other operating systems are the usual reason.', items: absent.map(describe) },
+        { title: 'Could not be looked up. Try again later.', items: failed.map(describe) }
+    ];
 
-    return [
-        project === undefined
+    return {
+        projectLicense: project === undefined
             ? 'No license was recognised for your project, so it is compared as a permissive one.'
             : `Your project looks like it uses the ${project.name} license.`,
-        ...section('Needs review. These can require you to share your own source.', review),
-        ...(clashes.length === 0 ? [] : ['', 'Can clash with your license.', ...clashes.map(({ entry, reason }) => `${describe(entry)} ${reason}`)]),
-        ...section('Worth a look. These have conditions of their own.', look),
-        ...section('Unknown. Check these yourself.', unknown),
-        ...section('Not installed here, so no license could be read. Builds for other operating systems are the usual reason.', absent),
-        ...section('Could not be looked up. Try again later.', failed),
+        groups: groups.filter((group) => group.items.length > 0),
+        headline: `${rest} of ${checked.length} libraries need no attention for your project license.`,
+        cut: total > checked.length ? [`Only the first ${checked.length} of ${total} libraries were checked.`] : []
+    };
+}
+
+// Puts what needs a look first.
+export function formatLicenseReport(checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number, source = DEPS_DEV_SOURCE): string[] {
+    const { projectLicense, groups, headline, cut } = summarizeLicenses(checked, project, total);
+
+    return [
+        projectLicense,
+        ...groups.flatMap((group) => ['', group.title, ...group.items.map((item) => `  ${item}`)]),
         '',
-        `${rest} of ${checked.length} libraries need no attention for your project license.`,
-        ...(total > checked.length ? [`Only the first ${checked.length} of ${total} libraries were checked.`] : []),
+        headline,
+        ...cut,
         source,
-        'This is a first look and not legal advice. Check the license of anything you rely on.'
+        NOT_ADVICE
     ];
+}
+
+// A long group is cut short in the panel. The Output channel has all of it.
+export function createLicenseView(name: string, checked: readonly CheckedLicense[], project: ProjectLicense | undefined, total: number, source = DEPS_DEV_SOURCE): LicenseView {
+    const { projectLicense, groups, headline, cut } = summarizeLicenses(checked, project, total);
+
+    return {
+        headline: `${name}. ${headline}`,
+        projectLicense,
+        groups: groups.map(({ title, items }) => ({
+            title,
+            items: items.length <= MAX_PANEL_ITEMS ? items
+                : [...items.slice(0, MAX_PANEL_ITEMS), `And ${items.length - MAX_PANEL_ITEMS} more. The Output channel lists them all.`]
+        })),
+        notes: [...cut, source, NOT_ADVICE]
+    };
 }

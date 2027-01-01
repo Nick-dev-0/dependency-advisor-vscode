@@ -1,3 +1,4 @@
+import type { LicenseView } from '../license/license-check';
 import type { BuildTool } from '../models/project-context';
 import { isBuildTool } from '../project/build-tool-choice';
 import type { VulnerabilityView } from '../security/vulnerability-display';
@@ -21,13 +22,14 @@ export type WebviewMessage =
     | { type: 'startOver' }
     | { type: 'checkCard'; index: number }
     | { type: 'checkProject' }
+    | { type: 'checkLicenses' }
     | { type: 'checkAllProjects' }
     | { type: 'setBuildTool'; buildTool: BuildTool }
     | { type: 'copy'; index: number }
     // Which item of which entry of the project check.
     | { type: 'ignoreFinding'; entry: number; item: number };
 
-const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver', 'checkProject', 'checkAllProjects'] as const;
+const SIMPLE_MESSAGES = ['ready', 'setUp', 'removeKey', 'testConnection', 'openSettings', 'cancel', 'startOver', 'checkProject', 'checkAllProjects', 'checkLicenses'] as const;
 
 type SimpleMessageType = typeof SIMPLE_MESSAGES[number];
 
@@ -129,6 +131,13 @@ export type VulnerabilityUpdate =
     // The check did not run, for example because the person did not agree to it.
     | { state: 'idle' };
 
+export type LicenseUpdate =
+    | { state: 'checking' }
+    | { state: 'done'; view: LicenseView }
+    | { state: 'failed'; message: string }
+    // The check did not run, for example because the person did not agree to it.
+    | { state: 'idle' };
+
 /** Messages the extension sends to the panel page. */
 export type PanelMessage =
     // buildTools has more than one entry only when the workspace uses several, and then buildTool is the one in use.
@@ -136,6 +145,7 @@ export type PanelMessage =
     | { type: 'reset' }
     | { type: 'clearResults' }
     | ({ type: 'vulnerabilities'; target: VulnerabilityTarget } & VulnerabilityUpdate)
+    | ({ type: 'licenses' } & LicenseUpdate)
     | { type: 'result'; result: PanelResultView }
     | { type: 'problem'; message: string }
     | { type: 'note'; message: string };
