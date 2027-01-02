@@ -12,6 +12,8 @@ import type { ProjectContextStore } from './project-context-store';
 export interface WorkspaceInspectionOptions extends MavenProjectInspectionOptions {
     // The build tools to inspect. All of them when left out. The projects of the others stay as they are.
     buildTools?: readonly BuildTool[];
+    // Leaves the problems of npm projects to the Output channel.
+    quiet?: boolean;
 }
 
 const LOCKFILES = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lock' };
@@ -88,7 +90,9 @@ export async function inspectWorkspace(outputChannel: vscode.OutputChannel, proj
         }
 
         if (npmProblems.length > 0) {
-            void vscode.window.showWarningMessage(describeNpmProblems(npmProblems));
+            if (!options.quiet) {
+                void vscode.window.showWarningMessage(describeNpmProblems(npmProblems));
+            }
         }
     }
 
