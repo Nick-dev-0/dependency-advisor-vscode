@@ -106,6 +106,12 @@
                     "default": false,
                     "description": "Automatically show the Dependency Advisor Output channel after inspecting Maven, Gradle and npm projects. Off is recommended."
                 },
+                "dependencyAdvisor.ai.checkVulnerabilitiesAutomatically": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "application",
+                    "markdownDescription": "Check for known vulnerabilities by itself when a project is read, and again when an npm, pnpm or Yarn project changes. Only the group, name and version of each dependency are sent to OSV, and only after you agreed once. No AI model is involved. Turn this off to check only when you click."
+                },
                 "dependencyAdvisor.excludedFolders": {
                     "type": "array",
                     "items": {

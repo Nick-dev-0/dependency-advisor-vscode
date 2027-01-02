@@ -18,6 +18,7 @@ export class BuildFileWarnings implements vscode.Disposable {
     // Kept for each project, because projects of one build can share a version catalog.
     private readonly byProject = new Map<string, BuildFileWarning[]>();
     private readonly subscriptions: vscode.Disposable[];
+    private readonly shown = new WeakSet<ProjectContext>();
 
     public constructor(private readonly ignored: IgnoredFindings) {
         this.subscriptions = [
@@ -42,6 +43,8 @@ export class BuildFileWarnings implements vscode.Disposable {
         report: VulnerabilityReport,
         advice?: ReadonlyMap<string, string[]>
     ): Promise<{ marked: number; notPlaced: number }> {
+        this.shown.add(projectContext);
+
         const files = await readBuildFiles(buildFile, projectContext);
         const plan = planBuildFileWarnings(files, project, report, advice, projectContext.catalogLibraries);
         const touched = new Set([...(this.byProject.get(buildFile) ?? []), ...plan.warnings].map((warning) => warning.file));
@@ -50,6 +53,11 @@ export class BuildFileWarnings implements vscode.Disposable {
         touched.forEach((file) => this.publish(file));
 
         return { marked: new Set(plan.warnings.map((warning) => `${warning.file}:${warning.line}`)).size, notPlaced: plan.notPlaced };
+    }
+
+    // Whether warnings were already worked out for this reading of the project.
+    public has(projectContext: ProjectContext): boolean {
+        return this.shown.has(projectContext);
     }
 
     // The quick fix only remembers a choice. It does not change the build file.

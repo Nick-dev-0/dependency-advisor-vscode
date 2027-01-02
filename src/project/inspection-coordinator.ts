@@ -9,12 +9,14 @@ export interface InspectionRequest {
     force?: boolean;
     // Passed on so the person can be told what was found.
     showCompletionMessage?: boolean;
+    // Set for an inspection nobody asked for, which shows no messages.
+    quiet?: boolean;
 }
 
 // False when the inspection was cancelled. Build tools in retry could not be read, so the next request reads them again.
 export type InspectionOutcome = boolean | { retry: readonly BuildTool[] };
 
-export type InspectBuildTools = (buildTools: BuildTool[], showCompletionMessage: boolean) => Promise<InspectionOutcome>;
+export type InspectBuildTools = (buildTools: BuildTool[], showCompletionMessage: boolean, quiet: boolean) => Promise<InspectionOutcome>;
 
 /**
  * Decides what still has to be inspected. Build tools are tracked one by one, so reading
@@ -65,7 +67,7 @@ export class InspectionCoordinator {
             return true;
         }
 
-        const run = { promise: this.run(pending, request.showCompletionMessage === true), buildTools: pending };
+        const run = { promise: this.run(pending, request.showCompletionMessage === true, request.quiet === true), buildTools: pending };
 
         this.running = run;
 
@@ -78,12 +80,12 @@ export class InspectionCoordinator {
         }
     }
 
-    private async run(pending: BuildTool[], showCompletionMessage: boolean): Promise<boolean> {
+    private async run(pending: BuildTool[], showCompletionMessage: boolean, quiet: boolean): Promise<boolean> {
         const revisionsAtStart = { ...this.revisions };
 
         pending.forEach((tool) => this.completed.delete(tool));
 
-        const outcome = await this.inspect(pending, showCompletionMessage);
+        const outcome = await this.inspect(pending, showCompletionMessage, quiet);
 
         if (outcome === false) {
             return false;
@@ -98,7 +100,9 @@ export class InspectionCoordinator {
 
         if (changed.length > 0) {
             changed.forEach((tool) => this.store.clearBuildTool(tool));
-            this.discarded();
+            if (!quiet) {
+                this.discarded();
+            }
 
             return false;
         }

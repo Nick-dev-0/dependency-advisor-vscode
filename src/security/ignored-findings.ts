@@ -23,6 +23,8 @@ function isFinding(value: unknown): value is IgnoredFinding {
 }
 
 export class IgnoredFindings {
+    public onChange: (() => void) | undefined;
+
     public constructor(private readonly state: StateStore) {}
 
     public list(): IgnoredFinding[] {
@@ -35,12 +37,14 @@ export class IgnoredFindings {
         const all = new Map([...this.list(), ...findings].map((finding) => [findingKey(finding), finding]));
 
         await this.state.update(STATE_KEY, [...all.values()].slice(-MAX_IGNORED_FINDINGS));
+        this.onChange?.();
     }
 
     public async remove(findings: readonly IgnoredFinding[]): Promise<void> {
         const removed = new Set(findings.map(findingKey));
 
         await this.state.update(STATE_KEY, this.list().filter((finding) => !removed.has(findingKey(finding))));
+        this.onChange?.();
     }
 }
 

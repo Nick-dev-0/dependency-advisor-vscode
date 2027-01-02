@@ -37,6 +37,7 @@ import { describeSummarySize } from '../recommend/summary-limit';
 import { PanelController } from './panel-controller';
 import type { LicenseOutcome, PanelActions, PanelCommand, RecommendOutcome, VulnerabilityOutcome } from './panel-controller';
 import { createNonce, createPanelHtml } from './panel-html';
+import { parseWebviewMessage } from './panel-protocol';
 import { createAiStatusView } from './panel-view';
 
 const BUILD_FILES_DEBOUNCE_MS = 500;
@@ -55,6 +56,8 @@ export interface PanelOptions {
     state: StateStore;
     buildFileWarnings: BuildFileWarnings;
     ignoredFindings: IgnoredFindings;
+    // Called after a vulnerability check, so the status bar can show its result.
+    checked?: () => void;
 }
 
 const COMMANDS: Record<PanelCommand, string> = {
@@ -252,7 +255,11 @@ function createActions(options: PanelOptions): PanelActions {
             }
 
             if (request.kind === 'all-projects') {
-                return checkAllProjects(signal);
+                const outcome = await checkAllProjects(signal);
+
+                options.checked?.();
+
+                return outcome;
             }
 
             let coordinates: OsvCoordinate[];
@@ -374,6 +381,7 @@ function createActions(options: PanelOptions): PanelActions {
                 }
 
                 formatVulnerabilityLines(title, view).forEach((line) => outputChannel.appendLine(line));
+                options.checked?.();
 
                 return { kind: 'result', view };
             } catch (error) {
@@ -432,6 +440,9 @@ function createActions(options: PanelOptions): PanelActions {
 
 class DependencyAdvisorPanelProvider implements vscode.WebviewViewProvider {
     private controller: PanelController | undefined;
+    private ready = false;
+    // Asked for before the page was ready to show it.
+    private checkWanted = false;
 
     public constructor(private readonly extensionUri: vscode.Uri, private readonly options: PanelOptions) {}
 
@@ -459,6 +470,7 @@ class DependencyAdvisorPanelProvider implements vscode.WebviewViewProvider {
         });
 
         this.controller = controller;
+        this.ready = false;
 
         const refresh = (): void => {
             void controller.refresh();
@@ -469,7 +481,12 @@ class DependencyAdvisorPanelProvider implements vscode.WebviewViewProvider {
 
         const subscriptions = [
             webview.onDidReceiveMessage((message: unknown) => {
-                void controller.handle(message);
+                void controller.handle(message).then(async () => {
+                    if (parseWebviewMessage(message)?.type === 'ready') {
+                        this.ready = true;
+                        await this.runWantedCheck();
+                    }
+                });
             }),
             webviewView.onDidChangeVisibility(() => {
                 if (webviewView.visible) {
@@ -493,12 +510,29 @@ class DependencyAdvisorPanelProvider implements vscode.WebviewViewProvider {
         webviewView.onDidDispose(() => {
             clearTimeout(buildFilesTimer);
             controller.dispose();
+            this.ready = false;
             subscriptions.forEach((subscription) => subscription.dispose());
         });
     }
+
+    public async checkAll(): Promise<void> {
+        this.checkWanted = true;
+        await vscode.commands.executeCommand('workbench.view.extension.dependencyAdvisor');
+
+        if (this.ready) {
+            await this.runWantedCheck();
+        }
+    }
+
+    private async runWantedCheck(): Promise<void> {
+        if (this.checkWanted) {
+            this.checkWanted = false;
+            await this.controller?.handle({ type: 'checkAllProjects' });
+        }
+    }
 }
 
-export function registerDependencyAdvisorPanel(context: vscode.ExtensionContext, options: PanelOptions): void {
+export function registerDependencyAdvisorPanel(context: vscode.ExtensionContext, options: PanelOptions): { checkAll: () => Promise<void> } {
     const provider = new DependencyAdvisorPanelProvider(context.extensionUri, options);
 
     context.subscriptions.push(
@@ -507,4 +541,6 @@ export function registerDependencyAdvisorPanel(context: vscode.ExtensionContext,
             await vscode.commands.executeCommand('workbench.view.extension.dependencyAdvisor');
         })
     );
+
+    return { checkAll: () => provider.checkAll() };
 }

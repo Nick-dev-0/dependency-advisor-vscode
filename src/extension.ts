@@ -13,6 +13,8 @@ import { registerAiSetupCommands } from './ai/vscode-ai-setup';
 import { registerRecommendDependenciesCommand } from './commands/recommend-dependencies-command';
 import { registerDependencyAdvisorPanel } from './panel/vscode-panel';
 import { IgnoredFindings } from './security/ignored-findings';
+import { isAutomaticCheckOn, registerAutomaticCheck } from './security/vscode-automatic-check';
+import { VulnerabilityCache } from './security/vulnerability-cache';
 import { BuildFileWarnings } from './security/vscode-build-file-warnings';
 import { registerLicenseCheckCommand } from './license/license-command';
 import { registerSbomExportCommand } from './sbom/sbom-command';
@@ -42,10 +44,22 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(outputChannel);
 
     const automaticInspection = new AutomaticInspectionTracker();
+    let automaticCheck: ReturnType<typeof registerAutomaticCheck> | undefined;
+    let refreshNpm: (() => void) | undefined;
+    // Stays set while an npm read is being redone, so another save still counts.
+    let npmWasRead = false;
 
     const coordinator = new InspectionCoordinator(
         projectContextStore,
-        (buildTools, showCompletionMessage) => inspectWorkspace(outputChannel, projectContextStore, { buildTools, showCompletionMessage, cacheDirectory: jarIndexCacheDirectory }),
+        async (buildTools, showCompletionMessage, quiet) => {
+            const outcome = await inspectWorkspace(outputChannel, projectContextStore, { buildTools, showCompletionMessage, quiet, cacheDirectory: jarIndexCacheDirectory });
+
+            // Waits a moment before it starts, by which time the projects are stored.
+            automaticCheck?.request();
+            npmWasRead ||= buildTools.includes('npm');
+
+            return outcome;
+        },
         () => {
             vscode.window.showWarningMessage('A build file or workspace change occurred during the inspection. The inspection results were discarded. Run the command again to refresh project context.');
         }
@@ -63,7 +77,13 @@ export function activate(context: vscode.ExtensionContext): void {
             return;
         }
 
+        automaticCheck?.changed(buildTool);
         coordinator.invalidate(buildTool);
+
+        // npm projects are only read from their files, so they can be read again without asking.
+        if (buildTool === 'npm' && npmWasRead) {
+            refreshNpm?.();
+        }
 
         // A package.json only counts once it declares a dependency, so a change to it can add or remove npm.
         if (addedOrRemoved || buildTool === 'npm') {
@@ -180,7 +200,8 @@ export function activate(context: vscode.ExtensionContext): void {
 
     context.subscriptions.push(buildFileWarnings);
 
-    registerDependencyAdvisorPanel(context, {
+    const panel = registerDependencyAdvisorPanel(context, {
+        checked: () => automaticCheck?.request(),
         buildFileWarnings,
         ignoredFindings,
         projectContextStore,
@@ -191,6 +212,30 @@ export function activate(context: vscode.ExtensionContext): void {
         secretsChanged: (listener) => context.secrets.onDidChange(() => listener()),
         state: context.globalState
     });
+
+    automaticCheck = registerAutomaticCheck(context, {
+        projectContextStore,
+        consent: aiDependencies.consent,
+        cache: new VulnerabilityCache(context.globalState),
+        ignoredFindings,
+        buildFileWarnings,
+        outputChannel,
+        showResults: () => panel.checkAll()
+    });
+    ignoredFindings.onChange = () => automaticCheck?.request();
+
+    // Installing changes several files one after another, so the read waits until they settle.
+    let npmTimer: ReturnType<typeof setTimeout> | undefined;
+
+    refreshNpm = () => {
+        clearTimeout(npmTimer);
+        npmTimer = setTimeout(() => {
+            if (isAutomaticCheckOn()) {
+                void coordinator.ensure({ buildTools: ['npm'], quiet: true });
+            }
+        }, 2_000);
+    };
+    context.subscriptions.push({ dispose: () => clearTimeout(npmTimer) });
 
     // Opening a build file reads the projects of its own build tool, once. The other build tool is read when its own file is opened or when it is needed.
     const triggerAutomaticInspection = (editor: vscode.TextEditor | undefined): void => {
