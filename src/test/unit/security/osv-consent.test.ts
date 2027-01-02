@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { AiConsent } from '../../../ai/ai-consent';
 import type { StateStore } from '../../../ai/ai-consent';
-import { createOsvDisclosure, ensureOsvConsent } from '../../../security/osv-consent';
+import { createOsvDisclosure, ensureOsvConsent, OSV_CONSENT } from '../../../security/osv-consent';
 
 const memory = (): StateStore => {
     const values = new Map<string, unknown>();
@@ -33,12 +33,23 @@ suite('OSV consent', () => {
         assert.strictEqual(asked, 1);
     });
 
+    test('asks again someone who agreed before checks could run by themselves', async () => {
+        const consent = new AiConsent(memory());
+        let asked = 0;
+
+        await consent.grant('api.osv.dev');
+
+        assert.strictEqual(consent.has(OSV_CONSENT), false);
+        await ensureOsvConsent(consent, async () => { asked++; return true; });
+        assert.deepStrictEqual([asked, consent.has(OSV_CONSENT)], [1, true]);
+    });
+
     test('does not remember a refusal and asks again next time', async () => {
         const consent = new AiConsent(memory());
         let asked = 0;
 
         assert.strictEqual(await ensureOsvConsent(consent, async () => { asked++; return false; }), false);
-        assert.strictEqual(consent.has('api.osv.dev'), false);
+        assert.strictEqual(consent.has(OSV_CONSENT), false);
         assert.strictEqual(await ensureOsvConsent(consent, async () => { asked++; return true; }), true);
         assert.strictEqual(asked, 2);
     });

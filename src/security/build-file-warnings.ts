@@ -1,6 +1,7 @@
 import type { CatalogLibrary } from '../models/project-context';
 import { findDependencyInBuildFile } from './build-file-locator';
 import type { BuildFileKind, TextSpan } from './build-file-locator';
+import { findingKey } from './ignored-findings';
 import type { IgnoredFinding } from './ignored-findings';
 import type { ProjectDependencies, ProjectDependencyRef } from './project-dependencies';
 import { coordinateKey } from './vulnerability-check';
@@ -85,4 +86,23 @@ export function planBuildFileWarnings(
     }
 
     return { warnings, notPlaced };
+}
+
+// Every vulnerability in a report, named the way ignored findings are.
+export function findingKeys(report: VulnerabilityReport): Set<string> {
+    return new Set(report.checks.flatMap((check) => check.status === 'checked'
+        ? check.vulnerabilities.map((info) => findingKey({ groupId: check.coordinate.groupId, artifactId: check.coordinate.artifactId, id: info.id }))
+        : []));
+}
+
+// Whether warnings made for the shown findings no longer match a newer report. A report
+// with gaps is not a reason, because it would take away warnings that still hold.
+export function warningsOutOfDate(shown: ReadonlySet<string>, report: VulnerabilityReport): boolean {
+    if (report.checks.some((check) => check.status === 'unknown')) {
+        return false;
+    }
+
+    const found = findingKeys(report);
+
+    return found.size !== shown.size || [...found].some((key) => !shown.has(key));
 }

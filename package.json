@@ -1,14 +1,44 @@
 {
     "name": "dependency-advisor",
     "displayName": "Dependency Advisor",
-    "description": "Project aware dependency discovery and verification",
-    "version": "0.0.1",
+    "description": "Find vulnerable dependencies and license problems in Maven, Gradle, npm, pnpm and Yarn projects, and get AI library recommendations that fit your project.",
+    "publisher": "nick-dev-0",
+    "version": "1.0.0",
     "license": "SEE LICENSE IN LICENSE.md",
+    "icon": "media/marketplace-icon.png",
+    "galleryBanner": {
+        "color": "#01112b",
+        "theme": "dark"
+    },
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Nick-dev-0/dependency-advisor-vscode.git"
+    },
+    "bugs": {
+        "url": "https://github.com/Nick-dev-0/dependency-advisor-vscode/issues"
+    },
+    "homepage": "https://github.com/Nick-dev-0/dependency-advisor-vscode#readme",
     "engines": {
         "vscode": "^1.145.0"
     },
     "categories": [
+        "Linters",
+        "AI",
         "Other"
+    ],
+    "keywords": [
+        "dependencies",
+        "vulnerabilities",
+        "security",
+        "licenses",
+        "sbom",
+        "maven",
+        "gradle",
+        "npm",
+        "pnpm",
+        "yarn",
+        "java",
+        "osv"
     ],
     "activationEvents": [
         "workspaceContains:**/pom.xml",

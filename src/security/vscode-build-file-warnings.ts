@@ -4,7 +4,7 @@ import type { ProjectContext } from '../models/project-context';
 import { findingKey } from './ignored-findings';
 import type { IgnoredFinding, IgnoredFindings } from './ignored-findings';
 import { readSharedIgnoreList, SHARED_IGNORE_FILE } from './shared-ignore-list';
-import { planBuildFileWarnings } from './build-file-warnings';
+import { findingKeys, planBuildFileWarnings, warningsOutOfDate } from './build-file-warnings';
 import type { BuildFileText, BuildFileWarning } from './build-file-warnings';
 import type { ProjectDependencies } from './project-dependencies';
 import type { VulnerabilityReport } from './vulnerability-check';
@@ -18,7 +18,8 @@ export class BuildFileWarnings implements vscode.Disposable {
     // Kept for each project, because projects of one build can share a version catalog.
     private readonly byProject = new Map<string, BuildFileWarning[]>();
     private readonly subscriptions: vscode.Disposable[];
-    private readonly shown = new WeakSet<ProjectContext>();
+    // What the warnings of each project were last made from.
+    private readonly shown = new Map<string, { context: ProjectContext; findings: Set<string> }>();
 
     public constructor(private readonly ignored: IgnoredFindings) {
         this.subscriptions = [
@@ -43,7 +44,7 @@ export class BuildFileWarnings implements vscode.Disposable {
         report: VulnerabilityReport,
         advice?: ReadonlyMap<string, string[]>
     ): Promise<{ marked: number; notPlaced: number }> {
-        this.shown.add(projectContext);
+        this.shown.set(buildFile, { context: projectContext, findings: findingKeys(report) });
 
         const files = await readBuildFiles(buildFile, projectContext);
         const plan = planBuildFileWarnings(files, project, report, advice, projectContext.catalogLibraries);
@@ -55,9 +56,11 @@ export class BuildFileWarnings implements vscode.Disposable {
         return { marked: new Set(plan.warnings.map((warning) => `${warning.file}:${warning.line}`)).size, notPlaced: plan.notPlaced };
     }
 
-    // Whether warnings were already worked out for this reading of the project.
-    public has(projectContext: ProjectContext): boolean {
-        return this.shown.has(projectContext);
+    // Whether the warnings are missing or no longer match what was found for this reading of the project.
+    public isOutOfDate(buildFile: string, projectContext: ProjectContext, report: VulnerabilityReport): boolean {
+        const shown = this.shown.get(buildFile);
+
+        return shown === undefined || shown.context !== projectContext || warningsOutOfDate(shown.findings, report);
     }
 
     // The quick fix only remembers a choice. It does not change the build file.
@@ -80,6 +83,9 @@ export class BuildFileWarnings implements vscode.Disposable {
 
         const keys = new Set(findings.map(findingKey));
         const touched = new Set<string>();
+
+        // These warnings are taken away here, so the others keep their upgrade advice.
+        this.shown.forEach((shown) => keys.forEach((key) => shown.findings.delete(key)));
 
         for (const [project, warnings] of this.byProject) {
             this.byProject.set(project, warnings.filter((warning) => {
