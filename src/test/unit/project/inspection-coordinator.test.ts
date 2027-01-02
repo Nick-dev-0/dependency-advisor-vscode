@@ -280,4 +280,25 @@ suite('Inspection coordinator', () => {
         assert.deepStrictEqual(await Promise.all([first, waiting]), [true, true]);
         assert.strictEqual(harness.runs.length, 1);
     });
+
+    test('does not let a background read answer for a request somebody made', async () => {
+        for (const result of [true, false] as const) {
+            const harness = new Harness();
+            let finish: () => void = () => undefined;
+            const waiting = new Promise<void>((resolve) => { finish = resolve; });
+
+            harness.result = result;
+            harness.duringRun = () => waiting;
+            const background = harness.coordinator.ensure({ buildTools: ['npm'], quiet: true });
+
+            harness.duringRun = async () => undefined;
+            harness.result = true;
+            const asked = harness.coordinator.ensure({ buildTools: ['npm'], force: true, showCompletionMessage: true });
+
+            finish();
+
+            assert.deepStrictEqual([await background, await asked], [result, true]);
+            assert.deepStrictEqual(harness.runs.map((run) => run.message), [false, true]);
+        }
+    });
 });

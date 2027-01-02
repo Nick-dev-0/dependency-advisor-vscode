@@ -26,7 +26,7 @@ export type InspectBuildTools = (buildTools: BuildTool[], showCompletionMessage:
 export class InspectionCoordinator {
     private readonly completed = new Set<BuildTool>();
     private readonly revisions: Record<BuildTool, number> = { maven: 0, gradle: 0, npm: 0 };
-    private running: { promise: Promise<boolean>; buildTools: readonly BuildTool[] } | undefined;
+    private running: { promise: Promise<boolean>; buildTools: readonly BuildTool[]; quiet: boolean } | undefined;
 
     public constructor(
         private readonly store: ProjectContextStore,
@@ -50,8 +50,18 @@ export class InspectionCoordinator {
         const justRead = new Set<BuildTool>();
 
         while (this.running !== undefined) {
-            const { promise, buildTools } = this.running;
+            const { promise, buildTools, quiet } = this.running;
             const succeeded = await promise;
+
+            // A background read shows no messages, so it does not answer for a request somebody made.
+            if (quiet && request.quiet !== true) {
+                // The owner of the run only clears it after this, so it is cleared here as well.
+                if (this.running?.promise === promise) {
+                    this.running = undefined;
+                }
+
+                continue;
+            }
 
             buildTools.forEach((tool) => justRead.add(tool));
 
@@ -67,7 +77,8 @@ export class InspectionCoordinator {
             return true;
         }
 
-        const run = { promise: this.run(pending, request.showCompletionMessage === true, request.quiet === true), buildTools: pending };
+        const quiet = request.quiet === true;
+        const run = { promise: this.run(pending, request.showCompletionMessage === true, quiet), buildTools: pending, quiet };
 
         this.running = run;
 

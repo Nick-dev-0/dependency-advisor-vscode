@@ -2,6 +2,9 @@ import { REPOSITORY_URL } from '../ai/ai-consent';
 import type { AiConsent, AiDisclosure } from '../ai/ai-consent';
 import { OSV_HOST } from './osv-client';
 
+// A new name, so that someone who agreed before checks could run by themselves is asked again.
+export const OSV_CONSENT = `${OSV_HOST}#automatic`;
+
 export function createOsvDisclosure(): AiDisclosure {
     return {
         message: 'Check your dependencies with OSV?',
@@ -12,7 +15,7 @@ export function createOsvDisclosure(): AiDisclosure {
 
 // The answer is remembered together with the hosts of the AI providers, so each address is only asked about once.
 export async function ensureOsvConsent(consent: Pick<AiConsent, 'has' | 'grant'>, confirm: (disclosure: AiDisclosure) => Promise<boolean>): Promise<boolean> {
-    if (consent.has(OSV_HOST)) {
+    if (consent.has(OSV_CONSENT)) {
         return true;
     }
 
@@ -20,7 +23,7 @@ export async function ensureOsvConsent(consent: Pick<AiConsent, 'has' | 'grant'>
         return false;
     }
 
-    await consent.grant(OSV_HOST);
+    await consent.grant(OSV_CONSENT);
 
     return true;
 }

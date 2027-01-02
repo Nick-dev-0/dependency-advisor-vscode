@@ -13,7 +13,8 @@ import { registerAiSetupCommands } from './ai/vscode-ai-setup';
 import { registerRecommendDependenciesCommand } from './commands/recommend-dependencies-command';
 import { registerDependencyAdvisorPanel } from './panel/vscode-panel';
 import { IgnoredFindings } from './security/ignored-findings';
-import { isAutomaticCheckOn, registerAutomaticCheck } from './security/vscode-automatic-check';
+import { AUTOMATIC_CHECK_SETTING, isAutomaticCheckOn, registerAutomaticCheck } from './security/vscode-automatic-check';
+import type { AutomaticCheck } from './security/vscode-automatic-check';
 import { VulnerabilityCache } from './security/vulnerability-cache';
 import { BuildFileWarnings } from './security/vscode-build-file-warnings';
 import { registerLicenseCheckCommand } from './license/license-command';
@@ -44,7 +45,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(outputChannel);
 
     const automaticInspection = new AutomaticInspectionTracker();
-    let automaticCheck: ReturnType<typeof registerAutomaticCheck> | undefined;
+    let automaticCheck: AutomaticCheck | undefined;
     let refreshNpm: (() => void) | undefined;
     // Stays set while an npm read is being redone, so another save still counts.
     let npmWasRead = false;
@@ -52,11 +53,15 @@ export function activate(context: vscode.ExtensionContext): void {
     const coordinator = new InspectionCoordinator(
         projectContextStore,
         async (buildTools, showCompletionMessage, quiet) => {
+            const done = automaticCheck?.reading(buildTools);
             const outcome = await inspectWorkspace(outputChannel, projectContextStore, { buildTools, showCompletionMessage, quiet, cacheDirectory: jarIndexCacheDirectory });
 
-            // Waits a moment before it starts, by which time the projects are stored.
-            automaticCheck?.request();
-            npmWasRead ||= buildTools.includes('npm');
+            if (outcome !== false) {
+                const retry = outcome === true ? [] : outcome.retry;
+
+                done?.(projectContextStore.getBuildTools().filter((tool) => !retry.includes(tool)));
+                npmWasRead ||= buildTools.includes('npm');
+            }
 
             return outcome;
         },
@@ -91,6 +96,18 @@ export function activate(context: vscode.ExtensionContext): void {
         }
     };
 
+    // The excluded folders or the workspace folders changed, so every project has to be read again.
+    const forgetProjects = (): void => {
+        BUILD_TOOLS.forEach((tool) => automaticCheck?.changed(tool));
+        coordinator.invalidate();
+
+        if (npmWasRead) {
+            refreshNpm?.();
+        }
+
+        buildFilesAddedOrRemoved.fire();
+    };
+
     context.subscriptions.push(
         buildFilesAddedOrRemoved,
         buildFileWatcher,
@@ -105,14 +122,15 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.workspace.onDidChangeConfiguration((event) => {
             // What was read before may hold a folder that is now left out, or miss one that is back.
             if (event.affectsConfiguration(EXCLUDED_FOLDERS_SETTING)) {
-                coordinator.invalidate();
-                buildFilesAddedOrRemoved.fire();
+                forgetProjects();
+            }
+
+            // Turned back on, so npm projects that changed in the meantime are read now.
+            if (event.affectsConfiguration(AUTOMATIC_CHECK_SETTING) && npmWasRead) {
+                refreshNpm?.();
             }
         }),
-        vscode.workspace.onDidChangeWorkspaceFolders(() => {
-            coordinator.invalidate();
-            buildFilesAddedOrRemoved.fire();
-        })
+        vscode.workspace.onDidChangeWorkspaceFolders(forgetProjects)
     );
 
     // Without build tools, every one of them is inspected. With them, only those.
@@ -231,7 +249,9 @@ export function activate(context: vscode.ExtensionContext): void {
         clearTimeout(npmTimer);
         npmTimer = setTimeout(() => {
             if (isAutomaticCheckOn()) {
-                void coordinator.ensure({ buildTools: ['npm'], quiet: true });
+                coordinator.ensure({ buildTools: ['npm'], quiet: true }).then(undefined, (error: unknown) => {
+                    outputChannel.appendLine(`Reading the npm projects again failed. ${error instanceof Error ? error.message : String(error)}`);
+                });
             }
         }, 2_000);
     };

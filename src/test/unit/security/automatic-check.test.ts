@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { suite, test } from 'mocha';
-import { createRunner, describeStatus } from '../../../security/automatic-check';
+import { createRunner, describeStatus, OutdatedBuildTools } from '../../../security/automatic-check';
 
 suite('automatic vulnerability check', () => {
     test('says in the status bar what is known', () => {
@@ -35,5 +35,27 @@ suite('automatic vulnerability check', () => {
         await wait(20);
 
         assert.deepStrictEqual([runs, most], [2, 1]);
+    });
+
+    test('knows which projects changed since they were read', () => {
+        const outdated = new OutdatedBuildTools();
+
+        outdated.changed('npm');
+        assert.strictEqual(outdated.any, false);
+
+        outdated.reading(['npm'])(['npm']);
+        outdated.changed('npm');
+        assert.strictEqual(outdated.any, true);
+
+        // Reading after the file was deleted finds nothing, which is also up to date.
+        outdated.reading(['npm'])([]);
+        assert.strictEqual(outdated.any, false);
+
+        outdated.reading(['maven'])(['maven']);
+        const done = outdated.reading(['maven']);
+
+        outdated.changed('maven');
+        done(['maven']);
+        assert.strictEqual(outdated.any, true);
     });
 });

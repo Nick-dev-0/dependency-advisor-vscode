@@ -3,11 +3,12 @@ import * as vscode from 'vscode';
 import type { AiConsent } from '../ai/ai-consent';
 import type { BuildTool } from '../models/project-context';
 import type { ProjectContextStore } from '../project/project-context-store';
-import { createRunner, describeStatus } from './automatic-check';
+import { createRunner, describeStatus, OutdatedBuildTools } from './automatic-check';
 import type { CheckStatus } from './automatic-check';
 import { listProjects, reportForProject, uniqueCoordinates } from './check-all-projects';
 import type { IgnoredFindings } from './ignored-findings';
-import { OSV_HOST, OsvClient } from './osv-client';
+import { OsvClient } from './osv-client';
+import { OSV_CONSENT } from './osv-consent';
 import type { OsvLookup } from './osv-client';
 import { readSharedIgnoreList } from './shared-ignore-list';
 import { sharedIgnoreFolder } from './vscode-build-file-warnings';
@@ -42,12 +43,17 @@ const OFFLINE: OsvLookup = {
 };
 
 // Keeps the status bar up to date, and checks the inspected projects when that is allowed.
-export function registerAutomaticCheck(context: vscode.ExtensionContext, options: AutomaticCheckOptions): { request: () => void; changed: (buildTool: BuildTool) => void } {
+export interface AutomaticCheck {
+    request(): void;
+    changed(buildTool: BuildTool): void;
+    reading(buildTools: readonly BuildTool[]): (found: readonly BuildTool[]) => void;
+}
+
+export function registerAutomaticCheck(context: vscode.ExtensionContext, options: AutomaticCheckOptions): AutomaticCheck {
     const { projectContextStore, cache } = options;
     const osv = new OsvClient();
     const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
-    // Build tools whose files changed since their projects were last read.
-    const outdated = new Set<BuildTool>();
+    const outdated = new OutdatedBuildTools();
 
     item.name = 'Dependency Advisor';
     item.command = OPEN_COMMAND;
@@ -67,18 +73,16 @@ export function registerAutomaticCheck(context: vscode.ExtensionContext, options
     };
 
     const run = async (): Promise<void> => {
-        projectContextStore.getBuildTools().forEach((tool) => outdated.delete(tool));
-
         const contexts = projectContextStore.getAll();
         const projects = listProjects(contexts, (buildFile) => vscode.workspace.asRelativePath(path.dirname(buildFile)));
         const coordinates = uniqueCoordinates(projects);
 
         if (coordinates.length === 0) {
-            show(outdated.size > 0 ? { kind: 'outdated' } : { kind: 'hidden' });
+            show(outdated.any ? { kind: 'outdated' } : { kind: 'hidden' });
             return;
         }
 
-        if (!options.consent.has(OSV_HOST)) {
+        if (!options.consent.has(OSV_CONSENT)) {
             show({ kind: 'not-checked' });
             return;
         }
@@ -119,12 +123,12 @@ export function registerAutomaticCheck(context: vscode.ExtensionContext, options
                 }
             }
 
-            // A check by hand also gives upgrade advice, so its warnings are not replaced.
+            // A check by hand also gives upgrade advice, so its warnings stay until the findings change.
             const current = projectContextStore.getAll().get(buildFile) === projectContext;
 
             const answered = report.checks.some((check) => check.status === 'checked');
 
-            if (on && current && answered && !options.buildFileWarnings.has(projectContext)) {
+            if (on && current && answered && options.buildFileWarnings.isOutOfDate(buildFile, projectContext, report)) {
                 await options.buildFileWarnings.show(buildFile, projectContext, project, report);
             }
         }
@@ -134,7 +138,7 @@ export function registerAutomaticCheck(context: vscode.ExtensionContext, options
             return;
         }
 
-        show({ kind: 'checked', vulnerable: vulnerable.size, unknown: unknown.size, outdated: outdated.size > 0 });
+        show({ kind: 'checked', vulnerable: vulnerable.size, unknown: unknown.size, outdated: outdated.any });
     };
 
     const runner = createRunner(async () => {
@@ -160,10 +164,16 @@ export function registerAutomaticCheck(context: vscode.ExtensionContext, options
     return {
         request: runner.request,
         changed: (buildTool) => {
-            if (projectContextStore.getBuildTools().includes(buildTool)) {
-                outdated.add(buildTool);
+            outdated.changed(buildTool);
+            runner.request();
+        },
+        reading: (buildTools) => {
+            const done = outdated.reading(buildTools);
+
+            return (found) => {
+                done(found);
                 runner.request();
-            }
+            };
         }
     };
 }

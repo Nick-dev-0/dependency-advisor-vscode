@@ -257,7 +257,9 @@ function createActions(options: PanelOptions): PanelActions {
             if (request.kind === 'all-projects') {
                 const outcome = await checkAllProjects(signal);
 
-                options.checked?.();
+                if (outcome.kind === 'result') {
+                    options.checked?.();
+                }
 
                 return outcome;
             }
