@@ -10,21 +10,37 @@ The goal is to help developers of all experience levels make more informed decis
 
 The guiding idea is that the model proposes and ordinary code verifies. Everything that is recommended has been looked up on Maven Central or the npm registry, and every claim that the project already has something is checked against your real dependency tree.
 
-**This project is under active development.**
+## Highlights
+
+- **Know what is vulnerable.** A status bar item counts the libraries with known vulnerabilities and the findings are underlined in your build files. A check from the panel also says which version to move to.
+- **See what you actually depend on.** Direct and transitive dependencies for Maven, Gradle, npm, pnpm and Yarn, with the path that brings each one in.
+- **Check licenses and export an SBOM.** Find licenses that need a look and save a CycloneDX file.
+- **Ask for a library in plain words.** Recommendations are looked up in the real registry and checked against your project. You bring your own AI provider.
+- **Catch Java version problems.** JARs built for a newer Java than your project targets are flagged.
+
+It never edits your project files, and Maven and Gradle only run after you approve it.
+
+## Getting started
+
+1. Install **Dependency Advisor** from the Extensions view in VS Code.
+2. Open a folder with a Maven, Gradle, npm, pnpm or Yarn project.
+3. Open a `pom.xml`, a Gradle build file or a `package.json`. The project is read, and you are asked before Maven or Gradle runs.
+4. Open the **Dependency Advisor** view in the Activity Bar and press **Vulnerabilities in all projects**. You are asked once before anything is sent to [OSV](https://osv.dev).
+5. To try recommendations, press **Set up** in the same view and choose your AI provider.
 
 ## Table of contents
 
+- [Highlights](#highlights)
+- [Getting started](#getting-started)
 - [Features](#features)
 - [AI assisted recommendations](#ai-assisted-recommendations)
 - [Screenshots](#screenshots)
 - [Requirements](#requirements)
-- [Getting started](#getting-started)
 - [Commands and settings](#commands-and-settings)
 - [How a project inspection works](#how-a-project-inspection-works)
 - [Performance and the JAR inspection cache](#performance-and-the-jar-inspection-cache)
 - [Privacy and security](#privacy-and-security)
 - [Project structure](#project-structure)
-- [Testing](#testing)
 - [Planned work](#planned-work)
 - [Development](#development)
 - [License](#license)
@@ -100,6 +116,51 @@ For the runtime classpath of a Maven project, and the compile, runtime and test 
 - Keeps what it read in the same cache for Maven and Gradle, so a JAR is only read again when it changes.
 - Skips `module-info.class` in the comparison for targets below Java 9, because the JVM ignores it there.
 
+### Vulnerability check
+
+- **Known vulnerabilities.** **Check vulnerabilities** in the panel looks up every dependency of a project, including transitive ones, in the free [OSV](https://osv.dev) database. Every recommendation has a button for the same check. You are asked once before the first one. Results are remembered for a day.
+- **Automatic check.** After you agreed once, the check also runs by itself when a project is read, and again when an npm, pnpm or Yarn project changes. A status bar item shows how many libraries have known vulnerabilities, and clicking it shows the results in the panel. Maven and Gradle are never run by themselves for this, so the status bar says **Check again** when their files change. You can turn the automatic check off with `dependencyAdvisor.ai.checkVulnerabilitiesAutomatically`.
+- **All projects at once.** **Vulnerabilities in all projects** in the panel checks every project that was inspected, whatever its build tool. Each library version is looked up once and the findings are listed under the project they belong to.
+- **Safe upgrade advice.** After the project check, each vulnerable dependency says which version to move to. It suggests the lowest release that OSV lists no known vulnerabilities for, prefers one another project in the workspace already uses, and checks that it runs on your Java version. When no version does both, it says so and names the best one that runs. To do this, newer versions of those dependencies are also looked up on OSV and Maven Central. Advice is given for up to 10 dependencies.
+- **Warnings in build files.** Each vulnerable dependency is underlined in `pom.xml`, `build.gradle`, `build.gradle.kts`, `libs.versions.toml` or `package.json`. After a check from the panel, the upgrade advice is there when you hover over it. One that arrives through another dependency is shown on the line of that dependency. The warnings are also in the Problems panel, and they go away when you edit the file. No file is changed.
+- **Ignore a finding.** Use the **Ignore** button in the project check, or the quick fix on an underlined line, to hide a vulnerability you have decided to accept. It applies to every version of that library, is remembered for this workspace only and is not shared with your team. **Dependency Advisor: Show Ignored Vulnerabilities** brings it back. The result says how many are hidden.
+- **Share ignored findings with your team.** See [Shared ignore list](#shared-ignore-list).
+
+### Shared ignore list
+
+Add a file called `.dependency-advisor.json` to the top of your project folder and commit it, and everyone who checks the project hides the same findings. You write the file yourself. The extension reads it and never creates or changes it.
+
+```json
+{
+  "ignore": [
+    { "library": "lodash", "id": "GHSA-35jh-r3h4-6jhm", "reason": "We never call template" },
+    { "library": "org.apache.logging.log4j:log4j-core", "id": "GHSA-jfh8-c2jp-5v3q" }
+  ]
+}
+```
+
+- `library` is the name shown in the results without the version. That is `group:artifact` for Maven and Gradle and the package name for npm.
+- `id` is the identifier shown on the finding.
+- `reason` is optional and is there for your team.
+
+An entry applies to every version of that library. The result of a check says how many findings the file hid. The file is only used in a trusted workspace, and it cannot hide a malicious package report. Run the check again after you edit it. The **Ignore** button still works and only affects your computer.
+
+### Leaving folders out
+
+The `dependencyAdvisor.excludedFolders` setting keeps projects in chosen folders, such as test fixtures, out of the inspection and the checks. Put it in your user settings, or in `.vscode/settings.json` to share it with your team. A workspace setting only counts once you trust the workspace.
+
+```json
+{
+  "dependencyAdvisor.excludedFolders": ["test-fixtures", "examples/old", "sample-*"]
+}
+```
+
+- A name such as `test-fixtures` matches a folder of that name anywhere.
+- A path such as `examples/old` starts at the top of the workspace folder.
+- `*` stands for any part of one folder name.
+
+The Output channel says how many files or projects were left out. A module that a larger build includes is still part of that build. Maven and Gradle still build it, and in all three build tools its libraries are still checked through any project that depends on it. An excluded module that nothing depends on is not checked.
+
 ### License check
 
 **Check licenses** in the panel, or the **Dependency Advisor: Check Dependency Licenses** command, checks the license of every dependency of a project. The panel lists the libraries that need a look, and the full report goes to the Output channel. For Maven and Gradle they are looked up on `api.deps.dev`. For npm, pnpm and Yarn they are read from your own files, and the points below about deps.dev do not apply.
@@ -156,49 +217,8 @@ For an npm, pnpm or Yarn project the same steps run against the npm registry. Su
 - **Follow up questions.** If the request is too vague, the model asks one short question and remembers the last few exchanges until you get a recommendation. **Start over** in the panel forgets them.
 - **Java compatibility.** The JAR of each recommended version is downloaded from Maven Central and its class files are compared with the Java version your project targets. A version built for a newer Java is flagged, and the newest older release that fits is suggested. This can be turned off with `dependencyAdvisor.recommendations.checkJavaCompatibility`.
 - **Package info.** Under **View more info** on each card, the Java compatibility and package info of the version are listed. Each recommended version is looked up on [deps.dev](https://deps.dev), a free service run by Google. The package info shows its license, whether it is marked as deprecated, the OpenSSF Scorecard of its source repository, and the stars and open issues there. You are asked once before the first lookup, and answers are remembered for a week. This can be turned off with `dependencyAdvisor.recommendations.checkPackageHealth`.
-- **Known vulnerabilities.** A button on every recommendation, and **Check vulnerabilities** in the panel for the whole project including transitive dependencies, look dependencies up in the free [OSV](https://osv.dev) database. You are asked once before the first check. After that the check also runs by itself when a project is read, and again when an npm, pnpm or Yarn project changes. A status bar item shows how many libraries have known vulnerabilities, and clicking it shows the results in the panel. Maven and Gradle projects are never run by themselves for this. Results are remembered for a day. You can turn the automatic check off with `dependencyAdvisor.ai.checkVulnerabilitiesAutomatically`.
-- **All projects at once.** **Vulnerabilities in all projects** in the panel checks every project that was inspected, whatever its build tool. Each library version is looked up once and the findings are listed under the project they belong to.
-- **Safe upgrade advice.** After the project check, each vulnerable dependency says which version to move to. It suggests the lowest release that OSV lists no known vulnerabilities for, prefers one another project in the workspace already uses, and checks that it runs on your Java version. When no version does both, it says so and names the best one that runs. To do this, newer versions of those dependencies are also looked up on OSV and Maven Central. Advice is given for up to 10 dependencies.
-- **Warnings in build files.** After the project check, each vulnerable dependency is underlined in `pom.xml`, `build.gradle`, `build.gradle.kts` or `libs.versions.toml`, with the upgrade advice when you hover over it. One that arrives through another dependency is shown on the line of that dependency. The warnings are also in the Problems panel, and they go away when you edit the file. No file is changed.
-- **Ignore a finding.** Use the **Ignore** button in the project check, or the quick fix on an underlined line, to hide a vulnerability you have decided to accept. It applies to every version of that library, is remembered for this workspace only and is not shared with your team. **Dependency Advisor: Show Ignored Vulnerabilities** brings it back. The result says how many are hidden.
-- **Share ignored findings with your team.** See [Shared ignore list](#shared-ignore-list).
 - A list of what was searched, what was considered but not recommended, warnings, and how long each step took.
 - Slow lookups are retried, and a search that is still stuck shortly after the others have finished is skipped and reported instead of holding everything up.
-
-### Shared ignore list
-
-Add a file called `.dependency-advisor.json` to the top of your project folder and commit it, and everyone who checks the project hides the same findings. You write the file yourself. The extension reads it and never creates or changes it.
-
-```json
-{
-  "ignore": [
-    { "library": "lodash", "id": "GHSA-35jh-r3h4-6jhm", "reason": "We never call template" },
-    { "library": "org.apache.logging.log4j:log4j-core", "id": "GHSA-jfh8-c2jp-5v3q" }
-  ]
-}
-```
-
-- `library` is the name shown in the results without the version. That is `group:artifact` for Maven and Gradle and the package name for npm.
-- `id` is the identifier shown on the finding.
-- `reason` is optional and is there for your team.
-
-An entry applies to every version of that library. The result of a check says how many findings the file hid. The file is only used in a trusted workspace, and it cannot hide a malicious package report. Run the check again after you edit it. The **Ignore** button still works and only affects your computer.
-
-### Leaving folders out
-
-The `dependencyAdvisor.excludedFolders` setting keeps projects in chosen folders, such as test fixtures, out of the inspection and the checks. Put it in your user settings, or in `.vscode/settings.json` to share it with your team. A workspace setting only counts once you trust the workspace.
-
-```json
-{
-  "dependencyAdvisor.excludedFolders": ["test-fixtures", "examples/old", "sample-*"]
-}
-```
-
-- A name such as `test-fixtures` matches a folder of that name anywhere.
-- A path such as `examples/old` starts at the top of the workspace folder.
-- `*` stands for any part of one folder name.
-
-The Output channel says how many files or projects were left out. A module that a larger build includes is still part of that build. Maven and Gradle still build it, and in all three build tools its libraries are still checked through any project that depends on it. An excluded module that nothing depends on is not checked.
 
 ### Adding a recommended dependency
 
@@ -231,8 +251,6 @@ Maven analysis only runs after you approve the **Prepare Maven Project Context**
 
 ## Screenshots
 
-Screenshots are coming soon.
-
 ### Dependency Advisor
 
 ![The Dependency Advisor side panel](images/dependency-advisor-panel.png)
@@ -246,30 +264,13 @@ Screenshots are coming soon.
 ## Requirements
 
 - Visual Studio Code 1.145.0 or later.
-- Node.js and npm for development.
 - Apache Maven installed, or a Maven Wrapper in the project, for effective POM, dependency tree and JAR analysis.
 - A JDK for Maven to run, and the project's dependencies available in your local Maven repository or downloadable.
 - For Gradle projects, a Gradle Wrapper (`gradlew`) in the project or an installed Gradle, and a JDK that your Gradle version supports (Gradle 7.4 or newer). A project that uses a Java toolchain needs that JDK installed.
-- An internet connection for Maven Central searches.
+- An internet connection for searches and checks.
 - For AI assisted recommendations, an OpenAI or Anthropic API key, or an OpenAI-compatible server such as Ollama or LM Studio.
 
 Basic POM parsing and Maven Central searches do not require running Maven locally.
-
-## Getting started
-
-```bash
-git clone https://github.com/Nick-dev-0/dependency-advisor-vscode.git
-cd dependency-advisor-vscode
-npm install
-code .
-```
-
-1. In VS Code, press `Ctrl + F5` to launch the Extension Development Host without the debugger. Plain `F5` also works, but an attached debugger slows inspections down and can make AI requests appear to hang.
-2. Open a folder that contains a Maven, Gradle or npm project.
-3. Open a `pom.xml`, a Gradle build file or a `package.json` to start an automatic inspection of that build tool, or run **Dependency Advisor: Inspect Current Project** from the Command Palette (`Ctrl + Shift + P`).
-4. Approve Maven or Gradle execution when asked.
-5. Read the results in the **Dependency Advisor** Output channel.
-6. To try recommendations, run **Dependency Advisor: Set Up AI Provider**, then open the Dependency Advisor view in the Activity Bar and describe what you need.
 
 ## Commands and settings
 
@@ -286,11 +287,12 @@ code .
 | **Dependency Advisor: Set Up AI Provider** | Chooses the provider and model and stores the API key. |
 | **Dependency Advisor: Test AI Connection** | Checks that the configured provider answers. |
 | **Dependency Advisor: Remove AI API Key** | Deletes the stored API key. |
-| **Dependency Advisor: Open AI Settings** | Opens the AI settings. |
+| **Dependency Advisor: Open AI Settings** | Opens the AI settings, including the automatic vulnerability check. |
 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `dependencyAdvisor.showInspectionOutput` | `false` | Show the Output channel automatically after an inspection. |
+| `dependencyAdvisor.excludedFolders` | `[]` | Folders whose projects are not inspected. See [Leaving folders out](#leaving-folders-out). |
 | `dependencyAdvisor.maven.path` | empty | Full path to a Maven program to use instead of the wrapper or `PATH`. |
 | `dependencyAdvisor.maven.arguments` | `[]` | Extra arguments for every Maven run, such as a profile or a company settings file. |
 | `dependencyAdvisor.gradle.path` | empty | Full path to a Gradle program to use instead of the wrapper or `PATH`. |
@@ -353,13 +355,13 @@ Timings are from one development machine and vary between runs.
 - **Settings cannot be hijacked.** AI settings use application scope, so a cloned project's `.vscode/settings.json` cannot redirect your key.
 - **Network hardening.** Plain `http://` is only allowed for loopback servers. Redirects are refused, replies are size limited, requests time out and provider errors are scrubbed so a key is never echoed.
 - **Untrusted text.** Names and versions from the network are validated before they reach a prompt, and the panel shows everything as plain text under a strict content security policy.
-- **Vulnerability checks** send only the group, name and version of the dependencies you check to `api.osv.dev`, after you agree once. Later checks can run by themselves unless you turn that off. No AI model is involved.
+- **Vulnerability checks** send only the group, name and version of the dependencies you check to `api.osv.dev`, after you agree once. After that the check also runs by itself, including for npm, pnpm and Yarn projects in an untrusted workspace, unless you turn it off. No AI model is involved.
 - **npm release lookups** send only the names of vulnerable npm packages to `registry.npmjs.org`, after you agree once. No AI model is involved.
 - **npm recommendations** send the search words and package names that the model chose to `registry.npmjs.org`, after you agree once. Nothing else about your project is sent to it.
 - **Package health lookups** send only the group, name and version of each recommended library to `api.deps.dev`, after you agree once. No AI model is involved.
 - **License checks** for Maven and Gradle send only the group, name and version of the project's dependencies to `api.deps.dev`, after you agree once. When a license is not recognised there, the library's POM is downloaded from Maven Central. No AI model is involved. License checks for npm, pnpm and Yarn read local files and send nothing.
 - **Java compatibility checks** download JARs from Maven Central, up to 40 MB each. Nothing about your project is sent.
-- **Maven is never run without your approval.**
+- **Maven and Gradle are never run without your approval.**
 
 ## Project structure
 
@@ -396,12 +398,41 @@ src/
     maven-central-*.ts              Maven Central client and services
   models/                           Shared types
   test/unit/                        Unit tests
-media/                              Side panel page, styles and icon
+media/                              Side panel page, styles and icons
 images/                             Banner and screenshots used by this README
 .github/workflows/                  Continuous integration
 ```
 
-## Testing
+## Planned work
+
+Dependency Advisor is being developed incrementally. Future improvements include:
+
+- Included builds and Android modules.
+- More AI providers, such as GitHub Copilot through the VS Code language model API.
+- Support for development environments beyond VS Code.
+
+These are planned capabilities and are not currently implemented.
+
+## Development
+
+To run the extension from source you need Node.js and npm.
+
+```bash
+git clone https://github.com/Nick-dev-0/dependency-advisor-vscode.git
+cd dependency-advisor-vscode
+npm install
+code .
+```
+
+Press `Ctrl + F5` to launch the Extension Development Host without the debugger. Plain `F5` also works, but an attached debugger slows inspections down and can make AI requests appear to hang.
+
+This project is developed incrementally, with an emphasis on understanding dependency management, keeping the analysis reliable and building features that help developers make informed dependency decisions. Changes are made in small commits that can be measured and reverted separately.
+
+Suggestions, feedback and bug reports are welcome through the repository's GitHub Issues.
+
+Repository: [Nick-dev-0/dependency-advisor-vscode](https://github.com/Nick-dev-0/dependency-advisor-vscode)
+
+### Testing
 
 ```bash
 npm test
@@ -426,24 +457,6 @@ npm run compile
 npm run lint
 npm run watch
 ```
-
-## Planned work
-
-Dependency Advisor is being developed incrementally. Future improvements include:
-
-- Included builds and Android modules.
-- More AI providers, such as GitHub Copilot through the VS Code language model API.
-- Support for development environments beyond VS Code.
-
-These are planned capabilities and are not currently implemented.
-
-## Development
-
-This project is developed incrementally, with an emphasis on understanding Maven dependency management, keeping the analysis reliable and building features that help developers make informed dependency decisions. Changes are made in small commits that can be measured and reverted separately.
-
-Suggestions, feedback and bug reports are welcome through the repository's GitHub Issues.
-
-Repository: [Nick-dev-0/dependency-advisor-vscode](https://github.com/Nick-dev-0/dependency-advisor-vscode)
 
 ## License
 
